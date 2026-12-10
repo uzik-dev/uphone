@@ -1,0 +1,275 @@
+package dev.vlads.uphone.apps;
+
+import com.google.gson.Gson;
+import dev.vlads.uphone.UPhone;
+import dev.vlads.uphone.ui.Draw;
+import dev.vlads.uphone.ui.Phone;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.sounds.SoundEvents;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+/** Block puzzle: drag the three pieces onto the board, full lines burst. The game is kept between launches. */
+public class BlocksApp extends App {
+    private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("uphone-blocks.json");
+    private static final float CELL = 22, BOARD = CELL * BlockBoard.N, BX = (Phone.W - BOARD) / 2f, BY = 98;
+    private static final float TRAY_Y = BY + BOARD + 68, SLOT_W = 64, LIFT = 30;
+    private static final int BG = 0xFF3B4C86, BOARD_BG = 0xFF161D3A, HOLE = 0xFF2B3764;
+    private static final int[] COLORS = {0xFFFF5A5F, 0xFFFF9F1C, 0xFFFFD23F, 0xFF3DDC84, 0xFF35C6FF, 0xFFB46CFF};
+    private static final long BURST_MS = 380, FLOAT_MS = 900;
+
+    private final Random random = new Random();
+    private BlockBoard board;
+    private int held = -1;
+    private double heldX, heldY;
+    private final List<int[]> burst = new ArrayList<>();
+    private long burstAt, floatAt;
+    private String floatText = "", floatSub = "";
+    private float floatY;
+    /** The score as shown: it runs up to the real one. */
+    private float shown;
+
+    public BlocksApp() {
+        super("blocks");
+    }
+
+    private BlockBoard board() {
+        if (board != null) return board;
+        try {
+            if (Files.exists(FILE)) {
+                BlockBoard read = new Gson().fromJson(Files.readString(FILE), BlockBoard.class);
+                if (read != null && read.valid()) board = read;
+            }
+        } catch (IOException | RuntimeException e) {
+            UPhone.LOG.warn("Could not read {}", FILE, e);
+        }
+        if (board == null) board = new BlockBoard();
+        if (board.empty()) board.deal(random);
+        shown = board.score;
+        return board;
+    }
+
+    private void save() {
+        try {
+            Files.writeString(FILE, new Gson().toJson(board));
+        } catch (IOException e) {
+            UPhone.LOG.warn("Could not save {}", FILE, e);
+        }
+    }
+
+    private void restart() {
+        int best = board().best;
+        board = new BlockBoard();
+        board.best = best;
+        board.deal(random);
+        burst.clear();
+        floatAt = 0;
+        shown = 0;
+        save();
+    }
+
+    @Override
+    public int background() {
+        return BG;
+    }
+
+    @Override
+    public boolean dark() {
+        return true;
+    }
+
+    @Override
+    public void unfocus() {
+        held = -1;
+    }
+
+    @Override
+    public void hidden() {
+        held = -1;
+    }
+
+    // ---- drawing ----
+
+    @Override
+    public void render(GuiGraphicsExtractor g, double mx, double my) {
+        BlockBoard b = board();
+        int w = Phone.W;
+        long now = System.currentTimeMillis();
+        shown += Math.min(b.score - shown, Math.max(0.5f, (b.score - shown) * 0.12f));
+
+        Draw.text(g, "★ " + b.best, 14, Phone.STATUS + 8, 0xFFFFD23F);
+        Draw.centered(g, String.valueOf(Math.round(shown)), w / 2f, 56, 3, 0xFFFFFFFF);
+        if (b.combo > 1) Draw.right(g, tr("uphone.blocks.combo", b.combo), w - 14, Phone.STATUS + 8, 0xFFFF9F1C);
+
+        Draw.roundRect(g, BX - 4, BY - 4, BOARD + 8, BOARD + 8, 7, BOARD_BG);
+        for (int r = 0; r < BlockBoard.N; r++)
+            for (int c = 0; c < BlockBoard.N; c++) {
+                float x = BX + c * CELL, y = BY + r * CELL;
+                if (b.cells[r][c] == 0) Draw.roundRect(g, x + 0.5f, y + 0.5f, CELL - 1, CELL - 1, 2, HOLE);
+                else block(g, x, y, CELL, COLORS[b.cells[r][c] - 1], 1);
+            }
+
+        // Where the held piece would land, and which lines it would clear.
+        int[][] piece = held >= 0 ? b.piece(held) : null;
+        if (piece != null) {
+            int[] at = target(piece);
+            if (at != null) preview(g, b, piece, at, COLORS[b.tray[held][2] - 1]);
+        }
+
+        for (int i = 0; i < 3; i++) {
+            int[][] p = b.piece(i);
+            if (p == null || i == held) continue;
+            float s = Math.min(15, 60f / Math.max(BlockBoard.cols(p), BlockBoard.rows(p)));
+            float cx = slotX(i), x = cx - BlockBoard.cols(p) * s / 2f, y = TRAY_Y - BlockBoard.rows(p) * s / 2f;
+            boolean fits = b.fitsAnywhere(p);
+            for (int[] q : p) block(g, x + q[1] * s, y + q[0] * s, s, COLORS[b.tray[i][2] - 1], fits ? 1 : 0.35f);
+        }
+
+        long age = now - burstAt;
+        if (age < BURST_MS) {
+            float t = age / (float) BURST_MS;
+            for (int[] c : burst) {
+                float x = BX + c[1] * CELL + CELL / 2, y = BY + c[0] * CELL + CELL / 2, s = CELL * (1 - t);
+                Draw.roundRect(g, x - s / 2, y - s / 2, s, s, 3, Draw.mix(COLORS[c[2] - 1], 0xFFFFFFFF, 1 - t));
+                for (int k = 0; k < 4; k++) { // sparks flying out of the cell
+                    double a = k * Math.PI / 2 + (c[0] * 7 + c[1] * 3) % 10 * 0.15 + 0.6;
+                    Draw.rect(g, x + (float) Math.cos(a) * t * 20 - 1.5f, y + (float) Math.sin(a) * t * 20 + t * t * 14 - 1.5f,
+                            3, 3, Draw.withAlpha(COLORS[c[2] - 1], 1 - t));
+                }
+            }
+        }
+
+        if (piece != null) {
+            float x = (float) heldX - BlockBoard.cols(piece) * CELL / 2f, y = (float) heldY - LIFT - BlockBoard.rows(piece) * CELL / 2f;
+            for (int[] q : piece) block(g, x + q[1] * CELL, y + q[0] * CELL, CELL, COLORS[b.tray[held][2] - 1], 0.96f);
+        }
+
+        long up = now - floatAt;
+        if (up < FLOAT_MS) {
+            float a = Math.min(1, (FLOAT_MS - up) / 300f), y = floatY - up / 40f;
+            Draw.centered(g, floatText, w / 2f + 1, y + 1, 2, Draw.withAlpha(0x101830, a));
+            Draw.centered(g, floatText, w / 2f, y, 2, Draw.withAlpha(0xFFFFFF, a));
+            if (!floatSub.isEmpty()) Draw.centered(g, floatSub, w / 2f, y + 18, Draw.withAlpha(0xFFD23F, a));
+        }
+
+        if (b.over() && age >= BURST_MS) {
+            Draw.rect(g, 0, 0, w, Phone.H, 0xC0101830);
+            Draw.centered(g, tr("uphone.blocks.over"), w / 2f, 150, 2, 0xFFFFFFFF);
+            Draw.centered(g, String.valueOf(b.score), w / 2f, 180, 4, 0xFFFFD23F);
+            if (b.score >= b.best && b.score > 0) Draw.centered(g, tr("uphone.blocks.record"), w / 2f, 220, 0xFF3DDC84);
+            boolean hover = Draw.inside(mx, my, 45, 250, w - 90, 32);
+            Draw.roundRect(g, 45, 250, w - 90, 32, 16, hover ? 0xFF55E89A : 0xFF3DDC84);
+            Draw.centered(g, tr("uphone.blocks.again"), w / 2f, 262, 0xFF0B2A18);
+        }
+    }
+
+    /** One beveled block. */
+    private static void block(GuiGraphicsExtractor g, float x, float y, float size, int color, float alpha) {
+        float s = size - 1, e = Math.max(1.5f, size * 0.13f);
+        Draw.roundRect(g, x + 0.5f, y + 0.5f, s, s, size * 0.14f, Draw.withAlpha(Draw.mix(color, 0xFF000000, 0.3f), alpha));
+        Draw.rect(g, x + 0.5f + e / 2, y + 0.5f, s - e, e, Draw.withAlpha(Draw.mix(color, 0xFFFFFFFF, 0.5f), alpha));
+        Draw.rect(g, x + 0.5f + e, y + 0.5f + e, s - 2 * e, s - 2 * e, Draw.withAlpha(color, alpha));
+    }
+
+    private void preview(GuiGraphicsExtractor g, BlockBoard b, int[][] piece, int[] at, int color) {
+        for (int r = 0; r < BlockBoard.N; r++) {
+            boolean row = true, col = true;
+            for (int c = 0; c < BlockBoard.N; c++) {
+                row &= b.cells[r][c] != 0 || covers(piece, at, r, c);
+                col &= b.cells[c][r] != 0 || covers(piece, at, c, r);
+            }
+            if (row) Draw.rect(g, BX, BY + r * CELL, BOARD, CELL, Draw.withAlpha(color, 0.45f));
+            if (col) Draw.rect(g, BX + r * CELL, BY, CELL, BOARD, Draw.withAlpha(color, 0.45f));
+        }
+        for (int[] q : piece) block(g, BX + (at[1] + q[1]) * CELL, BY + (at[0] + q[0]) * CELL, CELL, color, 0.4f);
+    }
+
+    private static boolean covers(int[][] piece, int[] at, int r, int c) {
+        for (int[] q : piece) if (at[0] + q[0] == r && at[1] + q[1] == c) return true;
+        return false;
+    }
+
+    /** The board cell under the held piece, or null when it does not fit there. */
+    private int[] target(int[][] piece) {
+        double left = heldX - BlockBoard.cols(piece) * CELL / 2.0, top = heldY - LIFT - BlockBoard.rows(piece) * CELL / 2.0;
+        int col = (int) Math.round((left - BX) / CELL), row = (int) Math.round((top - BY) / CELL);
+        return board().fits(piece, row, col) ? new int[]{row, col} : null;
+    }
+
+    private static float slotX(int i) {
+        return Phone.W / 2f + (i - 1) * SLOT_W;
+    }
+
+    // ---- input ----
+
+    @Override
+    public boolean click(double mx, double my) {
+        BlockBoard b = board();
+        if (b.over()) {
+            if (Draw.inside(mx, my, 45, 250, Phone.W - 90, 32)) {
+                restart();
+                phone.click();
+            }
+            return true;
+        }
+        for (int i = 0; i < 3; i++) {
+            if (b.piece(i) != null && Draw.inside(mx, my, slotX(i) - SLOT_W / 2, TRAY_Y - 40, SLOT_W, 80)) {
+                held = i;
+                heldX = mx;
+                heldY = my;
+                Phone.sound(SoundEvents.UI_BUTTON_CLICK.value(), 1.9f, 0.15f);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public void drag(double mx, double my) {
+        heldX = mx;
+        heldY = my;
+    }
+
+    @Override
+    public void release(double mx, double my) {
+        if (held < 0) return;
+        heldX = mx;
+        heldY = my;
+        int slot = held;
+        held = -1;
+        BlockBoard b = board();
+        int[][] piece = b.piece(slot);
+        if (piece == null) return;
+        int col = (int) Math.round((mx - BlockBoard.cols(piece) * CELL / 2.0 - BX) / CELL);
+        int row = (int) Math.round((my - LIFT - BlockBoard.rows(piece) * CELL / 2.0 - BY) / CELL);
+        put(slot, row, col);
+    }
+
+    private void put(int slot, int row, int col) {
+        BlockBoard b = board();
+        BlockBoard.Move move = b.place(slot, row, col);
+        if (move == null) return;
+        if (move.lines() > 0) {
+            burst.clear();
+            burst.addAll(move.cleared());
+            burstAt = floatAt = System.currentTimeMillis();
+            floatText = "+" + move.points();
+            floatSub = move.clean() ? tr("uphone.blocks.clean") : b.combo > 1 ? tr("uphone.blocks.combo", b.combo) : "";
+            floatY = BY + Math.max(1, row) * CELL;
+            // The chime climbs with the combo.
+            Phone.sound(SoundEvents.NOTE_BLOCK_PLING.value(), Math.min(2f, 0.9f + b.combo * 0.12f), 0.7f);
+            if (move.lines() > 1) Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 1.6f, 0.5f);
+        } else {
+            Phone.sound(SoundEvents.UI_BUTTON_CLICK.value(), 0.9f, 0.3f);
+        }
+        if (b.empty()) b.deal(random);
+        if (b.over()) Phone.sound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.7f, 0.8f);
+        save();
+    }
+}

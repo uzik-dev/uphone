@@ -1,0 +1,3 @@
+UPhone carries JLayer 1.0.1, an MP3 decoder by JavaZOOM (http://www.javazoom.net/javalayer/javalayer.html),
+unmodified, in META-INF/jars. JLayer is under the GNU Lesser General Public License 2.1:
+https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html

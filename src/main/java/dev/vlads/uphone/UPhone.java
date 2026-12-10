@@ -1,0 +1,107 @@
+package dev.vlads.uphone;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import dev.vlads.uphone.apps.Apps;
+import dev.vlads.uphone.net.Messenger;
+import dev.vlads.uphone.net.Relay;
+import dev.vlads.uphone.ui.Banner;
+import dev.vlads.uphone.ui.Phone;
+import dev.vlads.uphone.ui.PhoneItemRenderer;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.renderer.special.SpecialModelRenderers;
+import net.minecraft.resources.Identifier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public class UPhone implements ClientModInitializer {
+    public static final String MOD_ID = "uphone";
+    public static final Logger LOG = LoggerFactory.getLogger(MOD_ID);
+    public static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(id("phone"));
+    /** Takes the phone out of the pocket and puts it back. */
+    public static KeyMapping openKey;
+    /** Frees the mouse as a cursor on the phone (and gives the camera back). */
+    public static KeyMapping touchKey;
+
+    public static Identifier id(String path) {
+        return Identifier.fromNamespaceAndPath(MOD_ID, path);
+    }
+
+    @Override
+    public void onInitializeClient() {
+        openKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.open", InputConstants.KEY_Y, CATEGORY));
+        touchKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.touch", InputConstants.KEY_LALT, CATEGORY));
+        SpecialModelRenderers.ID_MAPPER.put(id("phone"), PhoneItemRenderer.Unbaked.MAP_CODEC);
+        HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, id("phone"), Phone::hud); // chat stays readable
+        HudElementRegistry.addLast(id("phone_touch"), Phone::hudTouch);
+        HudElementRegistry.addLast(id("banner"), Banner::hud);
+        Messenger.onIncoming = Banner::incoming;
+        dev.vlads.uphone.net.Calls.init();
+        dev.vlads.uphone.net.Avatars.init();
+        dev.vlads.uphone.net.Shop.init();
+        dev.vlads.uphone.net.Numbers.init();
+        dev.vlads.uphone.net.Broadcast.init();
+        dev.vlads.uphone.net.Attachments.init();
+        dev.vlads.uphone.net.Locations.init();
+
+        for (var c : FabricLoader.getInstance().getEntrypointContainers("uphone", UPhoneApi.Entrypoint.class)) {
+            try {
+                c.getEntrypoint().registerApps(UPhoneApi.INSTANCE);
+            } catch (Throwable t) {
+                LOG.error("{} could not add its apps to the phone", c.getProvider().getMetadata().getId(), t);
+            }
+        }
+        Apps.all(); // fixes the order once every addon is in
+
+        ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            Relay.tick(mc);
+            dev.vlads.uphone.net.Broadcast.tick(mc);
+            dev.vlads.uphone.net.Calls.tick(mc);
+            dev.vlads.uphone.net.Locations.tick(mc);
+            Phone phone = Phone.INSTANCE;
+            phone.tick();
+            Messenger.setPhoneOut(phone.isOut(), phone.looks() / 10, phone.looks() % 10, dev.vlads.uphone.ui.Selfie.local(),
+                    dev.vlads.uphone.ui.PhoneStyle.own().code());
+            Apps.tickAll();
+            while (openKey.consumeClick()) {
+                if (dev.vlads.uphone.apps.CameraApp.recording()) {
+                    dev.vlads.uphone.apps.CameraApp.stopRecording();
+                    continue;
+                }
+                if (mc.gui.screen() == null && mc.player != null) phone.toggle();
+            }
+            while (touchKey.consumeClick()) {
+                if (mc.gui.screen() != null || mc.player == null) continue;
+                if (!phone.isOut()) phone.takeOut();
+                phone.touch(true);
+            }
+        });
+    }
+
+    /** Writes a file of the player's whole or not at all: a crash half way leaves the old one. */
+    public static void write(java.nio.file.Path file, String text) throws java.io.IOException {
+        java.nio.file.Files.createDirectories(file.getParent());
+        java.nio.file.Path next = file.resolveSibling(file.getFileName() + ".tmp");
+        java.nio.file.Files.writeString(next, text);
+        try {
+            java.nio.file.Files.move(next, file, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            java.nio.file.Files.move(next, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** Copies aside a file that could not be read, before the next save writes over it. */
+    public static void keepBroken(java.nio.file.Path file) {
+        try {
+            java.nio.file.Files.copy(file, file.resolveSibling(file.getFileName() + ".broken-" + System.currentTimeMillis()));
+        } catch (java.io.IOException e) {
+            LOG.warn("Could not keep a copy of {}", file, e);
+        }
+    }
+}

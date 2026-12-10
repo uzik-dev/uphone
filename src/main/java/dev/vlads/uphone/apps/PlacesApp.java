@@ -1,0 +1,360 @@
+package dev.vlads.uphone.apps;
+
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
+import com.mojang.blaze3d.platform.InputConstants;
+import dev.vlads.uphone.UPhone;
+import dev.vlads.uphone.net.Locations;
+import dev.vlads.uphone.ui.Draw;
+import dev.vlads.uphone.ui.Phone;
+import dev.vlads.uphone.ui.TextField;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import org.joml.Matrix3x2fStack;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Saved places (a base, a portal, a village): the distance to each and an arrow that points to it. A tap opens a
+ * place to rename or delete it. With Xaero's Minimap installed its waypoints are listed here too, and new places
+ * are saved as waypoints, so both maps show them.
+ */
+public class PlacesApp extends App {
+    private static final class Place {
+        String name;
+        int x, y, z;
+        String dim;
+        /** Server address; null for places saved before this was recorded: shown everywhere. */
+        String server;
+        /** Also made a Xaero waypoint: kept as a spare copy, shown only when Xaero is not there. */
+        boolean moved;
+    }
+
+    /** A row of the list: one of the phone's own places, or a Xaero waypoint. */
+    private record Row(String name, int x, int y, int z, boolean yKnown, String dim, Place own, Xaero.Mark mark) {
+    }
+
+    record Pin(String name, int x, int z) {
+    }
+
+    private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("uphone-places.json");
+    private static final float TOP = 112, ROW = 40;
+
+    private final TextField name = new TextField(40);
+    private List<Place> places;
+    /** The place on its own page, or null for the list. */
+    private Row open;
+    private long askedAt;
+    /** What the name field held when the page opened: only a change by the player renames. */
+    private String before = "";
+    private float scroll;
+
+    public PlacesApp() {
+        super("places");
+    }
+
+    @Override
+    public int background() {
+        return Ui.GROUP_BG;
+    }
+
+    @Override
+    public void open(Phone phone) {
+        super.open(phone);
+        close(false);
+    }
+
+    @Override
+    public void hidden() {
+        close(false);
+    }
+
+    @Override
+    public void unfocus() {
+        name.focus(false);
+    }
+
+    @Override
+    public boolean typing() {
+        return name.focused();
+    }
+
+    @Override
+    public boolean back() {
+        if (open == null) return false;
+        close(true);
+        return true;
+    }
+
+    private List<Place> places() {
+        if (places == null) {
+            places = new ArrayList<>();
+            try {
+                if (Files.exists(FILE)) {
+                    List<Place> read = new Gson().fromJson(Files.readString(FILE), new TypeToken<List<Place>>() {
+                    }.getType());
+                    if (read != null) places.addAll(read);
+                }
+            } catch (IOException | RuntimeException e) {
+                UPhone.LOG.warn("Could not read {}", FILE, e);
+                UPhone.keepBroken(FILE);
+            }
+        }
+        return places;
+    }
+
+    private void save() {
+        try {
+            UPhone.write(FILE, new Gson().toJson(places()));
+        } catch (IOException e) {
+            UPhone.LOG.warn("Could not save {}", FILE, e);
+        }
+    }
+
+    private static String server() {
+        return Locations.server(Minecraft.getInstance());
+    }
+
+    private static String dimension() {
+        var mc = Minecraft.getInstance();
+        return mc.level == null ? "" : mc.level.dimension().identifier().getPath();
+    }
+
+    private List<Row> rows() {
+        String server = server();
+        boolean xaero = Xaero.ready();
+        List<Row> out = new ArrayList<>();
+        if (xaero) {
+            String dim = Xaero.dimension(dimension());
+            for (Xaero.Mark m : Xaero.marks()) out.add(new Row(m.name(), m.x(), m.y(), m.z(), m.yKnown(), dim, null, m));
+        }
+        for (Place p : places()) {
+            if (xaero && p.moved || p.server != null && !p.server.equals(server)) continue;
+            out.add(new Row(p.name, p.x, p.y, p.z, true, p.dim, p, null));
+        }
+        return out;
+    }
+
+    /** The places of the world the player is in, for the map. */
+    List<Pin> pins() {
+        return rows().stream().filter(r -> r.dim.equals(dimension()) && (r.mark == null || !r.mark.hidden()))
+                .map(r -> new Pin(r.name, r.x, r.z)).toList();
+    }
+
+    /** The phone's own places that Xaero does not have yet and can take: same server, same dimension. */
+    private List<Place> movable() {
+        String server = server();
+        // Every world of one's own has the same empty server name: their places cannot be told apart, so stay put.
+        if (server.isEmpty() || !Xaero.ready()) return List.of();
+        String dim = Xaero.dimension(dimension());
+        return places().stream().filter(p -> !p.moved && server.equals(p.server) && p.dim.equals(dim)).toList();
+    }
+
+    private void show(Row r) {
+        open = r;
+        name.set(r.name);
+        before = name.value(); // may be a cut copy of a longer waypoint name
+        askedAt = 0;
+    }
+
+    /** Leaves the page of a place, taking the typed name when {@code keep}. */
+    private void close(boolean keep) {
+        unfocus();
+        if (open != null && keep) {
+            String typed = name.value().strip();
+            if (!typed.isEmpty() && !name.value().equals(before)) {
+                if (open.mark != null) {
+                    Xaero.rename(open.mark, typed);
+                } else {
+                    open.own.name = typed;
+                    save();
+                }
+            }
+        }
+        open = null;
+    }
+
+    private void delete() {
+        if (open.mark != null) {
+            // The spare copy kept for the day Xaero is gone goes with it.
+            if (Xaero.remove(open.mark)) {
+                String server = server();
+                places().removeIf(p -> p.moved && p.x == open.x && p.y == open.y && p.z == open.z
+                        && p.dim.equals(open.dim) && server.equals(p.server));
+            }
+        } else {
+            places().remove(open.own);
+        }
+        save();
+        close(false);
+    }
+
+    private static String distance(Row r) {
+        var player = Minecraft.getInstance().player;
+        double y = r.yKnown ? r.y : player.getY();
+        return tr("uphone.places.distance", Math.round(Math.sqrt(player.distanceToSqr(r.x + 0.5, y, r.z + 0.5))));
+    }
+
+    // ---- drawing ----
+
+    @Override
+    public void render(GuiGraphicsExtractor g, double mx, double my) {
+        if (open != null) renderPlace(g);
+        else renderList(g, mx, my);
+    }
+
+    private void renderList(GuiGraphicsExtractor g, double mx, double my) {
+        Minecraft mc = Minecraft.getInstance();
+        int w = Phone.W;
+        Ui.largeTitle(g, title(), Ui.LABEL);
+        boolean hover = Draw.inside(mx, my, 12, 70, w - 24, 28);
+        Draw.roundRect(g, 12, 70, w - 24, 28, 11, hover ? Draw.mix(Ui.BLUE, 0xFF000000, 0.15f) : Ui.BLUE);
+        Draw.centered(g, tr("uphone.places.here"), w / 2f, 80, 0xFFFFFFFF);
+        List<Row> list = rows();
+        if (list.isEmpty()) {
+            Draw.centered(g, tr("uphone.places.empty"), w / 2f, 180, Ui.SECONDARY);
+            return;
+        }
+        int bottom = bottom();
+        g.enableScissor(0, (int) TOP - 8, w, bottom);
+        Draw.roundRect(g, 12, TOP - scroll, w - 24, list.size() * ROW, 11, Ui.CELL);
+        Matrix3x2fStack pose = g.pose();
+        for (int i = 0; i < list.size(); i++) {
+            Row r = list.get(i);
+            float y = TOP + i * ROW - scroll;
+            if (y < TOP - ROW || y > bottom) continue;
+            boolean here = r.dim.equals(dimension());
+            if (Draw.inside(mx, my, 12, y, w - 24, ROW) && my < bottom) Draw.roundRect(g, 12, y, w - 24, ROW, 11, 0xFFE5E5EA);
+            Draw.text(g, Draw.fit(r.name, w - 100), 24, y + 8, Ui.LABEL);
+            String sub = here && mc.player != null ? distance(r) : r.dim.replace('_', ' ');
+            if (r.mark != null) sub += " · Xaero";
+            Draw.text(g, Draw.fit(sub, w - 90), 24, y + 22, Ui.SECONDARY);
+            if (here && mc.player != null) {
+                // The arrow turns with the player: straight up means straight ahead.
+                double dx = r.x + 0.5 - mc.player.getX(), dz = r.z + 0.5 - mc.player.getZ();
+                float target = (float) Math.toDegrees(Math.atan2(-dx, dz));
+                float rel = target - mc.player.getYRot();
+                pose.pushMatrix();
+                pose.translate(w - 50, y + ROW / 2f);
+                pose.rotate((float) Math.toRadians(rel));
+                Draw.rect(g, -1, -4, 2, 12, Ui.BLUE);
+                pose.translate(0, -5);
+                pose.rotate((float) Math.toRadians(40));
+                Draw.rect(g, -1, 0, 2, 6, Ui.BLUE);
+                pose.rotate((float) Math.toRadians(-80));
+                Draw.rect(g, -1, 0, 2, 6, Ui.BLUE);
+                pose.popMatrix();
+            }
+            Ui.chevron(g, w - 26, y + ROW / 2f - 4);
+            if (i > 0) Draw.rect(g, 24, y, w - 36, 0.5f, Ui.SEPARATOR);
+        }
+        g.disableScissor();
+        int waiting = movable().size();
+        if (waiting > 0) Draw.centered(g, tr("uphone.places.to_xaero", waiting), w / 2f, bottom + 8, Ui.BLUE);
+    }
+
+    /** Where the list ends: higher when there is something to move to Xaero. */
+    private int bottom() {
+        return movable().isEmpty() ? Phone.H - 14 : Phone.H - 36;
+    }
+
+    private void renderPlace(GuiGraphicsExtractor g) {
+        int w = Phone.W;
+        Draw.text(g, "< " + title(), 12, Phone.STATUS + 8, Ui.BLUE);
+        Draw.right(g, tr("uphone.places.done"), w - 12, Phone.STATUS + 8, Ui.BLUE);
+        Draw.roundRect(g, 14, 60, w - 28, 24, 9, Ui.CELL);
+        name.render(g, 24, 68, w - 48, Ui.LABEL, 0xFF9A9AA0);
+        Draw.roundRect(g, 14, 96, w - 28, 44, 10, Ui.CELL);
+        Draw.text(g, "X " + open.x + "   Y " + (open.yKnown ? String.valueOf(open.y) : "~") + "   Z " + open.z, 24, 106, Ui.LABEL);
+        boolean here = open.dim.equals(dimension()) && Minecraft.getInstance().player != null;
+        Draw.text(g, here ? distance(open) : open.dim.replace('_', ' '), 24, 122, Ui.SECONDARY);
+        Draw.roundRect(g, 14, 154, w - 28, 28, 10, Ui.CELL);
+        boolean sure = System.currentTimeMillis() - askedAt < 3000;
+        Draw.centered(g, tr(sure ? "uphone.places.delete_sure" : "uphone.places.delete"), w / 2f, 164, 0xFFFF3B30);
+        if (open.mark != null) Draw.centered(g, tr("uphone.places.from_xaero"), w / 2f, 196, Ui.SECONDARY);
+    }
+
+    // ---- input ----
+
+    @Override
+    public boolean click(double mx, double my) {
+        Minecraft mc = Minecraft.getInstance();
+        if (open != null) {
+            if (my < Phone.STATUS + 24) {
+                close(true);
+            } else if (my >= 60 && my < 84) {
+                name.focus(true);
+            } else if (my >= 154 && my < 182) {
+                if (System.currentTimeMillis() - askedAt < 3000) delete();
+                else askedAt = System.currentTimeMillis();
+            } else {
+                return false;
+            }
+            phone.click();
+            return true;
+        }
+        if (Draw.inside(mx, my, 12, 70, Phone.W - 24, 28) && mc.player != null) {
+            String called = tr("uphone.places.name", rows().size() + 1);
+            int x = mc.player.getBlockX(), y = mc.player.getBlockY(), z = mc.player.getBlockZ();
+            // The minimap may be looking at another dimension: a waypoint added then would land there.
+            if (!(Xaero.ready() && Xaero.dimension(dimension()).equals(dimension()) && Xaero.add(called, x, y, z))) {
+                Place p = new Place();
+                p.name = called;
+                p.x = x;
+                p.y = y;
+                p.z = z;
+                p.dim = dimension();
+                p.server = server();
+                places().add(p);
+                save();
+            }
+            phone.click();
+            return true;
+        }
+        if (my >= bottom()) {
+            List<Place> waiting = movable();
+            if (waiting.isEmpty()) return false;
+            for (Place p : waiting) if (Xaero.add(p.name, p.x, p.y, p.z)) p.moved = true;
+            save();
+            scroll = 0;
+            phone.click();
+            return true;
+        }
+        if (my < TOP) return false;
+        List<Row> list = rows();
+        int i = (int) ((my - TOP + scroll) / ROW);
+        if (i < 0 || i >= list.size()) return false;
+        show(list.get(i));
+        phone.click();
+        return true;
+    }
+
+    @Override
+    public boolean scroll(double mx, double my, double amount) {
+        float max = Math.max(0, rows().size() * ROW - (bottom() - TOP));
+        scroll = Math.max(0, Math.min(max, scroll - (float) amount * 20));
+        return true;
+    }
+
+    @Override
+    public boolean key(KeyEvent event) {
+        if (!typing()) return false;
+        if (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER) {
+            close(true);
+            return true;
+        }
+        return name.key(event);
+    }
+
+    @Override
+    public boolean chr(CharacterEvent event) {
+        return name.chr(event);
+    }
+}

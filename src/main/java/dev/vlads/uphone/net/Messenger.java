@@ -1,0 +1,464 @@
+package dev.vlads.uphone.net;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import dev.vlads.uphone.UPhone;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+/** Chats as the phone knows them, kept in step with the relay. Game thread only. */
+public final class Messenger {
+    /** A photo or a voice message: its kind ("photo", "voice"), the id to fetch it by, and its size or length. */
+    public record Media(String kind, String id, int w, int h, int ms) {
+    }
+
+    public static final class Msg {
+        public final long id;
+        public final String from, text, nonce;
+        public final long ts;
+        public boolean pending;
+        public Media media; // null for plain text
+
+        Msg(long id, String from, String text, long ts, String nonce, boolean pending) {
+            this.id = id;
+            this.from = from;
+            this.text = text;
+            this.ts = ts;
+            this.nonce = nonce;
+            this.pending = pending;
+        }
+    }
+
+    public static final class Chat {
+        public final String id;
+        public String kind, name;
+        public List<String> members = List.of();
+        public final List<Msg> msgs = new ArrayList<>();
+        public Msg last;
+        public int unread;
+        public boolean historyLoaded, moreHistory = true, loadingHistory;
+
+        Chat(String id) {
+            this.id = id;
+        }
+
+        public boolean group() {
+            return "group".equals(kind);
+        }
+
+        /** The other person in a DM, or the group's name. */
+        public String title() {
+            if (group()) return name == null ? "?" : name;
+            for (String m : members) if (!m.equalsIgnoreCase(me)) return m;
+            return members.isEmpty() ? "?" : members.get(0);
+        }
+
+        /** The title for the screen: a DM goes by the contact's name when there is one. */
+        public String shown() {
+            return group() ? title() : dev.vlads.uphone.PhoneConfig.nameOf(title());
+        }
+
+        public long lastTs() {
+            return last == null ? 0 : last.ts;
+        }
+    }
+
+    private static final Map<String, Chat> CHATS = new LinkedHashMap<>();
+    private static final Set<String> ONLINE = new HashSet<>();
+    private static final List<String> ONLINE_NAMES = new ArrayList<>();
+    /** Players who blocked this one (lower case): the relay never reports them online to this phone. */
+    private static final Set<String> HIDDEN = new HashSet<>();
+    private static final Map<String, Integer> PHONES = new HashMap<>();
+    private static final Map<String, Integer> STYLES = new HashMap<>();
+    private static String me = "";
+    private static int sentPhone;
+    /** Called when a message from someone else arrives: chat, message. */
+    public static Consumer<Chat> onIncoming = c -> {
+    };
+    /** Chat id the player is looking at right now, or null. Messages there count as read. */
+    public static String viewing;
+    /** Chat the relay just created or opened for us and the UI should switch to. */
+    public static String openRequest;
+    public static String lastError;
+
+    private Messenger() {
+    }
+
+    public static String me() {
+        return me;
+    }
+
+    public static List<Chat> chats() {
+        List<Chat> list = new ArrayList<>(CHATS.values());
+        list.sort(Comparator.comparingLong(Chat::lastTs).reversed());
+        return list;
+    }
+
+    public static Chat chat(String id) {
+        return CHATS.get(id);
+    }
+
+    private static String key(String nickOrChat) {
+        return nickOrChat.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** Blocked: nothing from this player (or chat id) is shown or heard. */
+    public static boolean blocked(String nickOrChat) {
+        return dev.vlads.uphone.PhoneConfig.get().blocked.contains(key(nickOrChat));
+    }
+
+    /** Muted: no sounds or notifications from this player (or chat id). */
+    public static boolean muted(String nickOrChat) {
+        return dev.vlads.uphone.PhoneConfig.get().muted.contains(key(nickOrChat));
+    }
+
+    public static void block(String nickOrChat, boolean on) {
+        var cfg = dev.vlads.uphone.PhoneConfig.get();
+        if (on) cfg.blocked.add(key(nickOrChat));
+        else cfg.blocked.remove(key(nickOrChat));
+        cfg.save();
+        if (on && Locations.sharedWith(nickOrChat)) Locations.toggle(nickOrChat);
+        // Blocking someone in the middle of a call hangs up: their phone must not go on hearing this one.
+        if (on && Calls.busy() && key(Calls.room.isEmpty() ? Calls.peer : Calls.room).equals(key(nickOrChat))) Calls.end();
+        sendBlocks();
+    }
+
+    /** The relay hides this player from those they blocked, so it has to know who they are. */
+    private static void sendBlocks() {
+        JsonObject o = Relay.json("blocks");
+        JsonArray nicks = new JsonArray();
+        for (String b : dev.vlads.uphone.PhoneConfig.get().blocked) if (!b.startsWith("g:")) nicks.add(b);
+        o.add("nicks", nicks);
+        Relay.send(o);
+    }
+
+    /** That player blocked this one. */
+    public static boolean hidFromMe(String nick) {
+        return HIDDEN.contains(key(nick));
+    }
+
+    private static void readHidden(JsonArray arr) {
+        HIDDEN.clear();
+        if (arr == null) return; // an older relay
+        for (JsonElement e : arr) HIDDEN.add(key(e.getAsString()));
+    }
+
+    public static void mute(String nickOrChat, boolean on) {
+        var cfg = dev.vlads.uphone.PhoneConfig.get();
+        if (on) cfg.muted.add(key(nickOrChat));
+        else cfg.muted.remove(key(nickOrChat));
+        cfg.save();
+    }
+
+    public static boolean online(String nick) {
+        return ONLINE.contains(nick.toLowerCase());
+    }
+
+    /** Make * 10 + colour of that player's phone when it is out (and they use the mod), else -1; plus 100 while they are on a selfie or video call. */
+    public static int phoneStyle(String nick) {
+        return STYLES.getOrDefault(nick.toLowerCase(), 0);
+    }
+
+    public static int phoneLook(String nick) {
+        return PHONES.getOrDefault(nick.toLowerCase(), -1);
+    }
+
+    /** Tell the relay whether our own phone is out and which one it is; only changes are sent. */
+    public static void setPhoneOut(boolean on, int make, int color, boolean selfie, int style) {
+        int look = on ? 1 + make * 10 + color + (selfie ? 100 : 0) + style * 1000 : 0;
+        if (look == sentPhone) return;
+        JsonObject o = Relay.json("phone");
+        o.addProperty("on", on);
+        o.addProperty("m", make);
+        o.addProperty("c", color);
+        o.addProperty("s", selfie);
+        o.addProperty("k", style / 100);
+        o.addProperty("h", style % 100);
+        if (Relay.send(o)) sentPhone = look;
+    }
+
+    private static void readPhones(JsonObject o) {
+        PHONES.clear();
+        STYLES.clear();
+        if (o == null || !o.has("looks")) return;
+        for (var e : o.getAsJsonObject("looks").entrySet()) PHONES.put(e.getKey().toLowerCase(), e.getValue().getAsInt());
+        if (!o.has("styles")) return; // an older relay
+        for (var e : o.getAsJsonObject("styles").entrySet()) STYLES.put(e.getKey().toLowerCase(), e.getValue().getAsInt());
+    }
+
+    public static int unreadTotal() {
+        int n = 0;
+        for (Chat c : CHATS.values()) if (!blocked(c)) n += c.unread;
+        return n;
+    }
+
+    /** The chat itself, or the person on the other side of a DM, is blocked. */
+    public static boolean blocked(Chat c) {
+        return blocked(c.group() ? c.id : c.title());
+    }
+
+    public static boolean muted(Chat c) {
+        return muted(c.group() ? c.id : c.title());
+    }
+
+    // ---- actions ----
+
+    /** A photo or voice message: uploaded to the relay, which then posts it to the chat. */
+    public static boolean sendMedia(Chat chat, String kind, byte[] data, int w, int h, int ms) {
+        String nonce = UUID.randomUUID().toString();
+        JsonObject o = Relay.json("upload");
+        o.addProperty("chat", chat.id);
+        o.addProperty("kind", kind);
+        o.addProperty("data", java.util.Base64.getEncoder().encodeToString(data));
+        o.addProperty("w", w);
+        o.addProperty("h", h);
+        o.addProperty("ms", ms);
+        o.addProperty("nonce", nonce);
+        if (!Relay.send(o)) return false;
+        Msg m = new Msg(-1, me, "", System.currentTimeMillis(), nonce, true);
+        m.media = new Media(kind, nonce, w, h, ms);
+        Attachments.put(nonce, data);
+        chat.msgs.add(m);
+        chat.last = m;
+        return true;
+    }
+
+    private static Msg msg(JsonObject o, boolean withNonce) {
+        Msg m = new Msg(o.get("id").getAsLong(), str(o, "from"), str(o, "text"), o.get("ts").getAsLong(),
+                withNonce && o.has("nonce") ? str(o, "nonce") : null, false);
+        if (o.has("media") && o.get("media").isJsonObject()) {
+            JsonObject x = o.getAsJsonObject("media");
+            m.media = new Media(str(x, "kind"), str(x, "id"), num(x, "w"), num(x, "h"), num(x, "ms"));
+        }
+        return m;
+    }
+
+    private static int num(JsonObject o, String key) {
+        JsonElement e = o.get(key);
+        return e == null || !e.isJsonPrimitive() ? 0 : e.getAsInt();
+    }
+
+    public static void openDm(String nick) {
+        JsonObject o = Relay.json("open_dm");
+        o.addProperty("nick", nick);
+        Relay.send(o);
+    }
+
+    public static void createGroup(String name, List<String> members) {
+        JsonObject o = Relay.json("create_group");
+        o.addProperty("name", name);
+        JsonArray arr = new JsonArray();
+        members.forEach(arr::add);
+        o.add("members", arr);
+        Relay.send(o);
+    }
+
+    public static void leave(String chatId) {
+        JsonObject o = Relay.json("leave");
+        o.addProperty("chat", chatId);
+        Relay.send(o);
+    }
+
+    public static boolean send(Chat chat, String text) {
+        String nonce = UUID.randomUUID().toString();
+        JsonObject o = Relay.json("send");
+        o.addProperty("chat", chat.id);
+        o.addProperty("text", text);
+        o.addProperty("nonce", nonce);
+        if (!Relay.send(o)) return false;
+        Msg m = new Msg(-1, me, text, System.currentTimeMillis(), nonce, true);
+        chat.msgs.add(m);
+        chat.last = m;
+        return true;
+    }
+
+    public static void loadHistory(Chat chat) {
+        if (chat.loadingHistory || !chat.moreHistory) return;
+        JsonObject o = Relay.json("history");
+        o.addProperty("chat", chat.id);
+        long oldest = chat.msgs.stream().filter(m -> m.id > 0).mapToLong(m -> m.id).min().orElse(-1);
+        if (oldest > 0) o.addProperty("before", oldest);
+        if (Relay.send(o)) chat.loadingHistory = true;
+    }
+
+    public static void markRead(Chat chat) {
+        if (chat.unread == 0) return;
+        chat.unread = 0;
+        JsonObject o = Relay.json("read");
+        o.addProperty("chat", chat.id);
+        Relay.send(o);
+    }
+
+    // ---- frames from the relay ----
+
+    static void onDisconnected() {
+        for (Chat c : CHATS.values()) {
+            c.loadingHistory = false;
+            c.msgs.removeIf(m -> m.pending);
+        }
+        ONLINE.clear();
+        ONLINE_NAMES.clear();
+        HIDDEN.clear();
+        PHONES.clear();
+        STYLES.clear();
+        Calls.forgetRooms();
+        Numbers.clear();
+        Locations.clear();
+        Attachments.forgetRequests();
+    }
+
+    static void handle(JsonObject m) {
+        switch (str(m, "t")) {
+            case "welcome" -> {
+                me = str(m, "nick");
+                Relay.onWelcome();
+                CHATS.clear();
+                readChats(m.getAsJsonArray("chats"));
+                readOnline(m.getAsJsonArray("online"));
+                readPhones(m.getAsJsonObject("phones"));
+                readHidden(m.getAsJsonArray("hidden"));
+                Calls.readRooms(m.getAsJsonObject("rooms"));
+                sentPhone = 0;
+                sendBlocks();
+                Avatars.CHAT.welcome(m);
+                Avatars.CASE.welcome(m);
+                Numbers.welcome(m);
+                Broadcast.welcome(m);
+                Shop.welcome(m);
+            }
+            case "phones" -> readPhones(m);
+            case "chats" -> readChats(m.getAsJsonArray("chats"));
+            case "chat" -> {
+                Chat c = readChat(m.getAsJsonObject("chat"));
+                if (m.has("open") && m.get("open").getAsBoolean()) openRequest = c.id;
+            }
+            case "left" -> {
+                CHATS.remove(str(m, "chat"));
+                if (Calls.room.equals(str(m, "chat"))) Calls.end();
+                Calls.forgetRoom(str(m, "chat"));
+            }
+            case "online" -> {
+                readOnline(m.getAsJsonArray("nicks"));
+                readHidden(m.getAsJsonArray("hidden"));
+            }
+            case "msg" -> onMsg(m);
+            case "history" -> onHistory(m);
+            case "error" -> {
+                lastError = str(m, "code");
+                String failed = str(m, "nonce");
+                if (!failed.isEmpty()) for (Chat c : CHATS.values()) c.msgs.removeIf(x -> x.pending && failed.equals(x.nonce));
+                if ("media_limit".equals(lastError)) {
+                    dev.vlads.uphone.ui.Banner.notify(dev.vlads.uphone.apps.Apps.MESSAGES, "UPhone",
+                            net.minecraft.client.resources.language.I18n.get("uphone.msg.media_limit"));
+                }
+                if ("nick_taken".equals(lastError)) Relay.onNickTaken();
+                var h = HANDLERS.get("error");
+                if (h != null) h.accept(m);
+                UPhone.LOG.info("UPhone relay error: {}", lastError);
+            }
+            default -> {
+                var h = HANDLERS.get(str(m, "t"));
+                if (h != null) h.accept(m);
+            }
+        }
+    }
+
+    /** Handlers for relay messages that are not about chats (ideas, addon apps), by message type. */
+    public static final Map<String, java.util.function.Consumer<JsonObject>> HANDLERS = new java.util.HashMap<>();
+
+    private static void readChats(JsonArray arr) {
+        if (arr == null) return;
+        for (JsonElement e : arr) readChat(e.getAsJsonObject());
+    }
+
+    private static Chat readChat(JsonObject o) {
+        String id = str(o, "id");
+        Chat c = CHATS.computeIfAbsent(id, Chat::new);
+        c.kind = str(o, "kind");
+        c.name = o.has("name") && !o.get("name").isJsonNull() ? o.get("name").getAsString() : null;
+        List<String> members = new ArrayList<>();
+        for (JsonElement e : o.getAsJsonArray("members")) members.add(e.getAsString());
+        c.members = members;
+        c.unread = id.equals(viewing) ? 0 : o.get("unread").getAsInt();
+        if (o.has("last") && o.get("last").isJsonObject()) c.last = msg(o.getAsJsonObject("last"), false);
+        return c;
+    }
+
+    private static void readOnline(JsonArray arr) {
+        ONLINE.clear();
+        ONLINE_NAMES.clear();
+        if (arr == null) return;
+        for (JsonElement e : arr) {
+            ONLINE.add(e.getAsString().toLowerCase());
+            ONLINE_NAMES.add(e.getAsString());
+        }
+    }
+
+    /** Everyone with the phone who is online now, as they spell their name; callable people. */
+    public static List<String> onlineNames() {
+        return List.copyOf(ONLINE_NAMES);
+    }
+
+    private static void onMsg(JsonObject o) {
+        String chatId = str(o, "chat");
+        Chat c = CHATS.get(chatId);
+        if (c == null) {
+            // A chat we did not know yet (someone wrote to us first): ask for the list, the message comes with it.
+            Relay.send(Relay.json("chats"));
+            c = new Chat(chatId);
+            c.kind = chatId.startsWith("g:") ? "group" : "dm";
+            CHATS.put(chatId, c);
+        }
+        Msg m = msg(o, true);
+        String nonce = m.nonce;
+        if (nonce != null) {
+            c.msgs.removeIf(x -> x.pending && nonce.equals(x.nonce));
+            // Our own photo or voice message: keep the data under its real id, so it is not fetched again.
+            if (m.media != null) Attachments.rename(nonce, m.media.id());
+        }
+        if (c.historyLoaded && c.msgs.stream().noneMatch(x -> x.id == m.id)) c.msgs.add(m);
+        c.last = m;
+        boolean mine = m.from.equalsIgnoreCase(me);
+        if (!mine && !blocked(c) && !blocked(m.from)) {
+            if (chatId.equals(viewing)) markReadNow(c);
+            else c.unread++;
+            if (!muted(c) && !muted(m.from)) onIncoming.accept(c);
+        }
+    }
+
+    private static void markReadNow(Chat c) {
+        c.unread = 1;
+        markRead(c);
+    }
+
+    private static void onHistory(JsonObject o) {
+        Chat c = CHATS.get(str(o, "chat"));
+        if (c == null) return;
+        List<Msg> older = new ArrayList<>();
+        for (JsonElement e : o.getAsJsonArray("msgs")) {
+            JsonObject x = e.getAsJsonObject();
+            long id = x.get("id").getAsLong();
+            if (c.msgs.stream().anyMatch(m -> m.id == id)) continue;
+            older.add(msg(x, false));
+        }
+        c.msgs.addAll(0, older);
+        c.historyLoaded = true;
+        c.loadingHistory = false;
+        c.moreHistory = o.get("more").getAsBoolean();
+    }
+
+    private static String str(JsonObject o, String key) {
+        JsonElement e = o.get(key);
+        return e == null || e.isJsonNull() ? "" : e.getAsString();
+    }
+}

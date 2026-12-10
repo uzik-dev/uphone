@@ -1,0 +1,195 @@
+package dev.vlads.uphone.net;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import dev.vlads.uphone.PhoneConfig;
+import dev.vlads.uphone.UPhone;
+import net.minecraft.client.Minecraft;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.WebSocket;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+
+/**
+ * The WebSocket to the UPhone relay. Connects once the player is in a world, logs in with the nick and the
+ * phone's own secret token, and reconnects with a growing pause when the line drops. Every frame received is
+ * handed to {@link Messenger} on the game thread.
+ */
+public final class Relay {
+    public enum Status {OFF, CONNECTING, ONLINE, NO_SERVER, NICK_TAKEN}
+
+    private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    private static volatile WebSocket socket;
+    /** Call frames waiting to go out; on a slow line new ones are dropped instead of piling up. */
+    private static final java.util.concurrent.atomic.AtomicInteger mediaQueued = new java.util.concurrent.atomic.AtomicInteger();
+    private static Status status = Status.OFF;
+    private static long retryAt;
+    private static int failures;
+    private static long lastPing;
+    /** The JDK socket refuses a send while another is pending, so frames go one after another. */
+    private static CompletableFuture<?> sending = CompletableFuture.completedFuture(null);
+
+    private Relay() {
+    }
+
+    public static Status status() {
+        return status;
+    }
+
+    /** Called every client tick. */
+    public static void tick(Minecraft mc) {
+        if (mc.player == null) return; // the phone is used in a world; stay connected after leaving it
+        String url = PhoneConfig.get().server;
+        if (url == null || url.isBlank()) {
+            status = Status.NO_SERVER;
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (socket == null && status != Status.CONNECTING && status != Status.NICK_TAKEN && now >= retryAt) connect(url, mc);
+        if (status == Status.ONLINE && now - lastPing > 30_000) {
+            lastPing = now;
+            WebSocket ws = socket;
+            // A protocol ping keeps the line open; the relay answers it without waking up, so it costs nothing.
+            if (ws != null) ws.sendPing(java.nio.ByteBuffer.allocate(0));
+        }
+    }
+
+    private static void connect(String url, Minecraft mc) {
+        status = Status.CONNECTING;
+        String nick = mc.getUser().getName();
+        CompletableFuture<WebSocket> connecting;
+        try {
+            connecting = HTTP.newWebSocketBuilder()
+                    .connectTimeout(Duration.ofSeconds(10))
+                    .buildAsync(URI.create(url), new Listener());
+        } catch (RuntimeException e) {
+            connecting = CompletableFuture.failedFuture(e);
+        }
+        connecting.whenComplete((ws, err) -> mc.execute(() -> {
+                    if (err != null) {
+                        UPhone.LOG.info("UPhone relay not reachable: {}", err.toString());
+                        dropped();
+                        return;
+                    }
+                    socket = ws;
+                    JsonObject hello = json("hello");
+                    hello.addProperty("nick", nick);
+                    hello.addProperty("token", PhoneConfig.get().token());
+                    hello.addProperty("v", 1);
+                    hello.addProperty("digits", Numbers.DIGITS); // the relay takes money for long numbers only to a phone that reads them
+                    send(hello);
+                }));
+    }
+
+    private static void dropped() {
+        socket = null;
+        if (status == Status.NICK_TAKEN) return;
+        status = Status.OFF;
+        failures++;
+        long pause = Math.min(60_000, 2_000L << Math.min(5, failures - 1));
+        retryAt = System.currentTimeMillis() + pause;
+        Messenger.onDisconnected();
+    }
+
+    /** The relay accepted us. */
+    static void onWelcome() {
+        status = Status.ONLINE;
+        failures = 0;
+        lastPing = System.currentTimeMillis();
+    }
+
+    static void onNickTaken() {
+        status = Status.NICK_TAKEN;
+    }
+
+    /** Try again now, e.g. after the server address changed. */
+    public static void reconnect() {
+        WebSocket ws = socket;
+        socket = null;
+        if (ws != null) ws.abort();
+        status = Status.OFF;
+        failures = 0;
+        retryAt = 0;
+    }
+
+    public static synchronized boolean send(JsonObject obj) {
+        WebSocket ws = socket;
+        if (ws == null) return false;
+        String text = obj.toString();
+        sending = sending.handle((a, b) -> null).thenCompose(a -> ws.sendText(text, true));
+        return true;
+    }
+
+    /** A binary frame of a call (voice or a picture), from any thread. */
+    static synchronized void sendMedia(byte[] data) {
+        WebSocket ws = socket;
+        if (ws == null || mediaQueued.get() > 12) return;
+        mediaQueued.incrementAndGet();
+        sending = sending.handle((a, b) -> null).thenCompose(a -> ws.sendBinary(java.nio.ByteBuffer.wrap(data), true))
+                .whenComplete((a, b) -> mediaQueued.decrementAndGet());
+    }
+
+    public static JsonObject json(String type) {
+        JsonObject o = new JsonObject();
+        o.addProperty("t", type);
+        return o;
+    }
+
+    private static final class Listener implements WebSocket.Listener {
+        private final StringBuilder buffer = new StringBuilder();
+        private final java.io.ByteArrayOutputStream binary = new java.io.ByteArrayOutputStream();
+
+        @Override
+        public CompletionStage<?> onBinary(WebSocket ws, java.nio.ByteBuffer data, boolean last) {
+            byte[] part = new byte[data.remaining()];
+            data.get(part);
+            if (binary.size() + part.length <= 128 * 1024) binary.writeBytes(part);
+            if (last) {
+                byte[] whole = binary.toByteArray();
+                binary.reset();
+                if (ws == socket) CallMedia.receive(whole);
+            }
+            ws.request(1);
+            return null;
+        }
+
+        @Override
+        public CompletionStage<?> onText(WebSocket ws, CharSequence data, boolean last) {
+            buffer.append(data);
+            if (last) {
+                String text = buffer.toString();
+                buffer.setLength(0);
+                Minecraft.getInstance().execute(() -> {
+                    if (ws != socket) return;
+                    try {
+                        Messenger.handle(JsonParser.parseString(text).getAsJsonObject());
+                    } catch (RuntimeException e) {
+                        UPhone.LOG.warn("Bad frame from the UPhone relay", e);
+                    }
+                });
+            }
+            ws.request(1);
+            return null;
+        }
+
+        @Override
+        public CompletionStage<?> onClose(WebSocket ws, int code, String reason) {
+            Minecraft.getInstance().execute(() -> {
+                if (ws != socket) return;
+                if (code == 4001) onNickTaken();
+                dropped();
+            });
+            return null;
+        }
+
+        @Override
+        public void onError(WebSocket ws, Throwable error) {
+            Minecraft.getInstance().execute(() -> {
+                if (ws == socket) dropped();
+            });
+        }
+    }
+}

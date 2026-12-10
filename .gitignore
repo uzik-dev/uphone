@@ -1,0 +1,13 @@
+.gradle/
+build/
+run/
+out/
+.idea/
+*.iml
+server/node_modules/
+server/.wrangler/
+server/.dev.vars
+# Not ours to publish: the optional Rinku mod (LGPL) and the photos two cases were made from.
+libs/
+tools/art/
+preview-*.png

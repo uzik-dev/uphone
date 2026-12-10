@@ -1,0 +1,432 @@
+package dev.vlads.uphone.apps;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import dev.vlads.uphone.net.Avatars;
+import dev.vlads.uphone.net.Numbers;
+import dev.vlads.uphone.net.Personal;
+import dev.vlads.uphone.net.Relay;
+import dev.vlads.uphone.net.Shop;
+import dev.vlads.uphone.ui.Draw;
+import dev.vlads.uphone.ui.Phone;
+import dev.vlads.uphone.ui.PhoneStyle;
+import dev.vlads.uphone.ui.TextField;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.resources.Identifier;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The seller's own page, opened from Settings: prices of cases, taking them out of the shop, numbers to sell,
+ * players' pictures for a case of their own, and waiting purchases. The relay takes changes from the seller only.
+ */
+public class ShopApp extends App {
+    private enum Tab {CASES, NUMBERS, PERSONAL, ORDERS}
+
+    private static final int W = Phone.W;
+    private static final float TAB_Y = 62, LIST_Y = 88, END = Phone.H - 26;
+    private static final float CASE_ROW = 38, NUMBER_ROW = 28, ASK_ROW = 100, ORDER_ROW = 40, FORM_H = 78;
+    private static final int RED = 0xFFFF3B30, GREEN = 0xFF34C759, GREY = 0xFFE5E5EA;
+    private static final int PERSONAL_PRICE = 500;
+
+    private Tab tab = Tab.CASES;
+    private float scroll;
+    /** The price being typed: a case "c7" or a request's nick; empty while none. */
+    private String editing = "";
+    private final TextField price = new TextField(7), number = new TextField(Numbers.MAX_DIGITS), numberPrice = new TextField(7);
+    /** Prices typed for requests, by nick. */
+    private final Map<String, Integer> asked = new HashMap<>();
+    /** The thing whose removal was tapped once: a second tap within three seconds does it. */
+    private String armed = "";
+    private long armedAt;
+    /** Lists as last drawn: a click means the row that was seen. */
+    private List<PhoneStyle.Case> cases = List.of();
+    private List<Numbers.Cool> numbers = List.of();
+    private List<Personal.Ask> asks = List.of();
+    private List<Shop.Order> orders = List.of();
+
+    public ShopApp() {
+        super("shop");
+    }
+
+    @Override
+    public Identifier icon() {
+        return Apps.SETTINGS.icon();
+    }
+
+    @Override
+    public int background() {
+        return Ui.GROUP_BG;
+    }
+
+    @Override
+    public void hidden() {
+        unfocus();
+        scroll = 0;
+        armed = "";
+    }
+
+    @Override
+    public void unfocus() {
+        editing = "";
+        price.focus(false);
+        number.focus(false);
+        numberPrice.focus(false);
+    }
+
+    @Override
+    public boolean typing() {
+        return price.focused() || number.focused() || numberPrice.focused();
+    }
+
+    private static boolean online() {
+        return Relay.status() == Relay.Status.ONLINE;
+    }
+
+    private boolean armed(String what) {
+        return what.equals(armed) && System.currentTimeMillis() - armedAt < 3000;
+    }
+
+    private float listTop() {
+        return tab == Tab.NUMBERS ? LIST_Y + FORM_H : LIST_Y;
+    }
+
+    private float contentHeight() {
+        return switch (tab) {
+            case CASES -> cases.size() * CASE_ROW;
+            case NUMBERS -> numbers.size() * NUMBER_ROW;
+            case PERSONAL -> asks.size() * ASK_ROW;
+            case ORDERS -> orders.size() * ORDER_ROW;
+        };
+    }
+
+    // ---- drawing ----
+
+    @Override
+    public void render(GuiGraphicsExtractor g, double mx, double my) {
+        Draw.text(g, "< " + Apps.SETTINGS.title(), 12, Phone.STATUS + 8, Ui.BLUE);
+        Draw.centered(g, tr("uphone.admin.title"), W / 2f, Phone.STATUS + 22, Ui.LABEL);
+        if (!Shop.seller() || !online()) {
+            Draw.centered(g, tr("uphone.settings.offline"), W / 2f, 200, 0xFFFF9500);
+            return;
+        }
+        Draw.roundRect(g, 6, TAB_Y, W - 12, 20, 8, GREY);
+        float width = (W - 16) / 4f;
+        for (Tab t : Tab.values()) {
+            float x = 8 + t.ordinal() * width;
+            if (t == tab) Draw.roundRect(g, x, TAB_Y + 2, width, 16, 6, Ui.CELL);
+            Draw.centered(g, Draw.fit(tr("uphone.admin.tab." + t.name().toLowerCase(java.util.Locale.ROOT)), width - 2),
+                    x + width / 2, TAB_Y + 6, Ui.LABEL);
+            int waiting = t == Tab.PERSONAL ? Personal.asks().size() : t == Tab.ORDERS ? Shop.orders().size() : 0;
+            if (waiting > 0) Draw.circle(g, x + width - 3, TAB_Y + 3, 3, RED);
+        }
+        cases = new ArrayList<>(List.of(PhoneStyle.Case.values())).stream()
+                .filter(c -> c != PhoneStyle.Case.NONE && c != PhoneStyle.Case.PERSONAL).toList();
+        numbers = Numbers.cool();
+        asks = Personal.asks();
+        orders = Shop.orders();
+        float top = listTop();
+        scroll = Math.max(0, Math.min(scroll, contentHeight() - (END - top)));
+        if (tab == Tab.NUMBERS) form(g);
+        g.enableScissor(0, (int) top, W, (int) END);
+        switch (tab) {
+            case CASES -> drawCases(g, top);
+            case NUMBERS -> drawNumbers(g, top);
+            case PERSONAL -> drawAsks(g, top);
+            case ORDERS -> drawOrders(g, top);
+        }
+        g.disableScissor();
+        String hint = typing() ? "uphone.admin.hint_enter" : tab == Tab.CASES ? "uphone.admin.hint_cases" : "";
+        if (!hint.isEmpty()) Draw.centered(g, Draw.fit(tr(hint), W - 12), W / 2f, END + 5, Ui.SECONDARY);
+    }
+
+    private void priceBox(GuiGraphicsExtractor g, float x, float y, float w, String key, int value) {
+        boolean on = editing.equals(key);
+        Draw.roundRect(g, x, y, w, 18, 7, on ? 0xFFD7E9FF : Ui.GROUP_BG);
+        if (on) price.render(g, x + 6, y + 5, w - 8, Ui.LABEL, Ui.SECONDARY);
+        else Draw.centered(g, String.valueOf(value), x + w / 2, y + 5, Ui.BLUE);
+    }
+
+    private void drawCases(GuiGraphicsExtractor g, float top) {
+        for (int i = 0; i < cases.size(); i++) {
+            float y = top + i * CASE_ROW - scroll;
+            if (y < top - CASE_ROW || y > END) continue;
+            PhoneStyle.Case c = cases.get(i);
+            String item = "c" + c.ordinal();
+            boolean gone = Shop.gone(item);
+            Draw.roundRect(g, 6, y + 1, W - 12, CASE_ROW - 3, 9, Ui.CELL);
+            SettingsApp.caseSwatch(g, c, 12, y + 2);
+            Draw.text(g, Draw.fit(tr("uphone.case." + c.name().toLowerCase(java.util.Locale.ROOT)), 82), 40, y + (gone ? 8 : 14),
+                    gone ? Ui.SECONDARY : Ui.LABEL);
+            if (gone) Draw.text(g, tr("uphone.admin.removed"), 40, y + 21, RED);
+            priceBox(g, 126, y + 9, 40, item, Shop.price(item));
+            Draw.circle(g, W - 18, y + CASE_ROW / 2, 9, gone ? GREEN : armed(item) ? RED : GREY);
+            Draw.centered(g, gone ? "+" : "×", W - 17.5f, y + CASE_ROW / 2 - 4, gone || armed(item) ? 0xFFFFFFFF : Ui.LABEL);
+        }
+    }
+
+    private void form(GuiGraphicsExtractor g) {
+        number.placeholder = tr("uphone.admin.number_hint");
+        numberPrice.placeholder = tr("uphone.admin.price_hint");
+        Draw.roundRect(g, 8, LIST_Y, W - 16, 20, 8, Ui.CELL);
+        number.render(g, 16, LIST_Y + 6, W - 32, Ui.LABEL, Ui.SECONDARY);
+        Draw.roundRect(g, 8, LIST_Y + 24, W - 16, 20, 8, Ui.CELL);
+        numberPrice.render(g, 16, LIST_Y + 30, W - 32, Ui.LABEL, Ui.SECONDARY);
+        Draw.roundRect(g, 8, LIST_Y + 48, W - 16, 22, 9, !number.value().isEmpty() && !numberPrice.value().isEmpty()
+                ? Ui.BLUE : 0xFFC7C7CC);
+        Draw.centered(g, tr("uphone.admin.create"), W / 2f, LIST_Y + 55, 0xFFFFFFFF);
+    }
+
+    private void drawNumbers(GuiGraphicsExtractor g, float top) {
+        for (int i = 0; i < numbers.size(); i++) {
+            float y = top + i * NUMBER_ROW - scroll;
+            if (y < top - NUMBER_ROW || y > END) continue;
+            String num = numbers.get(i).number();
+            Numbers.State state = Numbers.state(num);
+            Draw.roundRect(g, 6, y + 1, W - 12, NUMBER_ROW - 3, 8, Ui.CELL);
+            String shown = Numbers.format(num), cost = String.valueOf(Shop.price("n" + num));
+            Draw.text(g, shown, 14, y + 10, Draw.shrink(shown, 1, 106 - Draw.font().width(cost)),
+                    state == Numbers.State.TAKEN ? Ui.SECONDARY : Ui.LABEL);
+            Draw.right(g, cost, 126, y + 10, Ui.BLUE);
+            if (state == Numbers.State.TAKEN) Draw.text(g, tr("uphone.number.taken"), 132, y + 10, RED);
+            else if (state == Numbers.State.MINE) Draw.text(g, tr("uphone.number.yours"), 132, y + 10, GREEN);
+            if (!Shop.extra(num)) continue; // the nine built in stay
+            Draw.circle(g, W - 18, y + NUMBER_ROW / 2, 8, armed(num) ? RED : GREY);
+            Draw.centered(g, "×", W - 17.5f, y + NUMBER_ROW / 2 - 4, armed(num) ? 0xFFFFFFFF : Ui.LABEL);
+        }
+    }
+
+    private void drawAsks(GuiGraphicsExtractor g, float top) {
+        if (asks.isEmpty()) Draw.centered(g, tr("uphone.admin.no_asks"), W / 2f, 180, Ui.SECONDARY);
+        for (int i = 0; i < asks.size(); i++) {
+            float y = top + i * ASK_ROW - scroll;
+            if (y < top - ASK_ROW || y > END) continue;
+            Personal.Ask a = asks.get(i);
+            Draw.roundRect(g, 6, y + 1, W - 12, ASK_ROW - 5, 10, Ui.CELL);
+            Avatars.Picture picture = Personal.preview(a);
+            Draw.roundRect(g, 12, y + 6, 40, 83, 8, GREY);
+            if (picture != null) Draw.image(g, picture.tex(), 12, y + 6, 40, 83, picture.w(), picture.h());
+            Draw.text(g, Draw.fit(a.nick(), W - 76), 60, y + 10, Ui.LABEL);
+            if (a.had()) Draw.text(g, Draw.fit(tr("uphone.admin.replaces"), W - 70), 60, y + 24, Ui.SECONDARY);
+            Draw.text(g, tr("uphone.admin.price"), 60, y + 43, Ui.SECONDARY);
+            priceBox(g, 126, y + 38, 56, a.nick(), asked.getOrDefault(a.nick(), PERSONAL_PRICE));
+            Draw.roundRect(g, 60, y + 66, 84, 22, 9, GREEN);
+            Draw.centered(g, Draw.fit(tr("uphone.admin.approve"), 80), 102, y + 73, 0xFFFFFFFF);
+            Draw.roundRect(g, 150, y + 66, 32, 22, 9, armed("ask " + a.nick()) ? RED : GREY);
+            Draw.centered(g, "×", 166.5f, y + 73, armed("ask " + a.nick()) ? 0xFFFFFFFF : Ui.LABEL);
+        }
+    }
+
+    private void drawOrders(GuiGraphicsExtractor g, float top) {
+        if (orders.isEmpty()) Draw.centered(g, tr("uphone.shop.no_orders"), W / 2f, 180, Ui.SECONDARY);
+        for (int i = 0; i < orders.size(); i++) {
+            float y = top + i * ORDER_ROW - scroll;
+            if (y < top - ORDER_ROW || y > END) continue;
+            Shop.Order o = orders.get(i);
+            Draw.roundRect(g, 8, y, W - 16, ORDER_ROW - 4, 10, Ui.CELL);
+            // What the player was asked to pay; a personal case has a price of its own for each.
+            int cost = o.price() > 0 ? o.price() : o.item().equals(Shop.PERSONAL) ? 0 : Shop.price(o.item());
+            String sum = cost > 0 ? " · " + cost : "";
+            Draw.text(g, Draw.fit(o.nick() + sum, W - 100), 16, y + 8, Ui.LABEL);
+            Draw.text(g, Draw.fit(o.item().equals(Shop.PERSONAL) ? tr("uphone.personal.title") : SettingsApp.itemName(o.item()), W - 100),
+                    16, y + 21, Ui.SECONDARY);
+            Draw.roundRect(g, W - 80, y + 8, 46, 20, 8, GREEN);
+            Draw.centered(g, tr("uphone.shop.give"), W - 57, y + 14, 0xFFFFFFFF);
+            Draw.circle(g, W - 21, y + 18, 10, GREY);
+            Draw.centered(g, "×", W - 20.5f, y + 14, Ui.LABEL);
+        }
+    }
+
+    // ---- input ----
+
+    @Override
+    public boolean click(double mx, double my) {
+        if (my < TAB_Y - 2) {
+            if (mx >= 70) return false;
+            phone.openApp(Apps.SETTINGS, null);
+            return true;
+        }
+        if (!Shop.seller() || !online()) return false;
+        if (my < TAB_Y + 22) {
+            int t = (int) ((mx - 8) / ((W - 16) / 4f));
+            if (t < 0 || t >= Tab.values().length) return false;
+            unfocus();
+            tab = Tab.values()[t];
+            scroll = 0;
+            armed = "";
+        } else if (tab == Tab.NUMBERS && my < LIST_Y + FORM_H) {
+            if (!clickForm(my)) return false;
+        } else {
+            float top = listTop();
+            if (my < top || my >= END) return false;
+            double at = my - top + scroll;
+            boolean done = switch (tab) {
+                case CASES -> clickCase(mx, at);
+                case NUMBERS -> clickNumber(mx, at);
+                case PERSONAL -> clickAsk(mx, at);
+                case ORDERS -> clickOrder(mx, at);
+            };
+            if (!done) {
+                unfocus();
+                return false;
+            }
+        }
+        phone.click();
+        return true;
+    }
+
+    private void edit(String key, int value) {
+        unfocus();
+        editing = key;
+        price.set(String.valueOf(value));
+        price.focus(true);
+    }
+
+    private boolean clickCase(double mx, double at) {
+        int i = (int) (at / CASE_ROW);
+        if (i < 0 || i >= cases.size()) return false;
+        String item = "c" + cases.get(i).ordinal();
+        if (mx >= W - 30) {
+            if (Shop.gone(item)) return Shop.hide(item, false);
+            if (!armed(item)) {
+                arm(item);
+                return true;
+            }
+            armed = "";
+            return Shop.hide(item, true);
+        }
+        if (mx < 122) return false;
+        if (editing.equals(item)) commit();
+        else edit(item, Shop.price(item));
+        return true;
+    }
+
+    private boolean clickForm(double my) {
+        if (my < LIST_Y + 22) {
+            unfocus();
+            number.focus(true);
+        } else if (my < LIST_Y + 46) {
+            unfocus();
+            numberPrice.focus(true);
+        } else {
+            return create();
+        }
+        return true;
+    }
+
+    private boolean create() {
+        String num = number.value();
+        int cost = digits(numberPrice.value());
+        if (num.isEmpty() || cost < 1 || !Shop.addNumber(num, cost)) return false;
+        number.set("");
+        numberPrice.set("");
+        unfocus();
+        return true;
+    }
+
+    private boolean clickNumber(double mx, double at) {
+        int i = (int) (at / NUMBER_ROW);
+        if (i < 0 || i >= numbers.size() || mx < W - 30) return false;
+        String num = numbers.get(i).number();
+        if (!Shop.extra(num)) return false;
+        if (!armed(num)) {
+            arm(num);
+            return true;
+        }
+        armed = "";
+        return Shop.removeNumber(num);
+    }
+
+    private boolean clickAsk(double mx, double at) {
+        int i = (int) (at / ASK_ROW);
+        if (i < 0 || i >= asks.size()) return false;
+        Personal.Ask a = asks.get(i);
+        double y = at - i * ASK_ROW;
+        if (y >= 38 && y < 56 && mx >= 126) {
+            if (editing.equals(a.nick())) commit();
+            else edit(a.nick(), asked.getOrDefault(a.nick(), PERSONAL_PRICE));
+            return true;
+        }
+        if (y < 66 || y >= 88) return false;
+        if (mx >= 60 && mx < 144) {
+            // Only a picture that was seen is approved.
+            if (Personal.preview(a) == null) return false;
+            if (editing.equals(a.nick())) commit();
+            return Personal.answer(a, true, asked.getOrDefault(a.nick(), PERSONAL_PRICE));
+        }
+        if (mx < 150) return false;
+        if (!armed("ask " + a.nick())) {
+            arm("ask " + a.nick());
+            return true;
+        }
+        armed = "";
+        return Personal.answer(a, false, 0);
+    }
+
+    private boolean clickOrder(double mx, double at) {
+        int i = (int) (at / ORDER_ROW);
+        if (i < 0 || i >= orders.size() || mx < W - 80) return false;
+        Shop.answer(orders.get(i), mx < W - 32);
+        return true;
+    }
+
+    private void arm(String what) {
+        unfocus();
+        armed = what;
+        armedAt = System.currentTimeMillis();
+    }
+
+    private static int digits(String s) {
+        String d = s.replaceAll("[^0-9]", "");
+        return d.isEmpty() ? -1 : Integer.parseInt(d.substring(0, Math.min(7, d.length())));
+    }
+
+    /** The typed price goes where it belongs. */
+    private void commit() {
+        int value = Math.min(1_000_000, digits(price.value()));
+        if (value >= 0) {
+            if (editing.startsWith("c") && editing.length() <= 3 && tab == Tab.CASES) Shop.setPrice(editing, value);
+            else asked.put(editing, value);
+        }
+        unfocus();
+    }
+
+    @Override
+    public boolean scroll(double mx, double my, double amount) {
+        scroll -= (float) amount * 24; // kept in range where it is drawn
+        return true;
+    }
+
+    @Override
+    public boolean key(KeyEvent event) {
+        if (!typing()) return false;
+        if (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER) {
+            if (price.focused()) {
+                commit();
+            } else if (number.focused()) {
+                number.focus(false);
+                numberPrice.focus(true);
+            } else {
+                create();
+            }
+            return true;
+        }
+        return focused().key(event);
+    }
+
+    @Override
+    public boolean chr(CharacterEvent event) {
+        if (!typing()) return false;
+        // Digits only.
+        String c = event.codepointAsString();
+        return c.length() != 1 || c.charAt(0) < '0' || c.charAt(0) > '9' || focused().chr(event);
+    }
+
+    private TextField focused() {
+        return price.focused() ? price : number.focused() ? number : numberPrice;
+    }
+}

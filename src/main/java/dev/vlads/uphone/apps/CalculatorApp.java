@@ -1,0 +1,212 @@
+package dev.vlads.uphone.apps;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import dev.vlads.uphone.ui.Draw;
+import dev.vlads.uphone.ui.Phone;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+
+import java.math.BigDecimal;
+import java.math.MathContext;
+
+/** A pocket calculator: four operations, sign, percent. Mouse or keyboard. */
+public class CalculatorApp extends App {
+    private static final String[][] KEYS = {
+            {"AC", "±", "%", "÷"},
+            {"7", "8", "9", "×"},
+            {"4", "5", "6", "−"},
+            {"1", "2", "3", "+"},
+            {"0", "", ",", "="},
+    };
+    private static final float CELL = 46, R = 20, TOP = Phone.H - 5 * CELL - 22;
+
+    private String display = "0";
+    private BigDecimal acc;
+    private String op;
+    private boolean fresh = true;
+
+    public CalculatorApp() {
+        super("calculator");
+    }
+
+    @Override
+    public boolean dark() {
+        return true;
+    }
+
+    @Override
+    public int background() {
+        return 0xFF000000;
+    }
+
+    @Override
+    public void render(GuiGraphicsExtractor g, double mx, double my) {
+        String shown = display.replace('.', ',');
+        float scale = 4;
+        while (scale > 1.5f && Draw.font().width(shown) * scale > Phone.W - 32) scale -= 0.5f;
+        Draw.text(g, shown, Phone.W - 18 - Draw.font().width(shown) * scale, TOP - 12 - 8 * scale, scale, 0xFFFFFFFF);
+
+        for (int row = 0; row < 5; row++) {
+            for (int col = 0; col < 4; col++) {
+                String key = KEYS[row][col];
+                if (key.isEmpty()) continue;
+                float cx = cx(col), cy = TOP + row * CELL + CELL / 2;
+                boolean wide = key.equals("0");
+                boolean hover = wide ? Draw.inside(mx, my, cx - R, cy - R, CELL + 2 * R, 2 * R)
+                        : Math.hypot(mx - cx, my - cy) <= R;
+                int bg, fg = 0xFFFFFFFF;
+                if (col == 3) {
+                    boolean active = key.equals(op) && fresh;
+                    bg = active ? 0xFFFFFFFF : 0xFFFF9F0A;
+                    if (active) fg = 0xFFFF9F0A;
+                } else if (row == 0) {
+                    bg = 0xFFA5A5A5;
+                    fg = 0xFF000000;
+                } else {
+                    bg = 0xFF333333;
+                }
+                if (hover) bg = Draw.mix(bg, 0xFFFFFFFF, 0.25f);
+                if (row == 0 && col == 0 && !display.equals("0")) key = "C";
+                if (wide) {
+                    Draw.roundRect(g, cx - R, cy - R, CELL + 2 * R, 2 * R, R, bg);
+                    Draw.text(g, key, cx - 6, cy - 7, 2, fg);
+                } else {
+                    Draw.circle(g, cx, cy, R, bg);
+                    Draw.centered(g, key, cx, cy - 7, 2, fg);
+                }
+            }
+        }
+    }
+
+    private static float cx(int col) {
+        return (Phone.W - 4 * CELL) / 2f + col * CELL + CELL / 2;
+    }
+
+    @Override
+    public boolean click(double mx, double my) {
+        for (int row = 0; row < 5; row++) {
+            for (int col = 0; col < 4; col++) {
+                String key = KEYS[row][col];
+                if (key.isEmpty()) continue;
+                float cx = cx(col), cy = TOP + row * CELL + CELL / 2;
+                boolean hit = key.equals("0") ? Draw.inside(mx, my, cx - R, cy - R, CELL + 2 * R, 2 * R)
+                        : Math.hypot(mx - cx, my - cy) <= R;
+                if (hit) {
+                    press(key);
+                    phone.click();
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public boolean chr(CharacterEvent event) {
+        String c = event.codepointAsString();
+        switch (c) {
+            case "*" -> c = "×";
+            case "/" -> c = "÷";
+            case "-" -> c = "−";
+            case "." -> c = ",";
+            default -> {
+            }
+        }
+        if ("0123456789+×÷−,=%".contains(c)) {
+            press(c);
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    public boolean key(KeyEvent event) {
+        if (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER) {
+            press("=");
+            return true;
+        }
+        if (event.key() == InputConstants.KEY_BACKSPACE) {
+            if (!fresh && display.length() > 1) display = display.substring(0, display.length() - 1);
+            else display = "0";
+            return true;
+        }
+        return false;
+    }
+
+    void press(String key) {
+        switch (key) {
+            case "AC" -> {
+                if (!display.equals("0")) display = "0";
+                else {
+                    acc = null;
+                    op = null;
+                }
+                fresh = true;
+            }
+            case "±" -> display = display.startsWith("-") ? display.substring(1) : display.equals("0") ? "0" : "-" + display;
+            case "%" -> display = format(value().divide(BigDecimal.valueOf(100), MathContext.DECIMAL64));
+            case "," -> {
+                if (fresh) {
+                    display = "0.";
+                    fresh = false;
+                } else if (!display.contains(".")) display += ".";
+            }
+            case "+", "−", "×", "÷" -> {
+                if (op != null && !fresh) compute();
+                acc = value();
+                op = key;
+                fresh = true;
+            }
+            case "=" -> {
+                if (op != null) compute();
+                op = null;
+                fresh = true;
+            }
+            default -> { // digit
+                if (fresh || display.equals("0")) display = key;
+                else if (display.replace("-", "").replace(".", "").length() < 12) display += key;
+                fresh = false;
+            }
+        }
+    }
+
+    private void compute() {
+        if (acc == null) return;
+        BigDecimal b = value();
+        BigDecimal r;
+        switch (op) {
+            case "+" -> r = acc.add(b);
+            case "−" -> r = acc.subtract(b);
+            case "×" -> r = acc.multiply(b);
+            default -> {
+                if (b.signum() == 0) {
+                    display = tr("uphone.calc.error");
+                    acc = null;
+                    return;
+                }
+                r = acc.divide(b, MathContext.DECIMAL64);
+            }
+        }
+        display = format(r);
+        acc = r;
+    }
+
+    private BigDecimal value() {
+        try {
+            return new BigDecimal(display);
+        } catch (NumberFormatException e) {
+            return BigDecimal.ZERO;
+        }
+    }
+
+    private static String format(BigDecimal v) {
+        BigDecimal r = v.round(new MathContext(10)).stripTrailingZeros();
+        String s = r.abs().compareTo(new BigDecimal("1e12")) >= 0 ? r.toString() : r.toPlainString();
+        return s.equals("-0") ? "0" : s;
+    }
+
+    String display() {
+        return display;
+    }
+}

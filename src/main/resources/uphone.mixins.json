@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "package": "dev.vlads.uphone.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "minVersion": "0.8",
+  "client": [
+    "FirstPersonHandsMixin",
+    "AvatarRendererMixin",
+    "ItemModelResolverMixin",
+    "GameRendererMixin",
+    "GameRendererBobInvoker",
+    "CameraMixin",
+    "HumanoidModelMixin",
+    "PhoneArmMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

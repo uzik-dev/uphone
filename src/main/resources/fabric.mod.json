@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "id": "uphone",
+  "version": "${version}",
+  "name": "UPhone",
+  "description": "A smartphone in your hand: take it out with a key, walk and run while you use it. Messages, camera, notes, clock and more. Client-side only.",
+  "authors": [
+    "UZIK"
+  ],
+  "license": "MIT",
+  "contact": {
+    "sources": "https://github.com/uzik-dev/uphone",
+    "issues": "https://github.com/uzik-dev/uphone/issues"
+  },
+  "icon": "assets/uphone/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.vlads.uphone.UPhone"
+    ]
+  },
+  "mixins": [
+    "uphone.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": "*",
+    "fabric-api": "*",
+    "minecraft": ">=26.3 <26.4",
+    "java": ">=25"
+  },
+  "suggests": {
+    "rinku": "*"
+  }
+}

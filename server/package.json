@@ -1,0 +1,15 @@
+{
+  "name": "uphone-relay",
+  "version": "0.4.0",
+  "private": true,
+  "description": "Relay for the UPhone Minecraft mod: chats, groups and calls between players.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node test/relay.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}

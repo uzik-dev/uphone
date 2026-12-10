@@ -1,0 +1,47 @@
+// 26.x is not obfuscated: the non-remapping Loom, no mappings.
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.19.3'
+}
+
+base {
+    archivesName = project.archives_base_name
+}
+version = project.mod_version
+group = project.maven_group
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.fabric_loader}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api}"
+    // MP3 decoder for the player's own music (LGPL 2.1), carried inside the mod's jar.
+    include implementation("javazoom:jlayer:1.0.1")
+    // Chromium browser for the YouTube and TikTok apps. Optional: the player installs it, it is not carried inside.
+    compileOnly files("libs/rinku_fabric_3.0.5_MC_26.3.jar")
+}
+
+processResources {
+    inputs.property "version", project.version
+    filesMatching("fabric.mod.json") {
+        expand "version": project.version
+    }
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(26)
+    withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = 25
+}
+
+jar {
+    from("THIRD_PARTY.txt")
+    from("LICENSE") {
+        rename { "${it}_${project.archives_base_name}" }
+    }
+}
