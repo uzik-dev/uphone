@@ -42,23 +42,27 @@ import java.util.Set;
 
 /**
  * Chats and groups with other UPhone players, through the relay: text with emoji, photos and voice messages.
- * A chat can be muted or blocked from its info page (tap its name).
+ * A chat can be muted or blocked from its info page (tap its name). On the open Duo the list stays on the left and
+ * the other pages (all but the photo) open beside it.
  */
 public class MessagesApp extends App {
     private enum Page {LIST, CHAT, NEW, INFO, PICK, PHOTO}
 
-    private static final int W = Phone.W, H = Phone.H;
+    private static final int H = Phone.H;
     private static final float LIST_Y = 80, ROW = 48;
-    private static final float HEAD_H = 84, INPUT_H = 46, BUBBLE_MAX = 132;
+    private static final int LIST_W = 240, PANE_X = LIST_W + 1; // the two columns of the open Duo
+    private static final float HEAD_H = 84, INPUT_H = 46;
     private static final float PHOTO_W = 124, PHOTO_H = 150, VOICE_W = 124, EMOJI_CELL = 22;
     private static final float EMOJI_H = (Emoji.ALL.length + 8) / 9 * EMOJI_CELL + 6;
     private static final float FACE = 18; // the sender's head next to their messages
-    private static final float PICK_Y = 62, PICK_W = 61.33f, PICK_H = 80;
+    private static final float PICK_Y = 62;
 
     private Page page = Page.LIST;
     private Chat chat;
     private float listScroll, chatScroll, newScroll;
     private final TextField input = new TextField(1000);
+    /** The chat the typed words are meant for. */
+    private String draftFor;
     private final TextField to = new TextField(16);
     private final TextField groupName = new TextField(32);
     private final Set<String> picked = new LinkedHashSet<>();
@@ -123,7 +127,7 @@ public class MessagesApp extends App {
             Messenger.openRequest = null;
             if (c != null) showChat(c);
         }
-        boolean visible = phone != null && phone.onScreen() && !phone.locked() && phone.app() == this;
+        boolean visible = phone != null && phone.onScreen() && !phone.locked() && phone.shows(this);
         Messenger.viewing = visible && page == Page.CHAT && chat != null ? chat.id : null;
         if (Messenger.viewing != null) Messenger.markRead(chat);
         if (Voice.recording() && Voice.recordedMs() >= Voice.MAX_MS) Voice.hold(); // full: waits for the send button
@@ -132,6 +136,8 @@ public class MessagesApp extends App {
     private void showChat(Chat c) {
         unfocus();
         chat = c;
+        if (!c.id.equals(draftFor)) input.set("");
+        draftFor = c.id;
         page = Page.CHAT;
         chatScroll = 0;
         emojiOpen = false;
@@ -168,6 +174,30 @@ public class MessagesApp extends App {
 
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
+        if (!split()) {
+            renderPage(g, mx, my);
+            return;
+        }
+        Ui.column(g, 0, LIST_W, () -> renderList(g, mx, my));
+        Ui.column(g, PANE_X, Phone.W - PANE_X, () -> {
+            if (page == Page.LIST) renderNothing(g);
+            else renderPage(g, mx - PANE_X, my);
+        });
+        Draw.rect(g, LIST_W, 0, PANE_X - LIST_W, H, Ui.SEPARATOR);
+    }
+
+    /** Two columns side by side; the photo takes the whole screen. */
+    private boolean split() {
+        return Ui.broad() && page != Page.PHOTO;
+    }
+
+    private void renderNothing(GuiGraphicsExtractor g) {
+        Draw.roundRect(g, Phone.W / 2f - 24, 180, 48, 36, 17, 0xFFE5E5EA);
+        Draw.roundRect(g, Phone.W / 2f - 21, 204, 14, 14, 4, 0xFFE5E5EA);
+        Draw.centered(g, title(), Phone.W / 2f, 228, Ui.SECONDARY);
+    }
+
+    private void renderPage(GuiGraphicsExtractor g, double mx, double my) {
         switch (page) {
             case LIST -> renderList(g, mx, my);
             case CHAT -> renderChat(g, mx, my);
@@ -189,42 +219,43 @@ public class MessagesApp extends App {
 
     private void renderList(GuiGraphicsExtractor g, double mx, double my) {
         Ui.largeTitle(g, title(), Ui.LABEL);
-        boolean hoverNew = Math.hypot(mx - (W - 26), my - (Phone.STATUS + 22)) < 12;
-        Draw.circle(g, W - 26, Phone.STATUS + 22, 11, hoverNew ? Draw.mix(Ui.BLUE, 0xFFFFFFFF, 0.2f) : Ui.BLUE);
-        Draw.centered(g, "+", W - 25.5f, Phone.STATUS + 15.5f, 1.5f, 0xFFFFFFFF);
+        boolean hoverNew = Math.hypot(mx - (Phone.W - 26), my - (Phone.STATUS + 22)) < 12;
+        Draw.circle(g, Phone.W - 26, Phone.STATUS + 22, 11, hoverNew ? Draw.mix(Ui.BLUE, 0xFFFFFFFF, 0.2f) : Ui.BLUE);
+        Draw.centered(g, "+", Phone.W - 25.5f, Phone.STATUS + 15.5f, 1.5f, 0xFFFFFFFF);
         String status = statusText();
-        if (status != null) Draw.text(g, Draw.fit(status, W - 32), 16, LIST_Y - 14, 0xFFFF9500);
+        if (status != null) Draw.text(g, Draw.fit(status, Phone.W - 32), 16, LIST_Y - 14, 0xFFFF9500);
 
         List<Chat> chats = Messenger.chats();
         if (chats.isEmpty()) {
-            Draw.centered(g, tr("uphone.msg.empty"), W / 2f, 180, Ui.SECONDARY);
-            Draw.centered(g, tr("uphone.msg.empty2"), W / 2f, 194, Ui.SECONDARY);
+            Draw.centered(g, tr("uphone.msg.empty"), Phone.W / 2f, 180, Ui.SECONDARY);
+            Draw.centered(g, tr("uphone.msg.empty2"), Phone.W / 2f, 194, Ui.SECONDARY);
             return;
         }
-        g.enableScissor(0, (int) LIST_Y, W, H - 12);
+        g.enableScissor(0, (int) LIST_Y, Phone.W, H - 12);
         for (int i = 0; i < chats.size(); i++) {
             float y = LIST_Y + i * ROW - listScroll;
             if (y < LIST_Y - ROW || y > H) continue;
             Chat c = chats.get(i);
-            boolean hover = my >= LIST_Y && Draw.inside(mx, my, 0, y, W, ROW);
-            int bg = hover ? 0xFFF0F0F2 : 0xFFFFFFFF;
-            if (hover) Draw.rect(g, 0, y, W, ROW, bg);
+            boolean hover = my >= LIST_Y && Draw.inside(mx, my, 0, y, Phone.W, ROW);
+            boolean current = page != Page.LIST && chat != null && c.id.equals(chat.id); // seen beside its chat
+            int bg = current ? 0xFFE5E5EA : hover ? 0xFFF0F0F2 : 0xFFFFFFFF;
+            if (current || hover) Draw.rect(g, 0, y, Phone.W, ROW, bg);
             boolean blocked = Messenger.blocked(c);
             if (c.unread > 0 && !blocked) Draw.circle(g, 7, y + ROW / 2, 3, Ui.BLUE);
             if (c.group()) Avatar.group(g, 14, y + 7, 34);
             else Avatar.player(g, c.title(), 14, y + 7, 34, bg);
             String time = c.last == null ? "" : shortTime(c.last.ts);
-            Draw.right(g, time, W - 12, y + 9, Ui.SECONDARY);
-            String name = Draw.fit(c.shown(), W - 64 - Draw.font().width(time) - 18);
+            Draw.right(g, time, Phone.W - 12, y + 9, Ui.SECONDARY);
+            String name = Draw.fit(c.shown(), Phone.W - 64 - Draw.font().width(time) - 18);
             Draw.text(g, name, 56, y + 9, Ui.LABEL);
             if (Messenger.muted(c)) mutedMark(g, 60 + Draw.font().width(name), y + 12);
             boolean hidden = blocked || c.last != null && Messenger.blocked(c.last.from); // a blocked member of a group
             String preview = hidden ? tr("uphone.msg.blocked_preview") : c.last == null ? tr("uphone.msg.no_messages")
                     : (c.group() && !c.last.from.equalsIgnoreCase(Messenger.me()) ? PhoneConfig.nameOf(c.last.from) + ": " : "") + summary(c.last);
-            float pw = W - 70 - (c.unread > 0 ? 20 : 0);
+            float pw = Phone.W - 70 - (c.unread > 0 ? 20 : 0);
             Emoji.draw(g, Emoji.fit(preview, pw), 56, y + 24, Ui.SECONDARY);
-            if (c.unread > 0 && !blocked) badge(g, W - 14, y + 28, c.unread);
-            Draw.rect(g, 56, y + ROW - 0.5f, W - 56, 0.5f, Ui.SEPARATOR);
+            if (c.unread > 0 && !blocked) badge(g, Phone.W - 14, y + 28, c.unread);
+            Draw.rect(g, 56, y + ROW - 0.5f, Phone.W - 56, 0.5f, Ui.SEPARATOR);
         }
         g.disableScissor();
     }
@@ -256,6 +287,9 @@ public class MessagesApp extends App {
     private List<Row> layoutChat() {
         List<Row> rows = new ArrayList<>();
         List<Msg> msgs = new ArrayList<>(chat.msgs);
+        // Wider screens get wider bubbles and somewhat larger photos.
+        int textW = Phone.W - 68 - 14;
+        float photoScale = Math.min(1.4f, Phone.W / 200f);
         boolean blocked = Messenger.blocked(chat);
         msgs.removeIf(m -> !m.from.equalsIgnoreCase(Messenger.me()) && (blocked || Messenger.blocked(m.from)));
         for (int i = 0; i < msgs.size(); i++) {
@@ -266,7 +300,7 @@ public class MessagesApp extends App {
             List<FormattedCharSequence> lines = List.of();
             float w, bubble;
             if (m.media == null) {
-                lines = Draw.font().split(Emoji.styled(m.text), (int) BUBBLE_MAX - 14);
+                lines = Draw.font().split(Emoji.styled(m.text), textW);
                 w = 0;
                 for (FormattedCharSequence l : lines) w = Math.max(w, Draw.font().width(l));
                 w += 14;
@@ -276,7 +310,7 @@ public class MessagesApp extends App {
                 bubble = 28;
             } else {
                 float pw = m.media.w() > 0 ? m.media.w() : 100, ph = m.media.h() > 0 ? m.media.h() : 100;
-                float k = Math.min(PHOTO_W / pw, PHOTO_H / ph);
+                float k = Math.min(PHOTO_W / pw, PHOTO_H / ph) * photoScale;
                 w = Math.max(40, pw * k);
                 bubble = Math.max(40, ph * k);
             }
@@ -311,7 +345,7 @@ public class MessagesApp extends App {
         if (total - chatScroll <= viewport + 30 && chat.historyLoaded && chat.moreHistory) Messenger.loadHistory(chat);
 
         hits.clear();
-        g.enableScissor(0, (int) top, W, (int) bottom);
+        g.enableScissor(0, (int) top, Phone.W, (int) bottom);
         // A few messages start under the header; a long chat shows its end and scrolls back from there.
         float y = Math.min(top + 8, bottom - 6 - total + chatScroll);
         for (Row r : rows) {
@@ -321,8 +355,8 @@ public class MessagesApp extends App {
             }
             float bh = r.bubble;
             float cy = y + r.height - bh;
-            if (r.separator != null) Draw.centered(g, r.separator, W / 2f, y + 6, Ui.SECONDARY);
-            float bx = r.mine ? W - 10 - r.width : 13 + FACE;
+            if (r.separator != null) Draw.centered(g, r.separator, Phone.W / 2f, y + 6, Ui.SECONDARY);
+            float bx = r.mine ? Phone.W - 10 - r.width : 13 + FACE;
             if (r.showName) Draw.text(g, PhoneConfig.nameOf(r.msg.from), bx + 9, cy - 11, Ui.SECONDARY);
             // Their head stands at the last message of a run, by its tail.
             if (!r.mine && r.tail) Avatar.player(g, r.msg.from, 6, cy + bh - FACE, FACE, 0xFFFFFFFF);
@@ -352,16 +386,16 @@ public class MessagesApp extends App {
             }
             y += r.height;
         }
-        if (chat.loadingHistory) Draw.centered(g, tr("uphone.msg.loading"), W / 2f, top + 6, Ui.SECONDARY);
+        if (chat.loadingHistory) Draw.centered(g, tr("uphone.msg.loading"), Phone.W / 2f, top + 6, Ui.SECONDARY);
         g.disableScissor();
 
         // Header.
-        Draw.rect(g, 0, 0, W, HEAD_H, 0xF5F7F7F9);
-        Draw.rect(g, 0, HEAD_H - 0.5f, W, 0.5f, Ui.SEPARATOR);
+        Draw.rect(g, 0, 0, Phone.W, HEAD_H, 0xF5F7F7F9);
+        Draw.rect(g, 0, HEAD_H - 0.5f, Phone.W, 0.5f, Ui.SEPARATOR);
         int otherUnread = Messenger.unreadTotal() - (Messenger.blocked(chat) ? 0 : chat.unread);
         Draw.text(g, "<" + (otherUnread > 0 ? " " + otherUnread : ""), 12, Phone.STATUS + 16, Ui.BLUE);
-        if (chat.group()) Avatar.group(g, W / 2f - 13, Phone.STATUS + 4, 26);
-        else Avatar.player(g, chat.title(), W / 2f - 13, Phone.STATUS + 4, 26, 0xFFF7F7F9);
+        if (chat.group()) Avatar.group(g, Phone.W / 2f - 13, Phone.STATUS + 4, 26);
+        else Avatar.player(g, chat.title(), Phone.W / 2f - 13, Phone.STATUS + 4, 26, 0xFFF7F7F9);
         int calling = chat.group() ? Calls.inRoom(chat.id).size() : 0;
         boolean here = !chat.group() && Messenger.online(chat.title());
         String sub = calling > 0 ? tr("uphone.call.ongoing", calling)
@@ -369,34 +403,40 @@ public class MessagesApp extends App {
                 : Messenger.hidFromMe(chat.title()) ? tr("uphone.msg.long_ago")
                 : here ? tr("uphone.msg.online") : null;
         if (chat.group() && !Messenger.blocked(chat)) { // the group call: green, brighter while one goes on
-            Draw.circle(g, W - 22, Phone.STATUS + 18, 11, calling > 0 ? 0xFF34C759 : 0xFFE5E5EA);
+            Draw.circle(g, Phone.W - 22, Phone.STATUS + 18, 11, calling > 0 ? 0xFF34C759 : 0xFFE5E5EA);
             int ink = calling > 0 ? 0xFFFFFFFF : 0xFF29B34A;
-            Draw.roundRect(g, W - 28, Phone.STATUS + 18, 12, 4, 2, ink);
-            Draw.roundRect(g, W - 28, Phone.STATUS + 14, 4, 6, 2, ink);
-            Draw.roundRect(g, W - 20, Phone.STATUS + 14, 4, 6, 2, ink);
+            Draw.roundRect(g, Phone.W - 28, Phone.STATUS + 18, 12, 4, 2, ink);
+            Draw.roundRect(g, Phone.W - 28, Phone.STATUS + 14, 4, 6, 2, ink);
+            Draw.roundRect(g, Phone.W - 20, Phone.STATUS + 14, 4, 6, 2, ink);
         }
-        Draw.centered(g, Draw.fit(chat.shown(), W - 60), W / 2f, Phone.STATUS + 33, Ui.LABEL);
-        if (Messenger.muted(chat)) mutedMark(g, W / 2f + 18, Phone.STATUS + 10);
-        if (sub != null) Draw.centered(g, sub, W / 2f, Phone.STATUS + 44, here || calling > 0 ? 0xFF34C759 : Ui.SECONDARY);
+        Draw.centered(g, Draw.fit(chat.shown(), Phone.W - 60), Phone.W / 2f, Phone.STATUS + 33, Ui.LABEL);
+        if (Messenger.muted(chat)) mutedMark(g, Phone.W / 2f + 18, Phone.STATUS + 10);
+        if (sub != null) Draw.centered(g, sub, Phone.W / 2f, Phone.STATUS + 44, here || calling > 0 ? 0xFF34C759 : Ui.SECONDARY);
 
         // Input bar.
-        Draw.rect(g, 0, bottom, W, H - bottom, 0xFFF7F7F9);
-        Draw.rect(g, 0, bottom, W, 0.5f, Ui.SEPARATOR);
+        Draw.rect(g, 0, bottom, Phone.W, H - bottom, 0xFFF7F7F9);
+        Draw.rect(g, 0, bottom, Phone.W, 0.5f, Ui.SEPARATOR);
         if (emojiOpen) {
+            float cw = emojiCellW();
             for (int i = 0; i < Emoji.ALL.length; i++) {
-                float ex = 1 + i % 9 * EMOJI_CELL, ey = bottom + 3 + i / 9 * EMOJI_CELL;
-                if (Draw.inside(mx, my, ex, ey, EMOJI_CELL, EMOJI_CELL)) Draw.roundRect(g, ex, ey, EMOJI_CELL, EMOJI_CELL, 5, 0xFFE0E0E5);
-                Emoji.draw(g, Emoji.ALL[i], ex + (EMOJI_CELL - Emoji.width(Emoji.ALL[i])) / 2f + 0.5f, ey + 7, 0xFFFFFFFF);
+                float ex = 1 + i % 9 * cw, ey = bottom + 3 + i / 9 * EMOJI_CELL;
+                if (Draw.inside(mx, my, ex, ey, cw, EMOJI_CELL)) Draw.roundRect(g, ex, ey, cw, EMOJI_CELL, 5, 0xFFE0E0E5);
+                Emoji.draw(g, Emoji.ALL[i], ex + (cw - Emoji.width(Emoji.ALL[i])) / 2f + 0.5f, ey + 7, 0xFFFFFFFF);
             }
         }
         drawInputBar(g, H - INPUT_H);
     }
 
+    /** Nine emoji to a row, spread over the width. */
+    private static float emojiCellW() {
+        return (Phone.W - 2) / 9f;
+    }
+
     private void drawInputBar(GuiGraphicsExtractor g, float barY) {
         float fy = barY + 7, fh = 22;
         if (Messenger.blocked(chat)) {
-            Draw.centered(g, Draw.fit(tr("uphone.msg.blocked"), W - 12), W / 2f, barY + 6, Ui.SECONDARY);
-            Draw.centered(g, tr("uphone.msg.unblock"), W / 2f, barY + 20, Ui.BLUE);
+            Draw.centered(g, Draw.fit(tr("uphone.msg.blocked"), Phone.W - 12), Phone.W / 2f, barY + 6, Ui.SECONDARY);
+            Draw.centered(g, tr("uphone.msg.unblock"), Phone.W / 2f, barY + 20, Ui.BLUE);
             return;
         }
         if (Voice.recording()) {
@@ -405,8 +445,8 @@ public class MessagesApp extends App {
             if (System.currentTimeMillis() / 500 % 2 == 0) Draw.circle(g, 44, fy + 11, 3.5f, 0xFFFF3B30);
             int ms = Voice.recordedMs();
             Draw.text(g, clockTime(ms) + "  " + tr("uphone.msg.recording"), 54, fy + 7, Ui.LABEL);
-            Draw.circle(g, W - 18, fy + 11, 11, Ui.BLUE);
-            Draw.centered(g, "↑", W - 17.5f, fy + 7, 0xFFFFFFFF);
+            Draw.circle(g, Phone.W - 18, fy + 11, 11, Ui.BLUE);
+            Draw.centered(g, "↑", Phone.W - 17.5f, fy + 7, 0xFFFFFFFF);
             return;
         }
         // photo
@@ -415,7 +455,7 @@ public class MessagesApp extends App {
         Draw.circle(g, 11, fy + 9, 1.8f, Ui.BLUE);
         for (int i = 0; i < 6; i++) Draw.rect(g, 15.5f - i, fy + 10 + i, 1 + 2 * i, 1.1f, Ui.BLUE);
         // the field, with the emoji button at its end
-        float fx = 28, fw = W - 62;
+        float fx = 28, fw = Phone.W - 62;
         Draw.roundRect(g, fx, fy, fw, fh, 11, 0xFFD1D1D6);
         Draw.roundRect(g, fx + 0.5f, fy + 0.5f, fw - 1, fh - 1, 10.5f, 0xFFFFFFFF);
         input.render(g, fx + 9, fy + 7, fw - 32, Ui.LABEL, 0xFFB0B0B5);
@@ -423,10 +463,10 @@ public class MessagesApp extends App {
         // send, or a voice message when there is nothing typed
         boolean online = Relay.status() == Relay.Status.ONLINE;
         boolean typed = !input.value().isBlank();
-        Draw.circle(g, W - 18, fy + 11, 11, online ? Ui.BLUE : 0xFFD1D1D6);
-        if (typed) Draw.centered(g, "↑", W - 17.5f, fy + 7, 0xFFFFFFFF);
+        Draw.circle(g, Phone.W - 18, fy + 11, 11, online ? Ui.BLUE : 0xFFD1D1D6);
+        if (typed) Draw.centered(g, "↑", Phone.W - 17.5f, fy + 7, 0xFFFFFFFF);
         else {
-            float cx = W - 18, cy = fy + 11;
+            float cx = Phone.W - 18, cy = fy + 11;
             Draw.roundRect(g, cx - 2.5f, cy - 7, 5, 9, 2.5f, 0xFFFFFFFF);
             Draw.rect(g, cx - 5, cy - 1, 1.2f, 3, 0xFFFFFFFF);
             Draw.rect(g, cx + 3.8f, cy - 1, 1.2f, 3, 0xFFFFFFFF);
@@ -476,24 +516,24 @@ public class MessagesApp extends App {
     // ---- chat info, photo picker, photo view ----
 
     private void renderInfo(GuiGraphicsExtractor g) {
-        Draw.rect(g, 0, 0, W, H, Ui.GROUP_BG);
+        Draw.rect(g, 0, 0, Phone.W, H, Ui.GROUP_BG);
         Draw.text(g, "<", 12, Phone.STATUS + 8, Ui.BLUE);
-        if (chat.group()) Avatar.group(g, W / 2f - 32, 52, 64);
-        else Avatar.player(g, chat.title(), W / 2f - 32, 52, 64, Ui.GROUP_BG);
-        Draw.centered(g, Draw.fit(chat.shown(), (W - 20) / 1.5f), W / 2f, 124, 1.5f, Ui.LABEL);
+        if (chat.group()) Avatar.group(g, Phone.W / 2f - 32, 52, 64);
+        else Avatar.player(g, chat.title(), Phone.W / 2f - 32, 52, 64, Ui.GROUP_BG);
+        Draw.centered(g, Draw.fit(chat.shown(), (Phone.W - 20) / 1.5f), Phone.W / 2f, 124, 1.5f, Ui.LABEL);
         Ui.group(g, 148, 2, 32);
         Draw.text(g, tr("uphone.msg.mute"), 24, 160, Ui.LABEL);
-        Ui.toggle(g, W - 58, 154, Messenger.muted(chat));
+        Ui.toggle(g, Phone.W - 58, 154, Messenger.muted(chat));
         Draw.text(g, tr("uphone.msg.block"), 24, 192, 0xFFFF3B30);
-        Ui.toggle(g, W - 58, 186, Messenger.blocked(chat));
+        Ui.toggle(g, Phone.W - 58, 186, Messenger.blocked(chat));
         if (!chat.group()) return;
         Draw.text(g, tr("uphone.msg.members", chat.members.size()).toUpperCase(Phone.locale()), 24, 224, Ui.SECONDARY);
         int shown = Math.min(chat.members.size(), 6);
         Ui.group(g, 236, shown, 22);
-        for (int i = 0; i < shown; i++) Draw.text(g, Draw.fit(PhoneConfig.nameOf(chat.members.get(i)), W - 60), 24, 243 + i * 22, Ui.LABEL);
+        for (int i = 0; i < shown; i++) Draw.text(g, Draw.fit(PhoneConfig.nameOf(chat.members.get(i)), Phone.W - 60), 24, 243 + i * 22, Ui.LABEL);
         float ly = 236 + shown * 22 + 10;
         Ui.group(g, ly, 1, 30);
-        Draw.centered(g, tr("uphone.msg.leave"), W / 2f, ly + 11, 0xFFFF3B30);
+        Draw.centered(g, tr("uphone.msg.leave"), Phone.W / 2f, ly + 11, 0xFFFF3B30);
     }
 
     private void clickInfo(double mx, double my) {
@@ -516,27 +556,47 @@ public class MessagesApp extends App {
 
     private void renderPick(GuiGraphicsExtractor g) {
         Draw.text(g, tr("uphone.msg.cancel"), 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.centered(g, tr("uphone.msg.pick"), W / 2f, Phone.STATUS + 22, Ui.LABEL);
+        Draw.centered(g, tr("uphone.msg.pick"), Phone.W / 2f, Phone.STATUS + 22, Ui.LABEL);
         List<Gallery.Photo> list = pickable();
         if (list.isEmpty()) {
-            Draw.centered(g, tr("uphone.msg.no_photos"), W / 2f, 180, Ui.SECONDARY);
+            Draw.centered(g, tr("uphone.msg.no_photos"), Phone.W / 2f, 180, Ui.SECONDARY);
             return;
         }
-        g.enableScissor(0, (int) PICK_Y, W, H - 12);
+        int cols = pickCols();
+        float cw = pickW(), ch = pickH();
+        pickScroll = Math.max(0, Math.min(pickScroll, pickMax(list.size()))); // the width may have changed
+        g.enableScissor(0, (int) PICK_Y, Phone.W, H - 12);
         for (int i = 0; i < list.size(); i++) {
-            float x = 4 + i % 3 * (PICK_W + 4), y = PICK_Y + i / 3 * (PICK_H + 4) - pickScroll;
-            if (y < PICK_Y - PICK_H || y > H) continue;
+            float x = 4 + i % cols * (cw + 4), y = PICK_Y + i / cols * (ch + 4) - pickScroll;
+            if (y < PICK_Y - ch || y > H) continue;
             Gallery.Photo p = list.get(i);
             Gallery.want(p);
-            Draw.rect(g, x, y, PICK_W, PICK_H, 0xFFE5E5EA);
+            Draw.rect(g, x, y, cw, ch, 0xFFE5E5EA);
             if (p.tex == null) continue;
             // cover the cell, cutting what sticks out
-            float k = Math.max(PICK_W / p.w, PICK_H / p.h);
-            g.enableScissor(Math.round(x), Math.round(y), Math.round(x + PICK_W), Math.round(y + PICK_H));
-            Draw.image(g, p.tex, x + (PICK_W - p.w * k) / 2, y + (PICK_H - p.h * k) / 2, p.w * k, p.h * k, p.w, p.h);
+            float k = Math.max(cw / p.w, ch / p.h);
+            g.enableScissor(Math.round(x), Math.round(y), Math.round(x + cw), Math.round(y + ch));
+            Draw.image(g, p.tex, x + (cw - p.w * k) / 2, y + (ch - p.h * k) / 2, p.w * k, p.h * k, p.w, p.h);
             g.disableScissor();
         }
         g.disableScissor();
+    }
+
+    // The picker's grid: three across on a narrow screen, more where there is room.
+    private static int pickCols() {
+        return Math.max(3, Phone.W / 65);
+    }
+
+    private static float pickW() {
+        return (Phone.W - 4f) / pickCols() - 4;
+    }
+
+    private static float pickH() {
+        return pickW() * 30 / 23;
+    }
+
+    private static float pickMax(int count) {
+        return Math.max(0, (count + pickCols() - 1) / pickCols() * (pickH() + 4) - (H - 12 - PICK_Y));
     }
 
     private void clickPick(double mx, double my) {
@@ -546,9 +606,10 @@ public class MessagesApp extends App {
             return;
         }
         List<Gallery.Photo> list = pickable();
-        int col = (int) ((mx - 4) / (PICK_W + 4)), row = (int) ((my - PICK_Y + pickScroll) / (PICK_H + 4));
-        int i = row * 3 + col;
-        if (col < 0 || col > 2 || i < 0 || i >= list.size()) return;
+        int cols = pickCols();
+        int col = (int) ((mx - 4) / (pickW() + 4)), row = (int) ((my - PICK_Y + pickScroll) / (pickH() + 4));
+        int i = row * cols + col;
+        if (col < 0 || col >= cols || i < 0 || i >= list.size()) return;
         sendPhoto(chat, list.get(i).file);
         page = Page.CHAT;
         chatScroll = 0;
@@ -572,20 +633,20 @@ public class MessagesApp extends App {
     }
 
     private void renderPhoto(GuiGraphicsExtractor g) {
-        Draw.rect(g, 0, 0, W, H, 0xFF000000);
+        Draw.rect(g, 0, 0, Phone.W, H, 0xFF000000);
         ChatPictures.Picture p = viewed == null ? null : ChatPictures.get(viewed.id());
         if (p != null && p.tex != null) {
-            zoom.draw(g, p.tex, p.w, p.h, 0, Phone.STATUS + 24, W, H - 2 * (Phone.STATUS + 24));
+            zoom.draw(g, p.tex, p.w, p.h, 0, Phone.STATUS + 24, Phone.W, H - 2 * (Phone.STATUS + 24));
         }
         Draw.text(g, "<", 12, Phone.STATUS + 8, 0xFFFFFFFF);
-        Draw.roundRect(g, W / 2f - 45, H - 42, 90, 22, 11, 0x44FFFFFF);
-        Draw.centered(g, tr("uphone.msg.save"), W / 2f, H - 35, 0xFFFFFFFF);
+        Draw.roundRect(g, Phone.W / 2f - 45, H - 42, 90, 22, 11, 0x44FFFFFF);
+        Draw.centered(g, tr("uphone.msg.save"), Phone.W / 2f, H - 35, 0xFFFFFFFF);
     }
 
     private void clickPhoto(double mx, double my) {
         if (my < Phone.STATUS + 24) {
             back();
-        } else if (viewed != null && Draw.inside(mx, my, W / 2f - 45, H - 42, 90, 22)) {
+        } else if (viewed != null && Draw.inside(mx, my, Phone.W / 2f - 45, H - 42, 90, 22)) {
             byte[] data = Attachments.get(viewed.id());
             if (data == null) return;
             Frames.WORKER.execute(() -> {
@@ -625,48 +686,48 @@ public class MessagesApp extends App {
     private void renderNew(GuiGraphicsExtractor g, double mx, double my) {
         float hy = Phone.STATUS + 12;
         Draw.text(g, tr("uphone.msg.cancel"), 12, hy, Ui.BLUE);
-        Draw.centered(g, tr("uphone.msg.new"), W / 2f, hy, Ui.LABEL);
+        Draw.centered(g, tr("uphone.msg.new"), Phone.W / 2f, hy, Ui.LABEL);
         boolean ready = !picked.isEmpty() && Relay.status() == Relay.Status.ONLINE;
-        Draw.right(g, tr(picked.size() > 1 ? "uphone.msg.create" : "uphone.msg.write"), W - 12, hy, ready ? Ui.BLUE : 0xFFC4C4C7);
+        Draw.right(g, tr(picked.size() > 1 ? "uphone.msg.create" : "uphone.msg.write"), Phone.W - 12, hy, ready ? Ui.BLUE : 0xFFC4C4C7);
 
         float y = Phone.STATUS + 30;
-        Draw.rect(g, 0, y, W, 0.5f, Ui.SEPARATOR);
+        Draw.rect(g, 0, y, Phone.W, 0.5f, Ui.SEPARATOR);
         Draw.text(g, tr("uphone.msg.to"), 12, y + 9, Ui.SECONDARY);
         float tx = 14 + Draw.font().width(tr("uphone.msg.to"));
         String chosen = String.join(", ", picked);
         if (!chosen.isEmpty()) chosen += ", ";
-        String fittedChosen = Draw.fit(chosen, W - tx - 70);
+        String fittedChosen = Draw.fit(chosen, Phone.W - tx - 70);
         Draw.text(g, fittedChosen, tx, y + 9, Ui.BLUE);
-        to.render(g, tx + Draw.font().width(fittedChosen), y + 9, W - tx - Draw.font().width(fittedChosen) - 12, Ui.LABEL, 0xFFB0B0B5);
+        to.render(g, tx + Draw.font().width(fittedChosen), y + 9, Phone.W - tx - Draw.font().width(fittedChosen) - 12, Ui.LABEL, 0xFFB0B0B5);
         y += 26;
-        Draw.rect(g, 0, y, W, 0.5f, Ui.SEPARATOR);
+        Draw.rect(g, 0, y, Phone.W, 0.5f, Ui.SEPARATOR);
         if (picked.size() > 1) {
             Draw.text(g, tr("uphone.msg.name"), 12, y + 9, Ui.SECONDARY);
-            groupName.render(g, 14 + Draw.font().width(tr("uphone.msg.name")), y + 9, W - 40 - Draw.font().width(tr("uphone.msg.name")), Ui.LABEL, 0xFFB0B0B5);
+            groupName.render(g, 14 + Draw.font().width(tr("uphone.msg.name")), y + 9, Phone.W - 40 - Draw.font().width(tr("uphone.msg.name")), Ui.LABEL, 0xFFB0B0B5);
             y += 26;
-            Draw.rect(g, 0, y, W, 0.5f, Ui.SEPARATOR);
+            Draw.rect(g, 0, y, Phone.W, 0.5f, Ui.SEPARATOR);
         }
         Draw.text(g, tr("uphone.msg.on_server").toUpperCase(Phone.locale()), 14, y + 10, Ui.SECONDARY);
         float listTop = y + 24;
         List<String> people = suggestions();
-        g.enableScissor(0, (int) listTop, W, H - 12);
+        g.enableScissor(0, (int) listTop, Phone.W, H - 12);
         for (int i = 0; i < people.size(); i++) {
             float ry = listTop + i * 36 - newScroll;
             String nick = people.get(i);
-            boolean hover = my >= listTop && Draw.inside(mx, my, 0, ry, W, 36);
+            boolean hover = my >= listTop && Draw.inside(mx, my, 0, ry, Phone.W, 36);
             int bg = hover ? 0xFFF0F0F2 : 0xFFFFFFFF;
-            if (hover) Draw.rect(g, 0, ry, W, 36, bg);
+            if (hover) Draw.rect(g, 0, ry, Phone.W, 36, bg);
             Avatar.player(g, nick, 14, ry + 5, 26, bg);
-            Draw.text(g, Draw.fit(PhoneConfig.nameOf(nick), W - 100), 50, ry + 9, Ui.LABEL);
+            Draw.text(g, Draw.fit(PhoneConfig.nameOf(nick), Phone.W - 100), 50, ry + 9, Ui.LABEL);
             if (Messenger.online(nick)) Draw.text(g, "UPhone", 50, ry + 20, 0xFF34C759);
             boolean on = picked.contains(nick);
-            Draw.circle(g, W - 22, ry + 18, 9, on ? Ui.BLUE : 0xFFC7C7CC);
-            if (!on) Draw.circle(g, W - 22, ry + 18, 7.5f, bg);
-            else Draw.centered(g, "✔", W - 21.5f, ry + 14, 0xFFFFFFFF);
-            Draw.rect(g, 50, ry + 35.5f, W - 50, 0.5f, Ui.SEPARATOR);
+            Draw.circle(g, Phone.W - 22, ry + 18, 9, on ? Ui.BLUE : 0xFFC7C7CC);
+            if (!on) Draw.circle(g, Phone.W - 22, ry + 18, 7.5f, bg);
+            else Draw.centered(g, "✔", Phone.W - 21.5f, ry + 14, 0xFFFFFFFF);
+            Draw.rect(g, 50, ry + 35.5f, Phone.W - 50, 0.5f, Ui.SEPARATOR);
         }
         g.disableScissor();
-        if (people.isEmpty()) Draw.centered(g, tr("uphone.msg.nobody"), W / 2f, listTop + 20, Ui.SECONDARY);
+        if (people.isEmpty()) Draw.centered(g, tr("uphone.msg.nobody"), Phone.W / 2f, listTop + 20, Ui.SECONDARY);
     }
 
     private float newListTop() {
@@ -696,26 +757,41 @@ public class MessagesApp extends App {
 
     @Override
     public boolean click(double mx, double my) {
+        if (!split()) return clickPage(mx, my);
+        if (mx < LIST_W) Ui.column(LIST_W, () -> clickList(mx, my));
+        else if (page != Page.LIST) Ui.column(Phone.W - PANE_X, () -> clickPage(mx - PANE_X, my));
+        return true;
+    }
+
+    private boolean clickList(double mx, double my) {
+        if (Math.hypot(mx - (Phone.W - 26), my - (Phone.STATUS + 22)) < 13) {
+            unfocus(); // beside an open chat: its keyboard and microphone are let go
+            Voice.stop();
+            emojiOpen = false;
+            chat = null;
+            page = Page.NEW;
+            picked.clear();
+            to.set("");
+            groupName.set("");
+            newScroll = 0;
+            to.focus(true);
+            phone.click();
+            return true;
+        }
+        if (my < LIST_Y) return false;
+        List<Chat> chats = Messenger.chats();
+        int i = (int) ((my - LIST_Y + listScroll) / ROW);
+        if (i < 0 || i >= chats.size()) return false;
+        if (chat != null && !chat.id.equals(chats.get(i).id)) Voice.stop();
+        showChat(chats.get(i));
+        phone.click();
+        return true;
+    }
+
+    private boolean clickPage(double mx, double my) {
         switch (page) {
             case LIST -> {
-                if (Math.hypot(mx - (W - 26), my - (Phone.STATUS + 22)) < 13) {
-                    page = Page.NEW;
-                    picked.clear();
-                    to.set("");
-                    groupName.set("");
-                    newScroll = 0;
-                    to.focus(true);
-                    phone.click();
-                    return true;
-                }
-                if (my < LIST_Y) return false;
-                List<Chat> chats = Messenger.chats();
-                int i = (int) ((my - LIST_Y + listScroll) / ROW);
-                if (i >= 0 && i < chats.size()) {
-                    showChat(chats.get(i));
-                    phone.click();
-                    return true;
-                }
+                return clickList(mx, my);
             }
             case CHAT -> clickChat(mx, my);
             case INFO -> clickInfo(mx, my);
@@ -725,7 +801,7 @@ public class MessagesApp extends App {
                 float hy = Phone.STATUS + 6;
                 if (my < hy + 18) {
                     if (mx < 60) back();
-                    else if (mx > W - 70) create();
+                    else if (mx > Phone.W - 70) create();
                     phone.click();
                     return true;
                 }
@@ -758,7 +834,7 @@ public class MessagesApp extends App {
     private void clickChat(double mx, double my) {
         if (my < HEAD_H) {
             if (mx < 50) back();
-            else if (mx > W - 38 && chat.group() && !Messenger.blocked(chat)) {
+            else if (mx > Phone.W - 38 && chat.group() && !Messenger.blocked(chat)) {
                 unfocus();
                 Calls.startGroup(chat);
                 if (Calls.busy()) phone.openApp(Apps.PHONE, null);
@@ -777,7 +853,7 @@ public class MessagesApp extends App {
                 phone.click();
             } else if (Voice.recording()) {
                 if (mx < 34) Voice.cancel();
-                else if (mx > W - 34) sendVoice();
+                else if (mx > Phone.W - 34) sendVoice();
                 phone.click();
             } else if (mx < 28) {
                 unfocus();
@@ -786,14 +862,14 @@ public class MessagesApp extends App {
                 Gallery.refresh();
                 page = Page.PICK;
                 phone.click();
-            } else if (mx > W - 31) {
+            } else if (mx > Phone.W - 31) {
                 if (!input.value().isBlank()) sendInput();
                 else if (Relay.status() == Relay.Status.ONLINE) {
                     emojiOpen = false;
                     if (!Voice.record()) Banner.notify(Apps.MESSAGES, title(), tr("uphone.msg.no_mic"));
                     phone.click();
                 }
-            } else if (mx > W - 54) {
+            } else if (mx > Phone.W - 54) {
                 emojiOpen = !emojiOpen;
                 input.focus(true);
                 phone.click();
@@ -803,7 +879,7 @@ public class MessagesApp extends App {
             return;
         }
         if (emojiOpen && my >= chatBottom()) {
-            int i = (int) ((my - chatBottom() - 3) / EMOJI_CELL) * 9 + (int) ((mx - 1) / EMOJI_CELL);
+            int i = (int) ((my - chatBottom() - 3) / EMOJI_CELL) * 9 + (int) ((mx - 1) / emojiCellW());
             if (i >= 0 && i < Emoji.ALL.length) {
                 input.insert(Emoji.ALL[i]);
                 input.focus(true);
@@ -901,17 +977,21 @@ public class MessagesApp extends App {
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
-        switch (page) {
+        if (!split()) scrollPage(page, mx, my, amount);
+        else if (mx < LIST_W) scrollPage(Page.LIST, mx, my, amount);
+        else if (page != Page.LIST) Ui.column(Phone.W - PANE_X, () -> scrollPage(page, mx - PANE_X, my, amount));
+        return true;
+    }
+
+    private void scrollPage(Page which, double mx, double my, double amount) {
+        switch (which) {
             case PHOTO -> zoom.wheel(mx, my, amount);
             case LIST -> {
                 float max = Math.max(0, Messenger.chats().size() * ROW - (H - 12 - LIST_Y));
                 listScroll = Math.max(0, Math.min(max, listScroll - (float) amount * 24));
             }
             case CHAT -> chatScroll = Math.max(0, chatScroll + (float) amount * 24);
-            case PICK -> {
-                float max = Math.max(0, (pickable().size() + 2) / 3 * (PICK_H + 4) - (H - 12 - PICK_Y));
-                pickScroll = Math.max(0, Math.min(max, pickScroll - (float) amount * 24));
-            }
+            case PICK -> pickScroll = Math.max(0, Math.min(pickMax(pickable().size()), pickScroll - (float) amount * 24));
             case INFO -> {
             }
             case NEW -> {
@@ -919,7 +999,6 @@ public class MessagesApp extends App {
                 newScroll = Math.max(0, Math.min(max, newScroll - (float) amount * 24));
             }
         }
-        return true;
     }
 
     // ---- time ----

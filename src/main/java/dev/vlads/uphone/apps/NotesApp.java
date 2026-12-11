@@ -28,7 +28,7 @@ import java.util.List;
 
 /**
  * Notes kept on this computer, laid out like a phone's: a list with titles, and a page per note with its title and
- * text. The last changed note is on top.
+ * text. The last changed note is on top. On the open Duo the list stands on the left and a note on the right.
  */
 public class NotesApp extends App {
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("uphone-notes.json");
@@ -82,6 +82,14 @@ public class NotesApp extends App {
             }
         }
         return notes;
+    }
+
+    /** The note changed last as {title, text}, or null while there are none: for the home screen's widget. */
+    public String[] latest() {
+        for (Note n : notes()) {
+            if (!n.title.isBlank() || !n.text.isBlank()) return new String[]{n.title, n.text};
+        }
+        return null;
     }
 
     private void save() {
@@ -140,7 +148,7 @@ public class NotesApp extends App {
 
     @Override
     public int background() {
-        return open == null ? Ui.GROUP_BG : 0xFFFFFFFF;
+        return open == null || Ui.broad() ? Ui.GROUP_BG : 0xFFFFFFFF;
     }
 
     @Override
@@ -167,7 +175,7 @@ public class NotesApp extends App {
 
     @Override
     public boolean back() {
-        if (open == null) return false;
+        if (open == null || Ui.broad()) return false; // the list is already in sight
         close();
         return true;
     }
@@ -186,12 +194,23 @@ public class NotesApp extends App {
 
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
-        if (open != null) renderNote(g);
-        else renderList(g, mx, my);
+        if (Ui.broad()) {
+            int half = Phone.W / 2;
+            if (open == null && !notes().isEmpty()) show(notes().getFirst()); // the right half is not left empty
+            Note chosen = open;
+            Ui.column(g, 0, half, () -> renderList(g, mx, my, chosen));
+            Draw.rect(g, half, 0, half, Phone.H, 0xFFFFFFFF);
+            Draw.rect(g, half - 0.5f, Phone.STATUS, 0.5f, Phone.H - Phone.STATUS, Ui.SEPARATOR);
+            if (open != null) Ui.column(g, half, half, () -> renderNote(g, false));
+        } else if (open != null) {
+            renderNote(g, true);
+        } else {
+            renderList(g, mx, my, null);
+        }
         composeMark(g, Phone.W - 28, BAR_Y + 4);
     }
 
-    private void renderList(GuiGraphicsExtractor g, double mx, double my) {
+    private void renderList(GuiGraphicsExtractor g, double mx, double my, Note chosen) {
         int w = Phone.W;
         Ui.largeTitle(g, title(), Ui.LABEL);
         List<Note> list = notes();
@@ -206,7 +225,8 @@ public class NotesApp extends App {
             Note n = list.get(i);
             float y = LIST_Y + i * ROW - scroll;
             if (y < LIST_Y - ROW || y > BAR_Y) continue;
-            if (Draw.inside(mx, my, 12, y, w - 24, ROW) && my < BAR_Y) Draw.roundRect(g, 12, y, w - 24, ROW, 11, 0xFFE5E5EA);
+            if (n == chosen) Draw.roundRect(g, 12, y, w - 24, ROW, 11, 0xFFFFE9A8);
+            else if (Draw.inside(mx, my, 12, y, w - 24, ROW) && my < BAR_Y) Draw.roundRect(g, 12, y, w - 24, ROW, 11, 0xFFE5E5EA);
             String head = n.title.isBlank() ? tr("uphone.notes.untitled") : n.title;
             Emoji.draw(g, Emoji.fit(head, w - 48), 24, y + 8, Ui.LABEL);
             String preview = n.text.strip().replace('\n', ' ');
@@ -219,10 +239,10 @@ public class NotesApp extends App {
         g.disableScissor();
     }
 
-    private void renderNote(GuiGraphicsExtractor g) {
+    private void renderNote(GuiGraphicsExtractor g, boolean back) {
         int w = Phone.W;
         float hy = Phone.STATUS + 10;
-        Draw.text(g, "< " + title(), 12, hy, YELLOW);
+        if (back) Draw.text(g, "< " + title(), 12, hy, YELLOW);
         if (typing()) Draw.right(g, tr("uphone.notes.done"), w - 12, hy, YELLOW);
         title.render(g, 16, 58, w - 32, Ui.LABEL, 0xFFC7C7CC);
         Draw.rect(g, 16, 72, w - 32, 0.5f, Ui.SEPARATOR);
@@ -233,47 +253,63 @@ public class NotesApp extends App {
 
     @Override
     public boolean click(double mx, double my) {
-        int w = Phone.W;
-        if (Draw.inside(mx, my, w - 34, BAR_Y, 30, 26)) {
+        if (Draw.inside(mx, my, Phone.W - 34, BAR_Y, 30, 26)) {
             compose();
             phone.click();
             return true;
         }
-        if (open != null) {
-            if (my < Phone.STATUS + 26) {
-                if (typing() && mx > w / 2f) unfocus(); // "Done"
-                else close();
-            } else if (Draw.inside(mx, my, 12, 52, w - 24, 20)) {
-                body.focus(false);
-                title.focus(true);
-            } else if (body.click(mx, my)) {
-                title.focus(false);
-            } else if (Draw.inside(mx, my, 10, BAR_Y, 90, 28)) {
-                if (System.currentTimeMillis() - askedAt < 3000) {
-                    unfocus();
-                    notes().remove(open);
-                    open = null;
-                    save();
-                } else {
-                    askedAt = System.currentTimeMillis();
-                }
-            } else {
-                return false;
-            }
-            phone.click();
-            return true;
+        if (Ui.broad()) {
+            int half = Phone.W / 2;
+            boolean[] hit = new boolean[1];
+            Ui.column(half, () -> hit[0] = mx < half ? clickList(mx, my) : open != null && clickNote(mx - half, my, false));
+            return hit[0];
         }
+        return open != null ? clickNote(mx, my, true) : clickList(mx, my);
+    }
+
+    private boolean clickNote(double mx, double my, boolean back) {
+        int w = Phone.W;
+        if (my < Phone.STATUS + 26) {
+            if (typing() && mx > w / 2f) unfocus(); // "Done"
+            else if (back) close();
+            else return false;
+        } else if (Draw.inside(mx, my, 12, 52, w - 24, 20)) {
+            body.focus(false);
+            title.focus(true);
+        } else if (body.click(mx, my)) {
+            title.focus(false);
+        } else if (Draw.inside(mx, my, 10, BAR_Y, 90, 28)) {
+            if (System.currentTimeMillis() - askedAt < 3000) {
+                unfocus();
+                notes().remove(open);
+                open = null;
+                save();
+            } else {
+                askedAt = System.currentTimeMillis();
+            }
+        } else {
+            return false;
+        }
+        phone.click();
+        return true;
+    }
+
+    private boolean clickList(double mx, double my) {
         if (my < LIST_Y || my >= BAR_Y) return false;
         int i = (int) ((my - LIST_Y + scroll) / ROW);
         if (i < 0 || i >= notes().size()) return false;
-        show(notes().get(i));
+        Note n = notes().get(i);
+        if (n != open) { // on the open Duo another note may be on the right
+            close();
+            show(n);
+        }
         phone.click();
         return true;
     }
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
-        if (open != null) {
+        if (Ui.broad() ? mx >= Phone.W / 2f : open != null) {
             body.scroll(amount);
         } else {
             float max = Math.max(0, notes().size() * ROW - (BAR_Y - LIST_Y));

@@ -24,7 +24,8 @@ import java.util.List;
 /**
  * The game's music discs and the player's own files as a player: tap a track to play it, tap it again (or the bar)
  * to stop. Plays on after the phone goes away. Own files come from config/uphone/music. Players nearby hear it too
- * ({@link Broadcast}); the switch on top is for hearing theirs.
+ * ({@link Broadcast}); the switch on top is for hearing theirs. On the open Duo the discs are on the left and the
+ * own files on the right.
  */
 public class MusicApp extends App {
     private record Track(String name, Holder<SoundEvent> sound) {
@@ -41,6 +42,8 @@ public class MusicApp extends App {
     private static final float DISCS_Y = TOP + HEAR_H + 10;
     /** Where the own files start: under the discs and their heading. */
     private static final float OWN_Y = DISCS_Y + TRACKS.length * ROW + 24;
+    /** Where the own files' rows start on the right half of the open Duo. */
+    private static final float SIDE_Y = TOP + 14;
 
     /** The own disc, in the phone's music volume, which can change while it plays. */
     private static final class OwnDisc extends AbstractTickableSoundInstance {
@@ -65,7 +68,12 @@ public class MusicApp extends App {
 
     private OwnDisc playing;
     private int playingIndex = -1;
+    /** What played last, for the play button of the clamshell's cover: a disc, or an own file. */
+    private int lastDisc;
+    private Path lastFile;
     private float scroll;
+    /** The own files' own scroll on the open Duo. */
+    private float ownScroll;
     private FilePlayer file;
     private Path playingFile;
     private List<Path> own = List.of();
@@ -85,12 +93,41 @@ public class MusicApp extends App {
     @Override
     public void open(Phone phone) {
         super.open(phone);
-        scroll = 0;
+        scroll = ownScroll = 0;
         doomed = null;
     }
 
     private boolean active() {
         return file != null && !file.done() || playing != null && Minecraft.getInstance().getSoundManager().isActive(playing);
+    }
+
+    /** The name of what plays, or null while nothing does. */
+    public String nowPlaying() {
+        return active() ? playingName() : null;
+    }
+
+    /** Stops what plays, or starts the last one again (the first disc if there was none). */
+    public void playPause() {
+        if (active()) stop();
+        else if (lastFile != null && own().contains(lastFile)) play(lastFile);
+        else play(lastDisc);
+    }
+
+    /** On to the next (1) or back to the previous (-1) disc or own file, round the list. */
+    public void skip(int by) {
+        List<Path> files = own();
+        int f = lastFile == null ? -1 : files.indexOf(lastFile);
+        stop();
+        if (f >= 0) play(files.get(Math.floorMod(f + by, files.size())));
+        else play(Math.floorMod(lastDisc + by, TRACKS.length));
+    }
+
+    private void play(int disc) {
+        Minecraft.getInstance().getMusicManager().stopPlaying(); // not both at once
+        playing = new OwnDisc(TRACKS[disc].sound.value());
+        Minecraft.getInstance().getSoundManager().play(playing);
+        playingIndex = lastDisc = disc;
+        lastFile = null;
     }
 
     /** The sound of a built-in disc by its place in the list, as others are told it; null for a number not known. */
@@ -161,7 +198,40 @@ public class MusicApp extends App {
             playingIndex = -1;
             playingFile = null;
         }
-        g.enableScissor(0, (int) TOP, w, Phone.H - 14);
+        if (Ui.broad()) {
+            int half = w / 2;
+            float end = Phone.H - 14 - (on ? BAR_H : 0);
+            scroll = clamped(scroll, DISCS_Y + TRACKS.length * ROW - end);
+            ownScroll = clamped(ownScroll, SIDE_Y + (own().size() + 1) * ROW - end);
+            Ui.column(g, 0, half, () -> {
+                g.enableScissor(0, (int) TOP, half, Phone.H - 14);
+                drawDiscs(g);
+                g.disableScissor();
+            });
+            Ui.column(g, half, half, () -> {
+                g.enableScissor(0, (int) TOP, half, Phone.H - 14);
+                drawOwn(g, SIDE_Y - ownScroll);
+                g.disableScissor();
+            });
+        } else {
+            g.enableScissor(0, (int) TOP, w, Phone.H - 14);
+            drawDiscs(g);
+            drawOwn(g, OWN_Y - scroll);
+            g.disableScissor();
+        }
+        if (on) {
+            Draw.roundRect(g, 9, Phone.H - 15 - BAR_H, w - 18, BAR_H - 5, 13, 0x30000000); // shadow: white on white otherwise
+            Draw.roundRect(g, 10, Phone.H - 14 - BAR_H, w - 20, BAR_H - 8, 12, 0xFFFFFFFF);
+            Draw.text(g, tr("uphone.music.playing"), 20, Phone.H - 14 - BAR_H + 7, Ui.SECONDARY);
+            Draw.text(g, Draw.fit(playingName(), w - 70), 20, Phone.H - 14 - BAR_H + 19, Ui.LABEL);
+            Draw.circle(g, w - 30, Phone.H - 14 - BAR_H + 19, 11, 0xFFFF2D55);
+            Draw.rect(g, w - 34, Phone.H - 14 - BAR_H + 15, 8, 8, 0xFFFFFFFF);
+        }
+    }
+
+    /** The switch for hearing others and the game's discs. */
+    private void drawDiscs(GuiGraphicsExtractor g) {
+        int w = Phone.W;
         float hy = TOP - scroll;
         Draw.roundRect(g, 12, hy, w - 24, HEAR_H, 11, Ui.CELL);
         shrunk(g, tr("uphone.music.hear"), 20, hy + 10, w - 78, Ui.LABEL);
@@ -177,9 +247,12 @@ public class MusicApp extends App {
             playMark(g, w - 30, y + ROW / 2f, now);
             if (i > 0) Draw.rect(g, 40, y, w - 52, 0.5f, Ui.SEPARATOR);
         }
-        // the player's own files, then the row that opens their folder
+    }
+
+    /** The player's own files, then the row that opens their folder; {@code oy} is where the rows start. */
+    private void drawOwn(GuiGraphicsExtractor g, float oy) {
+        int w = Phone.W;
         List<Path> files = own();
-        float oy = OWN_Y - scroll;
         Draw.text(g, tr("uphone.music.own").toUpperCase(Phone.locale()), 24, oy - 13, Ui.SECONDARY);
         Draw.roundRect(g, 12, oy, w - 24, (files.size() + 1) * ROW, 11, Ui.CELL);
         for (int i = 0; i < files.size(); i++) {
@@ -194,15 +267,6 @@ public class MusicApp extends App {
             Draw.rect(g, 24, y + ROW - 0.5f, w - 36, 0.5f, Ui.SEPARATOR);
         }
         Draw.centered(g, tr("uphone.music.add"), w / 2f, oy + files.size() * ROW + 13, Ui.BLUE);
-        g.disableScissor();
-        if (on) {
-            Draw.roundRect(g, 9, Phone.H - 15 - BAR_H, w - 18, BAR_H - 5, 13, 0x30000000); // shadow: white on white otherwise
-            Draw.roundRect(g, 10, Phone.H - 14 - BAR_H, w - 20, BAR_H - 8, 12, 0xFFFFFFFF);
-            Draw.text(g, tr("uphone.music.playing"), 20, Phone.H - 14 - BAR_H + 7, Ui.SECONDARY);
-            Draw.text(g, Draw.fit(playingName(), w - 70), 20, Phone.H - 14 - BAR_H + 19, Ui.LABEL);
-            Draw.circle(g, w - 30, Phone.H - 14 - BAR_H + 19, 11, 0xFFFF2D55);
-            Draw.rect(g, w - 34, Phone.H - 14 - BAR_H + 15, 8, 8, 0xFFFFFFFF);
-        }
     }
 
     private void stop() {
@@ -217,7 +281,7 @@ public class MusicApp extends App {
     private void play(Path track) {
         Minecraft.getInstance().getMusicManager().stopPlaying(); // not both at once
         file = new FilePlayer(track, volume(), Broadcast::audio);
-        playingFile = track;
+        playingFile = lastFile = track;
     }
 
     /** Not gone for good: it moves to the "deleted" folder beside the music. */
@@ -241,9 +305,14 @@ public class MusicApp extends App {
         Path sure = doomed;
         doomed = null; // any other tap takes the question back
         if (my < TOP) return false;
-        float at = (float) my + scroll;
+        // On the open Duo a tap on the right half is turned into one on the own files of the long page.
+        boolean broad = Ui.broad(), right = broad && mx >= Phone.W / 2f;
+        int w = broad ? Phone.W / 2 : Phone.W;
+        double x = right ? mx - w : mx;
+        float at = right ? (float) my + ownScroll - SIDE_Y + OWN_Y : (float) my + scroll;
+        if (right ? at < OWN_Y : broad && at >= OWN_Y) return false;
         if (at < DISCS_Y) {
-            if (!Draw.inside(mx, at, 12, TOP, Phone.W - 24, HEAR_H)) return false;
+            if (!Draw.inside(x, at, 12, TOP, w - 24, HEAR_H)) return false;
             PhoneConfig cfg = PhoneConfig.get();
             cfg.hearOthers = !cfg.hearOthers;
             cfg.save();
@@ -255,7 +324,7 @@ public class MusicApp extends App {
             int f = (int) ((at - OWN_Y) / ROW);
             if (f > files.size()) return false;
             if (f == files.size()) Library.openFolder(Library.music());
-            else if (mx >= Phone.W - 66 && mx < Phone.W - 42) {
+            else if (x >= w - 66 && x < w - 42) {
                 if (files.get(f).equals(sure)) delete(sure);
                 else doomed = files.get(f);
             } else {
@@ -270,19 +339,25 @@ public class MusicApp extends App {
         if (i < 0 || i >= TRACKS.length) return false;
         boolean same = i == playingIndex;
         stop();
-        if (!same) {
-            playing = new OwnDisc(TRACKS[i].sound.value());
-            Minecraft.getInstance().getSoundManager().play(playing);
-            playingIndex = i;
-        }
+        if (!same) play(i);
         phone.click();
         return true;
     }
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
-        float max = Math.max(0, OWN_Y + (own().size() + 1) * ROW - (Phone.H - 14 - (active() ? BAR_H : 0)));
-        scroll = Math.max(0, Math.min(max, scroll - (float) amount * 20));
+        float end = Phone.H - 14 - (active() ? BAR_H : 0), files = (own().size() + 1) * ROW;
+        if (!Ui.broad()) {
+            scroll = clamped(scroll - (float) amount * 20, OWN_Y + files - end);
+        } else if (mx < Phone.W / 2f) {
+            scroll = clamped(scroll - (float) amount * 20, DISCS_Y + TRACKS.length * ROW - end);
+        } else {
+            ownScroll = clamped(ownScroll - (float) amount * 20, SIDE_Y + files - end);
+        }
         return true;
+    }
+
+    private static float clamped(float at, float max) {
+        return Math.max(0, Math.min(Math.max(0, max), at));
     }
 }

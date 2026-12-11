@@ -75,6 +75,10 @@ public class PhoneInputScreen extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         Phone p = Phone.INSTANCE;
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && p.onFoldButton(event.x(), event.y())) {
+            p.toggleFold();
+            return true;
+        }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && p.onPhone(event.x(), event.y())) {
             pressedOnPhone = true;
             p.mouseDown(p.lx(event.x()), p.ly(event.y()));
@@ -119,6 +123,14 @@ public class PhoneInputScreen extends Screen {
         if (!p.typing()) {
             if (UPhone.openKey.matches(event)) {
                 p.putAway();
+                return true;
+            }
+            if (UPhone.foldKey.matches(event)) {
+                p.toggleFold();
+                return true;
+            }
+            if (UPhone.lockKey.matches(event)) {
+                p.toggleLock();
                 return true;
             }
             // The cursor key again puts the phone away (Esc or a click beside it only lowers it).

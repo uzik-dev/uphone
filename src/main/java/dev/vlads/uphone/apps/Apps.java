@@ -35,13 +35,27 @@ public final class Apps {
     public static final App STACK = new StackApp();
     public static final App SEABATTLE = new BattleApp();
     public static final App SLING = new SlingApp();
-    public static final FolderApp GAMES = new FolderApp("games", List.of(BLOCKS, MERGE, SNAKE, MINES, BIRD, BRICKS, STACK, SEABATTLE, SLING));
+    public static final App CHESS = new ChessApp();
+    public static final App TICTACTOE = new TicTacToeApp();
+    public static final App WALLET = new WalletApp();
+    public static final App FEED = new FeedApp();
+    public static final App DURAK = new DurakApp();
+    public static final App UNO = new UnoApp();
+    public static final App PET = new PetApp();
+    public static final App MARKET = new MarketApp();
+    public static final App REMIND = new RemindApp();
+    public static final App SOS = new SosApp();
+    public static final App LIST = new ListApp();
+    public static final App DICE = new DiceApp();
+    public static final FolderApp GAMES = new FolderApp("games", List.of(BLOCKS, MERGE, SNAKE, MINES, BIRD, BRICKS, STACK, SEABATTLE, SLING, CHESS, TICTACTOE,
+            DURAK, UNO, PET));
 
     /** The seller's shop controls; not on the home screen, opened from Settings. */
     public static final App SHOP = new ShopApp();
 
     private static final List<App> GRID = new ArrayList<>(List.of(MAPS, GAMES, CAMERA, PHOTOS, CLOCK, WEATHER, NOTES, COMPASS, CALCULATOR, TUBE, IDEAS, MUSIC, PLACES, STATUS, CRAFT,
-            YOUTUBE, SETTINGS));
+            YOUTUBE, FEED, WALLET,
+            MARKET, SOS, LIST, REMIND, DICE, SETTINGS));
     private static final List<App> DOCK = List.of(PHONE, MESSAGES, VIDEO, CONTACTS);
     private static List<App> all;
 

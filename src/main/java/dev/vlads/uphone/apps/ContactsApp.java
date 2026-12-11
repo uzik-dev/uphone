@@ -25,11 +25,13 @@ import java.util.regex.Pattern;
 
 /**
  * The players the owner saved: add one, give them a name of your own, write or call from their card, remove. The list
- * starts with the own phone number, which leads to the cool numbers for sale.
+ * starts with the own phone number, which leads to the cool numbers for sale. On the open Duo the list stays on the
+ * left and the other pages open beside it.
  */
 public class ContactsApp extends App {
-    private static final int W = Phone.W, H = Phone.H;
+    private static final int H = Phone.H;
     private static final float LIST_Y = 124, ROW = 34, ADD_Y = 150, DELETE_Y = 322;
+    private static final int LIST_W = 240, PANE_X = LIST_W + 1; // the two columns of the open Duo
     private static final float MINE_Y = 62, MINE_H = 40;
     private static final float COOL_Y = 90, COOL_ROW = 27, REFUND_Y = 348, REFUND_ROW = 22, PAY_Y = 300, COOL_END = 342;
     private float coolScroll;
@@ -155,6 +157,25 @@ public class ContactsApp extends App {
 
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
+        if (!Ui.broad()) {
+            renderPage(g, mx, my);
+            return;
+        }
+        Ui.column(g, 0, LIST_W, () -> renderList(g, mx, my));
+        Ui.column(g, PANE_X, Phone.W - PANE_X, () -> {
+            if (page == Page.LIST) renderNothing(g);
+            else renderPage(g, mx - PANE_X, my);
+        });
+        Draw.rect(g, LIST_W, 0, PANE_X - LIST_W, H, Ui.SEPARATOR);
+    }
+
+    private void renderNothing(GuiGraphicsExtractor g) {
+        Draw.circle(g, Phone.W / 2f, 188, 13, 0xFFE5E5EA);
+        Draw.roundRect(g, Phone.W / 2f - 23, 204, 46, 22, 11, 0xFFE5E5EA);
+        Draw.centered(g, title(), Phone.W / 2f, 236, Ui.SECONDARY);
+    }
+
+    private void renderPage(GuiGraphicsExtractor g, double mx, double my) {
         switch (page) {
             case LIST -> renderList(g, mx, my);
             case ADD -> renderAdd(g, mx, my);
@@ -174,37 +195,38 @@ public class ContactsApp extends App {
     }
 
     private void renderMine(GuiGraphicsExtractor g, double mx, double my) {
-        int bg = Draw.inside(mx, my, 12, MINE_Y, W - 24, MINE_H) ? 0xFFE5E5EA : 0xFFF2F2F7;
-        Draw.roundRect(g, 12, MINE_Y, W - 24, MINE_H, 10, bg);
+        boolean current = page == Page.NUMBERS || page == Page.MARKET || page == Page.BUY;
+        int bg = current || Draw.inside(mx, my, 12, MINE_Y, Phone.W - 24, MINE_H) ? 0xFFE5E5EA : 0xFFF2F2F7;
+        Draw.roundRect(g, 12, MINE_Y, Phone.W - 24, MINE_H, 10, bg);
         Draw.text(g, tr("uphone.number.mine"), 22, MINE_Y + 7, Ui.SECONDARY);
         Draw.text(g, ownNumber(), 22, MINE_Y + 20, 1.5f, Ui.LABEL);
-        Ui.chevron(g, W - 26, MINE_Y + 16);
+        Ui.chevron(g, Phone.W - 26, MINE_Y + 16);
     }
 
     /** The nine cool numbers, and under them the money that has to go back. */
     private void renderNumbers(GuiGraphicsExtractor g, double mx, double my) {
         Draw.text(g, "< " + title(), 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.right(g, tr("uphone.market.title") + " >", W - 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.centered(g, tr("uphone.number.cool"), W / 2f, Phone.STATUS + 24, Ui.LABEL);
-        Draw.centered(g, Draw.fit(tr("uphone.number.mine") + ": " + ownNumber(), W - 16), W / 2f, COOL_Y - 22, Ui.SECONDARY);
+        Draw.right(g, tr("uphone.market.title") + " >", Phone.W - 12, Phone.STATUS + 8, Ui.BLUE);
+        Draw.centered(g, tr("uphone.number.cool"), Phone.W / 2f, Phone.STATUS + 24, Ui.LABEL);
+        Draw.centered(g, Draw.fit(tr("uphone.number.mine") + ": " + ownNumber(), Phone.W - 16), Phone.W / 2f, COOL_Y - 22, Ui.SECONDARY);
         List<Numbers.Cool> cool = Numbers.cool();
         if (!online() || cool.isEmpty()) {
-            Draw.centered(g, tr("uphone.settings.offline"), W / 2f, 200, 0xFFFF9500);
+            Draw.centered(g, tr("uphone.settings.offline"), Phone.W / 2f, 200, 0xFFFF9500);
             return;
         }
         coolScroll = Math.max(0, Math.min(coolScroll, cool.size() * COOL_ROW - (COOL_END - COOL_Y)));
-        g.enableScissor(0, (int) COOL_Y, W, (int) COOL_END);
+        g.enableScissor(0, (int) COOL_Y, Phone.W, (int) COOL_END);
         for (int i = 0; i < cool.size(); i++) {
             float y = COOL_Y + i * COOL_ROW - coolScroll;
             if (y < COOL_Y - COOL_ROW || y > COOL_END) continue;
             String number = cool.get(i).number();
             Numbers.State state = Numbers.state(number);
-            if (Draw.inside(mx, my, 0, y, W, COOL_ROW)) Draw.rect(g, 0, y, W, COOL_ROW, 0xFFE5E5EA);
+            if (Draw.inside(mx, my, 0, y, Phone.W, COOL_ROW)) Draw.rect(g, 0, y, Phone.W, COOL_ROW, 0xFFE5E5EA);
             String shown = Numbers.format(number);
-            Draw.text(g, shown, 16, y + 7, Draw.shrink(shown, 1.5f, W - 100), state == Numbers.State.TAKEN ? Ui.SECONDARY : Ui.LABEL);
-            Draw.right(g, stateName(state), W - 24, y + 10, stateColor(state));
-            Ui.chevron(g, W - 16, y + 10);
-            Draw.rect(g, 16, y + COOL_ROW - 0.5f, W - 16, 0.5f, Ui.SEPARATOR);
+            Draw.text(g, shown, 16, y + 7, Draw.shrink(shown, 1.5f, Phone.W - 100), state == Numbers.State.TAKEN ? Ui.SECONDARY : Ui.LABEL);
+            Draw.right(g, stateName(state), Phone.W - 24, y + 10, stateColor(state));
+            Ui.chevron(g, Phone.W - 16, y + 10);
+            Draw.rect(g, 16, y + COOL_ROW - 0.5f, Phone.W - 16, 0.5f, Ui.SEPARATOR);
         }
         g.disableScissor();
         owed = Numbers.refunds();
@@ -213,12 +235,12 @@ public class ContactsApp extends App {
             Numbers.Refund r = owed.get(i);
             String number = Numbers.format(r.item().substring(1));
             if (!r.nick().equalsIgnoreCase(Messenger.me())) { // who to pay back; the cross once it is done
-                Draw.text(g, Draw.fit(tr("uphone.number.refund_seller", r.nick(), number), W - 44), 12, y + 6, RED);
-                Draw.circle(g, W - 18, y + 10, 8, 0xFFE5E5EA);
-                Draw.centered(g, "×", W - 17.5f, y + 6, Ui.LABEL);
+                Draw.text(g, Draw.fit(tr("uphone.number.refund_seller", r.nick(), number), Phone.W - 44), 12, y + 6, RED);
+                Draw.circle(g, Phone.W - 18, y + 10, 8, 0xFFE5E5EA);
+                Draw.centered(g, "×", Phone.W - 17.5f, y + 6, Ui.LABEL);
             } else {
                 String owed = r.payee().isEmpty() ? tr("uphone.number.refund_you", number) : tr("uphone.market.owed", number, r.payee());
-                Draw.centered(g, Draw.fit(owed, W - 16), W / 2f, y + 6, RED);
+                Draw.centered(g, Draw.fit(owed, Phone.W - 16), Phone.W / 2f, y + 6, RED);
             }
         }
     }
@@ -243,37 +265,37 @@ public class ContactsApp extends App {
     /** The own number up for sale or not, and under it what other players on this server sell. */
     private void renderMarket(GuiGraphicsExtractor g, double mx, double my) {
         Draw.text(g, "< " + tr("uphone.number.cool"), 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.centered(g, tr("uphone.market.title"), W / 2f, Phone.STATUS + 24, Ui.LABEL);
-        Draw.centered(g, Draw.fit(tr("uphone.number.mine") + ": " + ownNumber(), W - 16), W / 2f, SELL_Y - 14, Ui.SECONDARY);
+        Draw.centered(g, tr("uphone.market.title"), Phone.W / 2f, Phone.STATUS + 24, Ui.LABEL);
+        Draw.centered(g, Draw.fit(tr("uphone.number.mine") + ": " + ownNumber(), Phone.W - 16), Phone.W / 2f, SELL_Y - 14, Ui.SECONDARY);
         offers = List.of();
         if (!online() || !Numbers.marketAvailable()) {
-            Draw.centered(g, tr("uphone.settings.offline"), W / 2f, 200, 0xFFFF9500);
+            Draw.centered(g, tr("uphone.settings.offline"), Phone.W / 2f, 200, 0xFFFF9500);
             return;
         }
         boolean selling = Numbers.selling();
-        Draw.roundRect(g, 20, SELL_Y, W - 40, 28, 10, selling ? RED : Ui.BLUE);
+        Draw.roundRect(g, 20, SELL_Y, Phone.W - 40, 28, 10, selling ? RED : Ui.BLUE);
         String label = selling ? tr("uphone.market.stop") : tr("uphone.market.sell", Numbers.MARKET_PRICE);
-        Draw.centered(g, Draw.fit(label, W - 44), W / 2f, SELL_Y + 10, 0xFFFFFFFF);
+        Draw.centered(g, Draw.fit(label, Phone.W - 44), Phone.W / 2f, SELL_Y + 10, 0xFFFFFFFF);
         offers = Numbers.market().stream().filter(l -> !l.nick().equalsIgnoreCase(Messenger.me()) && Shop.here(l.nick())).toList();
         if (offers.isEmpty()) {
-            Draw.centered(g, tr("uphone.market.empty"), W / 2f, 200, Ui.SECONDARY);
+            Draw.centered(g, tr("uphone.market.empty"), Phone.W / 2f, 200, Ui.SECONDARY);
             return;
         }
         marketScroll = Math.max(0, Math.min(marketScroll, offers.size() * ROW - (H - 14 - SELLERS_Y)));
-        g.enableScissor(0, (int) SELLERS_Y, W, H - 14);
+        g.enableScissor(0, (int) SELLERS_Y, Phone.W, H - 14);
         for (int i = 0; i < offers.size(); i++) {
             float y = SELLERS_Y + i * ROW - marketScroll;
             if (y < SELLERS_Y - ROW || y > H) continue;
             Numbers.Listing l = offers.get(i);
-            int bg = Draw.inside(mx, my, 0, y, W, ROW) && my >= SELLERS_Y ? 0xFFE5E5EA : 0xFFFFFFFF;
-            if (bg != 0xFFFFFFFF) Draw.rect(g, 0, y, W, ROW, bg);
+            int bg = Draw.inside(mx, my, 0, y, Phone.W, ROW) && my >= SELLERS_Y ? 0xFFE5E5EA : 0xFFFFFFFF;
+            if (bg != 0xFFFFFFFF) Draw.rect(g, 0, y, Phone.W, ROW, bg);
             Avatar.player(g, l.nick(), 16, y + 5, 24, bg);
             String shown = Numbers.format(l.number());
-            Draw.text(g, shown, 50, y + 6, Draw.shrink(shown, 1.5f, W - 76), Ui.LABEL);
-            Draw.text(g, Draw.fit(l.nick(), W - 100), 50, y + 22, Ui.SECONDARY);
-            if (l.reserved()) Draw.right(g, tr("uphone.number.reserved"), W - 24, y + 13, 0xFFFF9500);
-            else Ui.chevron(g, W - 22, y + 13);
-            Draw.rect(g, 50, y + ROW - 0.5f, W - 50, 0.5f, Ui.SEPARATOR);
+            Draw.text(g, shown, 50, y + 6, Draw.shrink(shown, 1.5f, Phone.W - 76), Ui.LABEL);
+            Draw.text(g, Draw.fit(l.nick(), Phone.W - 100), 50, y + 22, Ui.SECONDARY);
+            if (l.reserved()) Draw.right(g, tr("uphone.number.reserved"), Phone.W - 24, y + 13, 0xFFFF9500);
+            else Ui.chevron(g, Phone.W - 22, y + 13);
+            Draw.rect(g, 50, y + ROW - 0.5f, Phone.W - 50, 0.5f, Ui.SEPARATOR);
         }
         g.disableScissor();
     }
@@ -283,7 +305,7 @@ public class ContactsApp extends App {
             show(Page.NUMBERS);
         } else if (!online() || !Numbers.marketAvailable()) {
             return false;
-        } else if (Draw.inside(mx, my, 20, SELL_Y, W - 40, 28)) {
+        } else if (Draw.inside(mx, my, 20, SELL_Y, Phone.W - 40, 28)) {
             if (System.currentTimeMillis() - buyAt < 600) return false; // a double click must not undo itself
             if (!Numbers.sell(!Numbers.selling())) return false;
             buyAt = System.currentTimeMillis();
@@ -310,39 +332,39 @@ public class ContactsApp extends App {
         boolean players = buying.startsWith("m"), take = !players && Shop.seller(); // the cool ones are the seller's own
         Numbers.Listing listing = players ? Numbers.listing(number) : null;
         Draw.text(g, tr("uphone.msg.cancel"), 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.centered(g, tr(players ? "uphone.market.number" : "uphone.number.cool"), W / 2f, Phone.STATUS + 22, Ui.LABEL);
+        Draw.centered(g, tr(players ? "uphone.market.number" : "uphone.number.cool"), Phone.W / 2f, Phone.STATUS + 22, Ui.LABEL);
         String shown = Numbers.format(number);
-        Draw.centered(g, shown, W / 2f, 110, Draw.shrink(shown, 3, W - 16), Ui.LABEL);
-        if (listing != null) Draw.centered(g, Draw.fit(tr("uphone.market.by", listing.nick()), W - 12), W / 2f, 146, Ui.SECONDARY);
+        Draw.centered(g, shown, Phone.W / 2f, 110, Draw.shrink(shown, 3, Phone.W - 16), Ui.LABEL);
+        if (listing != null) Draw.centered(g, Draw.fit(tr("uphone.market.by", listing.nick()), Phone.W - 12), Phone.W / 2f, 146, Ui.SECONDARY);
         if (!Shop.locked(buying)) {
-            Draw.centered(g, tr("uphone.number.yours_long"), W / 2f, 244, GREEN);
+            Draw.centered(g, tr("uphone.number.yours_long"), Phone.W / 2f, 244, GREEN);
             return;
         }
-        Draw.centered(g, tr("uphone.shop.price", Shop.price(buying)), W / 2f, 240, 2, Ui.LABEL);
+        Draw.centered(g, tr("uphone.shop.price", Shop.price(buying)), Phone.W / 2f, 240, 2, Ui.LABEL);
         if (!Shop.onShopServer() || !online()) {
-            Draw.centered(g, Draw.fit(tr(online() ? "uphone.shop.only_neft" : "uphone.settings.offline"), W - 16), W / 2f, PAY_Y + 10, 0xFFFF9500);
+            Draw.centered(g, Draw.fit(tr(online() ? "uphone.shop.only_neft" : "uphone.settings.offline"), Phone.W - 16), Phone.W / 2f, PAY_Y + 10, 0xFFFF9500);
             return;
         }
         String no = unavailable(); // no command to copy for a number that cannot be had
         if (no != null) {
-            Draw.centered(g, Draw.fit(no, W - 12), W / 2f, PAY_Y + 10, 0xFFFF9500);
+            Draw.centered(g, Draw.fit(no, Phone.W - 12), Phone.W / 2f, PAY_Y + 10, 0xFFFF9500);
             return;
         }
         // A player has one number: a cool one they have now goes back on sale.
         if (Numbers.cool().stream().anyMatch(c -> c.number().equals(Numbers.mine()))) {
-            Draw.centered(g, Draw.fit(tr("uphone.number.releases", ownNumber()), W - 12), W / 2f, 180, RED);
+            Draw.centered(g, Draw.fit(tr("uphone.number.releases", ownNumber()), Phone.W - 12), Phone.W / 2f, 180, RED);
         }
         boolean sent = Shop.ordered(buying), sure = System.currentTimeMillis() - againAt < 3000;
         if (!take) {
-            Draw.centered(g, tr("uphone.shop.will_send"), W / 2f, 266, Ui.SECONDARY);
-            Draw.centered(g, Draw.fit("/" + Shop.command(buying), W - 12), W / 2f, 279, Ui.LABEL);
+            Draw.centered(g, tr("uphone.shop.will_send"), Phone.W / 2f, 266, Ui.SECONDARY);
+            Draw.centered(g, Draw.fit("/" + Shop.command(buying), Phone.W - 12), Phone.W / 2f, 279, Ui.LABEL);
         }
-        Draw.roundRect(g, 20, PAY_Y, W - 40, 30, 12, sent ? sure ? RED : 0xFF8E8E93 : Ui.BLUE);
+        Draw.roundRect(g, 20, PAY_Y, Phone.W - 40, 30, 12, sent ? sure ? RED : 0xFF8E8E93 : Ui.BLUE);
         String button = take ? "uphone.number.take" : sent ? sure ? "uphone.shop.again_sure" : "uphone.shop.again" : "uphone.shop.pay";
-        Draw.centered(g, Draw.fit(tr(button), W - 44), W / 2f, PAY_Y + 11, 0xFFFFFFFF);
+        Draw.centered(g, Draw.fit(tr(button), Phone.W - 44), Phone.W / 2f, PAY_Y + 11, 0xFFFFFFFF);
         if (sent) {
-            Draw.centered(g, Draw.fit(tr("uphone.number.wait"), W - 12), W / 2f, PAY_Y + 40, Ui.SECONDARY);
-            Draw.centered(g, Draw.fit(tr(players ? "uphone.market.wait2" : "uphone.number.wait2"), W - 12), W / 2f, PAY_Y + 52, Ui.SECONDARY);
+            Draw.centered(g, Draw.fit(tr("uphone.number.wait"), Phone.W - 12), Phone.W / 2f, PAY_Y + 40, Ui.SECONDARY);
+            Draw.centered(g, Draw.fit(tr(players ? "uphone.market.wait2" : "uphone.number.wait2"), Phone.W - 12), Phone.W / 2f, PAY_Y + 52, Ui.SECONDARY);
         }
     }
 
@@ -362,7 +384,7 @@ public class ContactsApp extends App {
     private boolean clickNumbers(double mx, double my) {
         if (my < Phone.STATUS + 24) {
             marketScroll = 0;
-            show(mx > W / 2f ? Page.MARKET : Page.LIST);
+            show(mx > Phone.W / 2f ? Page.MARKET : Page.LIST);
             phone.click();
             return true;
         }
@@ -371,7 +393,7 @@ public class ContactsApp extends App {
         int row = (int) ((my - COOL_Y + coolScroll) / COOL_ROW);
         if (my >= COOL_Y && my < COOL_END && row >= 0 && row < cool.size()) {
             open("n" + cool.get(row).number());
-        } else if (mx > W - 30 && my >= REFUND_Y) {
+        } else if (mx > Phone.W - 30 && my >= REFUND_Y) {
             int i = (int) ((my - REFUND_Y) / REFUND_ROW);
             if (i >= Math.min(REFUNDS_SHOWN, owed.size()) || owed.get(i).nick().equalsIgnoreCase(Messenger.me())) return false;
             Shop.answer(new Shop.Order(owed.get(i).nick(), owed.get(i).item()), false);
@@ -386,7 +408,7 @@ public class ContactsApp extends App {
         if (my < 62) {
             if (mx >= 70) return false;
             show(buying.startsWith("m") ? Page.MARKET : Page.NUMBERS);
-        } else if (Draw.inside(mx, my, 20, PAY_Y, W - 40, 30)) {
+        } else if (Draw.inside(mx, my, 20, PAY_Y, Phone.W - 40, 30)) {
             long now = System.currentTimeMillis();
             if (now - buyAt < 600) return false; // the second click of the one that opened this page
             if (unavailable() != null) return false;
@@ -407,32 +429,33 @@ public class ContactsApp extends App {
 
     private void renderList(GuiGraphicsExtractor g, double mx, double my) {
         Ui.largeTitle(g, title(), Ui.LABEL);
-        Draw.circle(g, W - 22, Phone.STATUS + 12, 10, 0xFFF2F2F7);
-        Draw.rect(g, W - 27, Phone.STATUS + 11, 10, 2, Ui.BLUE);
-        Draw.rect(g, W - 23, Phone.STATUS + 7, 2, 10, Ui.BLUE);
+        Draw.circle(g, Phone.W - 22, Phone.STATUS + 12, 10, 0xFFF2F2F7);
+        Draw.rect(g, Phone.W - 27, Phone.STATUS + 11, 10, 2, Ui.BLUE);
+        Draw.rect(g, Phone.W - 23, Phone.STATUS + 7, 2, 10, Ui.BLUE);
         List<PhoneConfig.Contact> list = contacts();
         renderMine(g, mx, my);
         Draw.text(g, tr("uphone.contacts.count", list.size()), 16, LIST_Y - 12, Ui.SECONDARY);
-        g.enableScissor(0, (int) LIST_Y, W, H - 14);
+        g.enableScissor(0, (int) LIST_Y, Phone.W, H - 14);
         for (int i = 0; i < list.size(); i++) {
             float y = LIST_Y + i * ROW - scroll;
             if (y < LIST_Y - ROW || y > H) continue;
             PhoneConfig.Contact c = list.get(i);
-            int bg = Draw.inside(mx, my, 0, y, W, ROW) && my >= LIST_Y ? 0xFFE5E5EA : 0xFFFFFFFF;
-            if (bg != 0xFFFFFFFF) Draw.rect(g, 0, y, W, ROW, bg);
+            boolean current = page == Page.CARD && c == selected;
+            int bg = current || Draw.inside(mx, my, 0, y, Phone.W, ROW) && my >= LIST_Y ? 0xFFE5E5EA : 0xFFFFFFFF;
+            if (bg != 0xFFFFFFFF) Draw.rect(g, 0, y, Phone.W, ROW, bg);
             Avatar.player(g, c.nick, 16, y + 5, 24, bg);
-            Draw.text(g, Draw.fit(c.shown(), W - 80), 50, y + 13, Ui.LABEL);
-            if (onServer(c.nick)) Draw.circle(g, W - 34, y + ROW / 2f, 3, GREEN);
-            Ui.chevron(g, W - 22, y + 13);
-            Draw.rect(g, 50, y + ROW - 0.5f, W - 50, 0.5f, Ui.SEPARATOR);
+            Draw.text(g, Draw.fit(c.shown(), Phone.W - 80), 50, y + 13, Ui.LABEL);
+            if (onServer(c.nick)) Draw.circle(g, Phone.W - 34, y + ROW / 2f, 3, GREEN);
+            Ui.chevron(g, Phone.W - 22, y + 13);
+            Draw.rect(g, 50, y + ROW - 0.5f, Phone.W - 50, 0.5f, Ui.SEPARATOR);
         }
         g.disableScissor();
-        if (list.isEmpty()) Draw.centered(g, tr("uphone.contacts.empty"), W / 2f, 220, Ui.SECONDARY);
+        if (list.isEmpty()) Draw.centered(g, tr("uphone.contacts.empty"), Phone.W / 2f, 220, Ui.SECONDARY);
     }
 
     private static void field(GuiGraphicsExtractor g, TextField field, float y) {
-        Draw.roundRect(g, 14, y, W - 28, 24, 9, 0xFFF2F2F7);
-        field.render(g, 24, y + 8, W - 48, Ui.LABEL, 0xFF9A9AA0);
+        Draw.roundRect(g, 14, y, Phone.W - 28, 24, 9, 0xFFF2F2F7);
+        field.render(g, 24, y + 8, Phone.W - 48, Ui.LABEL, 0xFF9A9AA0);
     }
 
     private void renderAdd(GuiGraphicsExtractor g, double mx, double my) {
@@ -443,25 +466,25 @@ public class ContactsApp extends App {
         field(g, nick, 78);
         field(g, name, 108);
         boolean can = canAdd(nick.value());
-        Draw.roundRect(g, 14, 138, W - 28, 24, 9, can ? Ui.BLUE : 0xFFC7C7CC);
-        Draw.centered(g, tr("uphone.contacts.add"), W / 2f, 146, 0xFFFFFFFF);
+        Draw.roundRect(g, 14, 138, Phone.W - 28, 24, 9, can ? Ui.BLUE : 0xFFC7C7CC);
+        Draw.centered(g, tr("uphone.contacts.add"), Phone.W / 2f, 146, 0xFFFFFFFF);
         List<String> others = others();
         if (others.isEmpty()) return;
         Draw.text(g, tr("uphone.contacts.here"), 16, ADD_Y + 20, Ui.SECONDARY);
         float top = ADD_Y + 32;
-        g.enableScissor(0, (int) top, W, H - 14);
+        g.enableScissor(0, (int) top, Phone.W, H - 14);
         for (int i = 0; i < others.size(); i++) {
             float y = top + i * ROW - addScroll;
             if (y < top - ROW || y > H) continue;
             String who = others.get(i);
-            int bg = Draw.inside(mx, my, 0, y, W, ROW) && my >= top ? 0xFFE5E5EA : 0xFFFFFFFF;
-            if (bg != 0xFFFFFFFF) Draw.rect(g, 0, y, W, ROW, bg);
+            int bg = Draw.inside(mx, my, 0, y, Phone.W, ROW) && my >= top ? 0xFFE5E5EA : 0xFFFFFFFF;
+            if (bg != 0xFFFFFFFF) Draw.rect(g, 0, y, Phone.W, ROW, bg);
             Avatar.player(g, who, 16, y + 5, 24, bg);
-            Draw.text(g, Draw.fit(who, W - 80), 50, y + 13, Ui.LABEL);
-            Draw.circle(g, W - 24, y + ROW / 2f, 8, 0xFFF2F2F7);
-            Draw.rect(g, W - 28, y + ROW / 2f - 1, 8, 2, Ui.BLUE);
-            Draw.rect(g, W - 25, y + ROW / 2f - 4, 2, 8, Ui.BLUE);
-            Draw.rect(g, 50, y + ROW - 0.5f, W - 50, 0.5f, Ui.SEPARATOR);
+            Draw.text(g, Draw.fit(who, Phone.W - 80), 50, y + 13, Ui.LABEL);
+            Draw.circle(g, Phone.W - 24, y + ROW / 2f, 8, 0xFFF2F2F7);
+            Draw.rect(g, Phone.W - 28, y + ROW / 2f - 1, 8, 2, Ui.BLUE);
+            Draw.rect(g, Phone.W - 25, y + ROW / 2f - 4, 2, 8, Ui.BLUE);
+            Draw.rect(g, 50, y + ROW - 0.5f, Phone.W - 50, 0.5f, Ui.SEPARATOR);
         }
         g.disableScissor();
     }
@@ -469,47 +492,54 @@ public class ContactsApp extends App {
     private void renderCard(GuiGraphicsExtractor g) {
         String who = selected.nick;
         Draw.text(g, "< " + title(), 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.right(g, tr(renaming ? "uphone.contacts.done" : "uphone.contacts.edit"), W - 12, Phone.STATUS + 8, Ui.BLUE);
-        Avatar.player(g, who, W / 2f - 36, 66, 72, 0xFFFFFFFF);
+        Draw.right(g, tr(renaming ? "uphone.contacts.done" : "uphone.contacts.edit"), Phone.W - 12, Phone.STATUS + 8, Ui.BLUE);
+        Avatar.player(g, who, Phone.W / 2f - 36, 66, 72, 0xFFFFFFFF);
         if (renaming) {
             name.placeholder = who;
             field(g, name, 148);
         } else {
-            Draw.centered(g, Draw.fit(selected.shown(), (W - 20) / 2f), W / 2f, 148, 2, Ui.LABEL);
+            Draw.centered(g, Draw.fit(selected.shown(), (Phone.W - 20) / 2f), Phone.W / 2f, 148, 2, Ui.LABEL);
         }
         // Under the name: the nick when the name differs, and the number when it is known.
         String number = Numbers.format(Numbers.of(who));
         String under = renaming || selected.shown().equals(who) ? number : number.isEmpty() ? who : who + " · " + number;
-        if (!under.isEmpty()) Draw.centered(g, Draw.fit(under, W - 12), W / 2f, renaming ? 176 : 172, Ui.SECONDARY);
+        if (!under.isEmpty()) Draw.centered(g, Draw.fit(under, Phone.W - 12), Phone.W / 2f, renaming ? 176 : 172, Ui.SECONDARY);
         String[] actions = {"message", "call", "video"};
         for (int i = 0; i < 3; i++) {
-            float x = 18 + i * ((W - 36) / 3f) + 2, bw = (W - 36) / 3f - 4;
+            float x = 18 + i * ((Phone.W - 36) / 3f) + 2, bw = (Phone.W - 36) / 3f - 4;
             Draw.roundRect(g, x, 190, bw, 46, 10, 0xFFF2F2F7);
             Draw.centered(g, tr("uphone.contacts." + actions[i]), x + bw / 2, 209, can(i, who) ? Ui.BLUE : Ui.SECONDARY);
         }
         // Said once under the buttons: it does not fit inside two narrow ones side by side.
         if (!Messenger.online(who)) {
-            Draw.centered(g, tr(Messenger.hidFromMe(who) ? "uphone.msg.long_ago" : "uphone.contacts.nophone"), W / 2f, 238, Ui.SECONDARY);
+            Draw.centered(g, tr(Messenger.hidFromMe(who) ? "uphone.msg.long_ago" : "uphone.contacts.nophone"), Phone.W / 2f, 238, Ui.SECONDARY);
         }
-        Draw.roundRect(g, 18, 248, W - 36, 64, 10, 0xFFF2F2F7);
-        Draw.rect(g, 28, 280, W - 46, 0.5f, Ui.SEPARATOR);
+        Draw.roundRect(g, 18, 248, Phone.W - 36, 64, 10, 0xFFF2F2F7);
+        Draw.rect(g, 28, 280, Phone.W - 46, 0.5f, Ui.SEPARATOR);
         Draw.text(g, tr("uphone.msg.mute"), 28, 260, Ui.LABEL);
-        Ui.toggle(g, W - 62, 254, Messenger.muted(who));
+        Ui.toggle(g, Phone.W - 62, 254, Messenger.muted(who));
         Draw.text(g, tr("uphone.msg.block"), 28, 292, RED);
-        Ui.toggle(g, W - 62, 286, Messenger.blocked(who));
-        Draw.roundRect(g, 18, DELETE_Y, W - 36, 28, 10, 0xFFF2F2F7);
+        Ui.toggle(g, Phone.W - 62, 286, Messenger.blocked(who));
+        Draw.roundRect(g, 18, DELETE_Y, Phone.W - 36, 28, 10, 0xFFF2F2F7);
         boolean sure = System.currentTimeMillis() - askedAt < 3000;
-        Draw.centered(g, tr(sure ? "uphone.contacts.delete_sure" : "uphone.contacts.delete"), W / 2f, DELETE_Y + 10, RED);
-        g.textWithWordWrap(Draw.font(), Component.literal(tr("uphone.contacts.later")), 20, (int) DELETE_Y + 40, W - 40, Ui.SECONDARY);
+        Draw.centered(g, tr(sure ? "uphone.contacts.delete_sure" : "uphone.contacts.delete"), Phone.W / 2f, DELETE_Y + 10, RED);
+        g.textWithWordWrap(Draw.font(), Component.literal(tr("uphone.contacts.later")), 20, (int) DELETE_Y + 40, Phone.W - 40, Ui.SECONDARY);
     }
 
     // ---- input ----
 
     @Override
     public boolean click(double mx, double my) {
-        switch (page) {
+        if (!Ui.broad()) return clickPage(page, mx, my);
+        if (mx < LIST_W) Ui.column(LIST_W, () -> clickPage(Page.LIST, mx, my));
+        else if (page != Page.LIST) Ui.column(Phone.W - PANE_X, () -> clickPage(page, mx - PANE_X, my));
+        return true;
+    }
+
+    private boolean clickPage(Page which, double mx, double my) {
+        switch (which) {
             case LIST -> {
-                if (Math.hypot(mx - (W - 22), my - (Phone.STATUS + 12)) < 13) {
+                if (Math.hypot(mx - (Phone.W - 22), my - (Phone.STATUS + 12)) < 13) {
                     nick.set("");
                     name.set("");
                     addScroll = 0;
@@ -518,7 +548,7 @@ public class ContactsApp extends App {
                     phone.click();
                     return true;
                 }
-                if (Draw.inside(mx, my, 12, MINE_Y, W - 24, MINE_H)) {
+                if (Draw.inside(mx, my, 12, MINE_Y, Phone.W - 24, MINE_H)) {
                     Numbers.refresh();
                     show(Page.NUMBERS);
                     phone.click();
@@ -567,7 +597,7 @@ public class ContactsApp extends App {
             default -> {
                 String who = selected.nick;
                 if (my < Phone.STATUS + 24) {
-                    if (mx > W - 70) {
+                    if (mx > Phone.W - 70) {
                         if (renaming) {
                             rename();
                         } else {
@@ -581,7 +611,7 @@ public class ContactsApp extends App {
                 } else if (renaming && my >= 148 && my < 172) {
                     name.focus(true);
                 } else if (my >= 190 && my <= 236) {
-                    int i = (int) ((mx - 18) / ((W - 36) / 3f));
+                    int i = (int) ((mx - 18) / ((Phone.W - 36) / 3f));
                     if (i < 0 || i > 2 || !can(i, who)) return false;
                     if (i == 0) {
                         Messenger.openDm(who);
@@ -626,15 +656,16 @@ public class ContactsApp extends App {
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
-        if (page == Page.LIST) {
+        Page at = !Ui.broad() ? page : mx < LIST_W ? Page.LIST : page == Page.LIST ? null : page;
+        if (at == Page.LIST) {
             float max = Math.max(0, contacts().size() * ROW - (H - 14 - LIST_Y));
             scroll = Math.max(0, Math.min(max, scroll - (float) amount * 20));
-        } else if (page == Page.ADD) {
+        } else if (at == Page.ADD) {
             float max = Math.max(0, others().size() * ROW - (H - 14 - ADD_Y - 32));
             addScroll = Math.max(0, Math.min(max, addScroll - (float) amount * 20));
-        } else if (page == Page.MARKET) {
+        } else if (at == Page.MARKET) {
             marketScroll -= (float) amount * 20; // kept in range where it is drawn
-        } else if (page == Page.NUMBERS) {
+        } else if (at == Page.NUMBERS) {
             coolScroll -= (float) amount * 20; // likewise
         }
         return true;

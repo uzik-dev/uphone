@@ -24,8 +24,9 @@ import net.minecraft.util.FormattedCharSequence;
  * {@link RinkuPage}, which is only touched when that mod is installed.
  * <p>
  * The mouse is a finger on the page: tap, drag to scroll, swipe. A video that goes full screen turns the phone on
- * its side. While the keyboard is on, keys go to the page and
- * the player stands still. It comes on by itself when a text field of the page takes the focus.
+ * its side, and it stays so when the phone is lowered, so it can be watched while playing. While the keyboard is on,
+ * keys go to the page and the player stands still. It comes on by itself when a text field of the page takes the
+ * focus.
  */
 public class BrowserApp extends App {
     private static final boolean RINKU = FabricLoader.getInstance().isModLoaded("rinku");
@@ -78,12 +79,12 @@ public class BrowserApp extends App {
     @Override
     public void hidden() {
         unfocus();
+        leaveFullscreen();
     }
 
     @Override
     public void unfocus() {
         pressed = false;
-        leaveFullscreen();
         setKeyboard(false);
     }
 
@@ -133,27 +134,33 @@ public class BrowserApp extends App {
 
     /** Out, unlocked, on this app, with no other screen over the phone. */
     private boolean seen() {
-        if (phone == null || !phone.isOut() || phone.app() != this || phone.locked()) return false;
+        if (phone == null || !phone.isOut() || !phone.shows(this) || phone.locked()) return false;
         Screen screen = Minecraft.getInstance().gui.screen();
         return screen == null || screen instanceof PhoneInputScreen || screen instanceof ChatScreen;
+    }
+
+    /** Full screen is shown on its side. The open Duo's screen is wide as it is: the page stays as it lies. */
+    private boolean turned() {
+        return fullscreen && !Ui.broad();
     }
 
     /** About as many pixels as the raised phone's display has on this window. */
     private int pageWidth() {
         var window = Minecraft.getInstance().getWindow();
         float bodyH = phone.model().bodyH();
-        if (!fullscreen) return Math.max(240, Math.min(800, Math.round(Phone.W * window.getHeight() * 0.8f / bodyH)));
+        int most = Ui.broad() ? 1600 : 800;
+        if (!turned()) return Math.max(240, Math.min(most, Math.round(Phone.W * window.getHeight() * 0.8f / bodyH)));
         float perUnit = phone.sidewaysPixels(window.getWidth(), window.getHeight());
         return Math.max(480, Math.min(1280, Math.round(Phone.H * perUnit)));
     }
 
     private int pageHeight(int width) {
-        return Math.round(fullscreen ? width * Phone.W / (float) Phone.H : width * VIEW_H / Phone.W);
+        return Math.round(turned() ? width * Phone.W / (float) Phone.H : width * VIEW_H / Phone.W);
     }
 
-    /** The width in CSS pixels the site is told it has: a phone's, upright or on its side. */
+    /** The width in CSS pixels the site is told it has: a phone's, upright or on its side, or the open Duo's. */
     private float cssWidth() {
-        return fullscreen ? 844 : 390;
+        return fullscreen || Ui.broad() ? 844 : 390;
     }
 
     private static float volume() {
@@ -162,11 +169,13 @@ public class BrowserApp extends App {
     }
 
     private void keyboardTick() {
-        if (!phone.touching()) {
+        boolean touching = phone.touching();
+        if (!touching) { // only held: the video plays on, but there is no finger and no keyboard
             unfocus();
-            return;
+            tapWait = 0;
+            afterTap = false;
         }
-        if (Calls.state == Calls.State.INCOMING) leaveFullscreen(); // the phone stands up for the call
+        if (Calls.ringing()) leaveFullscreen(); // the phone stands up for the call
         if (tapWait > 0) { // the page needs a moment to move the focus after a tap
             if (--tapWait == 0) {
                 page.askFocus(true);
@@ -179,7 +188,7 @@ public class BrowserApp extends App {
             fullscreen = state.fullscreen();
             boolean field = state.textFocus();
             // Only a change or a tap decides, so that a keyboard closed by hand stays closed.
-            if (afterTap || field != fieldFocused) setKeyboard(field);
+            if (touching && (afterTap || field != fieldFocused)) setKeyboard(field);
             fieldFocused = field;
             afterTap = false;
         }
@@ -251,7 +260,7 @@ public class BrowserApp extends App {
         Identifier picture = picture();
         if (picture != null) {
             int w = pageWidth(), h = pageHeight(w);
-            if (fullscreen) { // full screen, but the phone is not turned: keep the picture's shape
+            if (turned()) { // full screen, but the phone is not turned: keep the picture's shape
                 float tall = Phone.W * Phone.W / (float) Phone.H;
                 Draw.rect(g, 0, TOP, Phone.W, VIEW_H, 0xFF000000);
                 Draw.image(g, picture, 0, TOP + (VIEW_H - tall) / 2, Phone.W, tall, w, h);
@@ -271,6 +280,7 @@ public class BrowserApp extends App {
             int pw = pageWidth();
             Draw.image(g, picture, 0, 0, w, h, pw, pageHeight(pw));
         }
+        if (!phone.touching()) return; // nothing to press it with, so nothing lies over the video
         Draw.circle(g, 17, 17, 11, 0x99000000);
         Draw.centered(g, "✕", 17, 13, 0xFFFFFFFF);
     }
@@ -353,7 +363,7 @@ public class BrowserApp extends App {
     @Override
     public boolean click(double mx, double my) {
         if (page == null) return false;
-        if (fullscreen) {
+        if (turned()) {
             if (mx < 32 && my < 32) {
                 leaveFullscreen();
                 return true;
@@ -410,19 +420,19 @@ public class BrowserApp extends App {
     }
 
     private int pageX(double mx) {
-        int width = pageWidth(), across = fullscreen ? Phone.H : Phone.W;
+        int width = pageWidth(), across = turned() ? Phone.H : Phone.W;
         return (int) (Math.max(0, Math.min(across - 1, mx)) * width / across);
     }
 
     private int pageY(double my) {
         int height = pageHeight(pageWidth());
-        double top = fullscreen ? 0 : TOP, tall = fullscreen ? Phone.W : VIEW_H;
+        double top = turned() ? 0 : TOP, tall = turned() ? Phone.W : VIEW_H;
         return (int) (Math.max(0, Math.min(tall - 1, my - top)) * height / tall);
     }
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
-        if (page == null || amount == 0 || !fullscreen && (my < TOP || my >= BAR_Y)) return false;
+        if (page == null || amount == 0 || !turned() && (my < TOP || my >= BAR_Y)) return false;
         long now = System.currentTimeMillis();
         int pages = now - pagedAt < 500 ? 0 : amount < 0 ? 1 : -1;
         if (pages != 0) pagedAt = now;

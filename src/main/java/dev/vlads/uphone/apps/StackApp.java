@@ -12,8 +12,6 @@ import java.util.Random;
 /** The well: falling figures of four squares; a full row disappears. Buttons below, arrows or swipes. */
 public class StackApp extends GameApp {
     private static final int COLS = 10, ROWS = 18;
-    private static final float CELL = 14, BX = (Phone.W - COLS * CELL) / 2f, BY = 78, BUTTON_Y = BY + ROWS * CELL + 12;
-    private static final float BUTTON_W = 43, BUTTON_H = 34;
     // The seven figures, each as four x,y pairs inside a box of the size next to it.
     private static final int[][] SHAPES = {
             {0, 1, 1, 1, 2, 1, 3, 1}, {1, 0, 2, 0, 1, 1, 2, 1}, {1, 0, 0, 1, 1, 1, 2, 1}, {0, 0, 0, 1, 1, 1, 2, 1},
@@ -146,8 +144,25 @@ public class StackApp extends GameApp {
         return super.key(event);
     }
 
-    private static float buttonX(int i) {
-        return 8 + i * (BUTTON_W + 4);
+    // The well is the same everywhere; the open Duo draws it bigger, with the buttons at its sides.
+    private static float cell() {
+        return Ui.broad() ? 19.5f : 14;
+    }
+
+    private static float wellX() {
+        return (Phone.W - COLS * cell()) / 2f;
+    }
+
+    private static float wellY() {
+        return Ui.broad() ? 66 : 78;
+    }
+
+    /** Button i (left, rotate, down, right) as x, y, width, height. */
+    private static float[] button(int i) {
+        if (!Ui.broad()) return new float[]{(Phone.W - 184) / 2f + i * 47, wellY() + ROWS * cell() + 12, 43, 34};
+        // Moving under the left thumb, turning and dropping under the right one.
+        float x = i == 0 ? 33 : i == 3 ? 105 : i == 1 ? Phone.W - 169 : Phone.W - 97;
+        return new float[]{x, 300, 64, 56};
     }
 
     @Override
@@ -160,7 +175,8 @@ public class StackApp extends GameApp {
             return true;
         }
         for (int i = 0; i < 4; i++) {
-            if (!Draw.inside(mx, my, buttonX(i), BUTTON_Y, BUTTON_W, BUTTON_H)) continue;
+            float[] b = button(i);
+            if (!Draw.inside(mx, my, b[0], b[1], b[2], b[3])) continue;
             // Buttons answer to the press itself.
             switch (i) {
                 case 0 -> turn(-1, 0);
@@ -176,7 +192,7 @@ public class StackApp extends GameApp {
 
     @Override
     void tap(double mx, double my) {
-        if (!over && my >= BY && my < BY + ROWS * CELL) turn(0, -1);
+        if (!over && my >= wellY() && my < wellY() + ROWS * cell()) turn(0, -1);
     }
 
     @Override
@@ -187,21 +203,25 @@ public class StackApp extends GameApp {
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
         header(g, tr("uphone.game.score", score), tr("uphone.game.best", Math.max(best(), score)));
-        Draw.rect(g, BX - 2, BY - 2, COLS * CELL + 4, ROWS * CELL + 4, 0xFF343A4E);
-        Draw.rect(g, BX, BY, COLS * CELL, ROWS * CELL, 0xFF181B26);
+        float size = cell(), bx = wellX(), by = wellY();
+        Draw.rect(g, bx - 2, by - 2, COLS * size + 4, ROWS * size + 4, 0xFF343A4E);
+        Draw.rect(g, bx, by, COLS * size, ROWS * size, 0xFF181B26);
         for (int i = 0; i < well.length; i++) {
-            if (well[i] != 0) square(g, BX + i % COLS * CELL, BY + i / COLS * CELL, COLORS[well[i] - 1]);
+            if (well[i] != 0) square(g, bx + i % COLS * size, by + i / COLS * size, COLORS[well[i] - 1]);
         }
         if (!over) {
-            for (int i = 0; i < 8; i += 2) square(g, BX + (px + piece[i]) * CELL, BY + (py + piece[i + 1]) * CELL, COLORS[kind]);
+            for (int i = 0; i < 8; i += 2) square(g, bx + (px + piece[i]) * size, by + (py + piece[i + 1]) * size, COLORS[kind]);
         }
-        // The one that comes next, small, in the corner.
+        // The one that comes next, small, in the corner (bigger, beside the well, on the open Duo).
+        float step = Ui.broad() ? 12 : 5, nx = Ui.broad() ? bx + COLS * size + 24 : 5, ny = Ui.broad() ? 110 : by + 4;
         for (int i = 0; i < 8; i += 2) {
-            Draw.rect(g, 5 + SHAPES[next][i] * 5, BY + 4 + SHAPES[next][i + 1] * 5, 4.5f, 4.5f, COLORS[next]);
+            Draw.rect(g, nx + SHAPES[next][i] * step, ny + SHAPES[next][i + 1] * step, step - 0.5f, step - 0.5f, COLORS[next]);
         }
         for (int i = 0; i < 4; i++) {
-            float x = buttonX(i), cx = x + BUTTON_W / 2, cy = BUTTON_Y + BUTTON_H / 2;
-            Draw.roundRect(g, x, BUTTON_Y, BUTTON_W, BUTTON_H, 10, Draw.inside(mx, my, x, BUTTON_Y, BUTTON_W, BUTTON_H) ? 0xFF4A5270 : 0xFF2B3044);
+            float[] b = button(i);
+            float cx = b[0] + b[2] / 2, cy = b[1] + b[3] / 2;
+            int fill = Draw.inside(mx, my, b[0], b[1], b[2], b[3]) ? 0xFF4A5270 : 0xFF2B3044;
+            Draw.roundRect(g, b[0], b[1], b[2], b[3], 10, fill);
             for (int k = 0; k < 6; k++) {
                 // Triangles: left, a turn arrow stands for rotate, down, right.
                 if (i == 0) Draw.rect(g, cx - 4 + k * 1.4f, cy - k, 1.5f, 2 * k + 1, 0xFFFFFFFF);
@@ -210,17 +230,18 @@ public class StackApp extends GameApp {
             }
             if (i == 1) {
                 Draw.circle(g, cx, cy, 8, 0xFFFFFFFF);
-                Draw.circle(g, cx, cy, 5.5f, Draw.inside(mx, my, x, BUTTON_Y, BUTTON_W, BUTTON_H) ? 0xFF4A5270 : 0xFF2B3044);
-                Draw.rect(g, cx, cy - 9, 9, 9, Draw.inside(mx, my, x, BUTTON_Y, BUTTON_W, BUTTON_H) ? 0xFF4A5270 : 0xFF2B3044);
+                Draw.circle(g, cx, cy, 5.5f, fill);
+                Draw.rect(g, cx, cy - 9, 9, 9, fill);
                 for (int k = 0; k < 4; k++) Draw.rect(g, cx + 3.5f + k, cy - 2 + k * 0.9f, 7 - 2 * k, 1, 0xFFFFFFFF);
             }
         }
-        if (!started) Draw.centered(g, tr("uphone.game.tap"), Phone.W / 2f, BY + 90, 0xFF8E94AA);
+        if (!started) Draw.centered(g, tr("uphone.game.tap"), Phone.W / 2f, by + 90, 0xFF8E94AA);
         if (over) over(g, mx, my, tr("uphone.game.over"), String.valueOf(score), record);
     }
 
     private static void square(GuiGraphicsExtractor g, float x, float y, int color) {
-        Draw.roundRect(g, x + 0.5f, y + 0.5f, CELL - 1, CELL - 1, 2.5f, color);
-        Draw.rect(g, x + 2.5f, y + 2.5f, CELL - 5, 2, Draw.mix(color, 0xFFFFFFFF, 0.4f));
+        float size = cell();
+        Draw.roundRect(g, x + 0.5f, y + 0.5f, size - 1, size - 1, 2.5f, color);
+        Draw.rect(g, x + 2.5f, y + 2.5f, size - 5, 2, Draw.mix(color, 0xFFFFFFFF, 0.4f));
     }
 }

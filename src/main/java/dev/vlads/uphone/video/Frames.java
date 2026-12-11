@@ -59,13 +59,20 @@ public final class Frames {
 
     /** The same middle part, scaled to exactly the given size. */
     public static NativeImage cutTo(NativeImage src, float aspect, float zoom, int outW, int outH) {
+        return cutTo(src, aspect, zoom, 0.5f, 0.5f, outW, outH);
+    }
+
+    /** The same around another spot: {@code cx}, {@code cy} are the middle of the cut as shares of the picture. */
+    public static NativeImage cutTo(NativeImage src, float aspect, float zoom, float cx, float cy, int outW, int outH) {
         int w = src.getWidth(), h = src.getHeight();
         float cw = w, ch = h;
         if (w / (float) h > aspect) cw = h * aspect;
         else ch = w / aspect;
         int iw = Math.max(2, Math.min(w, Math.round(cw / zoom))), ih = Math.max(2, Math.min(h, Math.round(ch / zoom)));
         NativeImage out = new NativeImage(outW, outH, false);
-        src.resizeSubRectTo((w - iw) / 2, (h - ih) / 2, iw, ih, out);
+        int x = Math.max(0, Math.min(w - iw, Math.round(w * cx - iw / 2f)));
+        int y = Math.max(0, Math.min(h - ih, Math.round(h * cy - ih / 2f)));
+        src.resizeSubRectTo(x, y, iw, ih, out);
         return out;
     }
 

@@ -29,6 +29,8 @@ public final class Relay {
     private static long retryAt;
     private static int failures;
     private static long lastPing;
+    private static boolean games;
+    private static boolean feed;
     /** The JDK socket refuses a send while another is pending, so frames go one after another. */
     private static CompletableFuture<?> sending = CompletableFuture.completedFuture(null);
 
@@ -80,6 +82,7 @@ public final class Relay {
                     hello.addProperty("token", PhoneConfig.get().token());
                     hello.addProperty("v", 1);
                     hello.addProperty("digits", Numbers.DIGITS); // the relay takes money for long numbers only to a phone that reads them
+                    hello.addProperty("phones", true); // reads payments for phone models too
                     send(hello);
                 }));
     }
@@ -94,8 +97,60 @@ public final class Relay {
         Messenger.onDisconnected();
     }
 
+    /** The relay passes moves of games between two players; one not yet updated does not. */
+    public static boolean games() {
+        return status == Status.ONLINE && games;
+    }
+
+    /** The relay keeps the photo feed; one not yet updated does not. */
+    public static boolean feed() {
+        return status == Status.ONLINE && feed;
+    }
+
+    static void onFeed(boolean has) {
+        feed = has;
+    }
+
+    private static boolean market;
+
+    /** The relay keeps the marketplace; one not yet updated does not. */
+    public static boolean market() {
+        return status == Status.ONLINE && market;
+    }
+
+    static void onMarket(boolean has) {
+        market = has;
+    }
+
+    private static boolean table;
+
+    /** The relay has tables for card games and shared lists; one not yet updated does not. */
+    public static boolean tables() {
+        return status == Status.ONLINE && table;
+    }
+
+    static void onTable(boolean has) {
+        table = has;
+    }
+
+    /**
+     * Tells up to three others at a table something; {@code app} is "durak", "uno" or "list". The answer, and what
+     * they tell, comes to {@code Messenger.HANDLERS} as "table" with from, app, id and data, or off when one is gone.
+     */
+    public static boolean table(java.util.Collection<String> to, String app, String id, String data) {
+        JsonObject o = json("table");
+        com.google.gson.JsonArray names = new com.google.gson.JsonArray();
+        to.forEach(names::add);
+        o.add("to", names);
+        o.addProperty("app", app);
+        o.addProperty("id", id);
+        o.addProperty("data", data);
+        return send(o);
+    }
+
     /** The relay accepted us. */
-    static void onWelcome() {
+    static void onWelcome(boolean passesGames) {
+        games = passesGames;
         status = Status.ONLINE;
         failures = 0;
         lastPing = System.currentTimeMillis();

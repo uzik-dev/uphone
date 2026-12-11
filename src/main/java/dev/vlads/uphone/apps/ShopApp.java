@@ -23,11 +23,11 @@ import java.util.Map;
 /**
  * The seller's own page, opened from Settings: prices of cases, taking them out of the shop, numbers to sell,
  * players' pictures for a case of their own, and waiting purchases. The relay takes changes from the seller only.
+ * On the open Duo the lists have two columns, and the form for a number stands beside the numbers.
  */
 public class ShopApp extends App {
     private enum Tab {CASES, NUMBERS, PERSONAL, ORDERS}
 
-    private static final int W = Phone.W;
     private static final float TAB_Y = 62, LIST_Y = 88, END = Phone.H - 26;
     private static final float CASE_ROW = 38, NUMBER_ROW = 28, ASK_ROW = 100, ORDER_ROW = 40, FORM_H = 78;
     private static final int RED = 0xFFFF3B30, GREEN = 0xFF34C759, GREY = 0xFFE5E5EA;
@@ -92,22 +92,54 @@ public class ShopApp extends App {
     }
 
     private float listTop() {
-        return tab == Tab.NUMBERS ? LIST_Y + FORM_H : LIST_Y;
+        return tab == Tab.NUMBERS && !Ui.broad() ? LIST_Y + FORM_H : LIST_Y;
+    }
+
+    private int columns() {
+        return Ui.broad() && tab != Tab.NUMBERS ? 2 : 1;
+    }
+
+    /** The width of one column of the list, and of the number form. */
+    private static int columnWidth() {
+        return Ui.broad() ? Phone.W / 2 : Phone.W;
+    }
+
+    /** Where the first column of the list starts: the numbers of the open Duo are on its right half. */
+    private float listLeft() {
+        return tab == Tab.NUMBERS && Ui.broad() ? Phone.W / 2f : 0;
     }
 
     private float contentHeight() {
+        int columns = columns();
         return switch (tab) {
-            case CASES -> cases.size() * CASE_ROW;
+            case CASES -> (cases.size() + columns - 1) / columns * CASE_ROW;
             case NUMBERS -> numbers.size() * NUMBER_ROW;
-            case PERSONAL -> asks.size() * ASK_ROW;
-            case ORDERS -> orders.size() * ORDER_ROW;
+            case PERSONAL -> (asks.size() + columns - 1) / columns * ASK_ROW;
+            case ORDERS -> (orders.size() + columns - 1) / columns * ORDER_ROW;
         };
+    }
+
+    private interface Cell {
+        void draw(int i, float y);
+    }
+
+    /** The rows in sight, each drawn in its column as if that were the whole screen. */
+    private void each(GuiGraphicsExtractor g, float top, int count, float height, Cell cell) {
+        int columns = columns(), width = columnWidth();
+        float left = listLeft();
+        for (int i = 0; i < count; i++) {
+            float y = top + i / columns * height - scroll;
+            if (y < top - height || y > END) continue;
+            int n = i;
+            Ui.column(g, left + i % columns * width, width, () -> cell.draw(n, y));
+        }
     }
 
     // ---- drawing ----
 
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
+        int W = Phone.W;
         Draw.text(g, "< " + Apps.SETTINGS.title(), 12, Phone.STATUS + 8, Ui.BLUE);
         Draw.centered(g, tr("uphone.admin.title"), W / 2f, Phone.STATUS + 22, Ui.LABEL);
         if (!Shop.seller() || !online()) {
@@ -131,7 +163,7 @@ public class ShopApp extends App {
         orders = Shop.orders();
         float top = listTop();
         scroll = Math.max(0, Math.min(scroll, contentHeight() - (END - top)));
-        if (tab == Tab.NUMBERS) form(g);
+        if (tab == Tab.NUMBERS) Ui.column(g, 0, columnWidth(), () -> form(g));
         g.enableScissor(0, (int) top, W, (int) END);
         switch (tab) {
             case CASES -> drawCases(g, top);
@@ -152,9 +184,8 @@ public class ShopApp extends App {
     }
 
     private void drawCases(GuiGraphicsExtractor g, float top) {
-        for (int i = 0; i < cases.size(); i++) {
-            float y = top + i * CASE_ROW - scroll;
-            if (y < top - CASE_ROW || y > END) continue;
+        each(g, top, cases.size(), CASE_ROW, (i, y) -> {
+            int W = Phone.W;
             PhoneStyle.Case c = cases.get(i);
             String item = "c" + c.ordinal();
             boolean gone = Shop.gone(item);
@@ -166,10 +197,11 @@ public class ShopApp extends App {
             priceBox(g, 126, y + 9, 40, item, Shop.price(item));
             Draw.circle(g, W - 18, y + CASE_ROW / 2, 9, gone ? GREEN : armed(item) ? RED : GREY);
             Draw.centered(g, gone ? "+" : "×", W - 17.5f, y + CASE_ROW / 2 - 4, gone || armed(item) ? 0xFFFFFFFF : Ui.LABEL);
-        }
+        });
     }
 
     private void form(GuiGraphicsExtractor g) {
+        int W = Phone.W;
         number.placeholder = tr("uphone.admin.number_hint");
         numberPrice.placeholder = tr("uphone.admin.price_hint");
         Draw.roundRect(g, 8, LIST_Y, W - 16, 20, 8, Ui.CELL);
@@ -182,9 +214,8 @@ public class ShopApp extends App {
     }
 
     private void drawNumbers(GuiGraphicsExtractor g, float top) {
-        for (int i = 0; i < numbers.size(); i++) {
-            float y = top + i * NUMBER_ROW - scroll;
-            if (y < top - NUMBER_ROW || y > END) continue;
+        each(g, top, numbers.size(), NUMBER_ROW, (i, y) -> {
+            int W = Phone.W;
             String num = numbers.get(i).number();
             Numbers.State state = Numbers.state(num);
             Draw.roundRect(g, 6, y + 1, W - 12, NUMBER_ROW - 3, 8, Ui.CELL);
@@ -194,17 +225,16 @@ public class ShopApp extends App {
             Draw.right(g, cost, 126, y + 10, Ui.BLUE);
             if (state == Numbers.State.TAKEN) Draw.text(g, tr("uphone.number.taken"), 132, y + 10, RED);
             else if (state == Numbers.State.MINE) Draw.text(g, tr("uphone.number.yours"), 132, y + 10, GREEN);
-            if (!Shop.extra(num)) continue; // the nine built in stay
+            if (!Shop.extra(num)) return; // the nine built in stay
             Draw.circle(g, W - 18, y + NUMBER_ROW / 2, 8, armed(num) ? RED : GREY);
             Draw.centered(g, "×", W - 17.5f, y + NUMBER_ROW / 2 - 4, armed(num) ? 0xFFFFFFFF : Ui.LABEL);
-        }
+        });
     }
 
     private void drawAsks(GuiGraphicsExtractor g, float top) {
-        if (asks.isEmpty()) Draw.centered(g, tr("uphone.admin.no_asks"), W / 2f, 180, Ui.SECONDARY);
-        for (int i = 0; i < asks.size(); i++) {
-            float y = top + i * ASK_ROW - scroll;
-            if (y < top - ASK_ROW || y > END) continue;
+        if (asks.isEmpty()) Draw.centered(g, tr("uphone.admin.no_asks"), Phone.W / 2f, 180, Ui.SECONDARY);
+        each(g, top, asks.size(), ASK_ROW, (i, y) -> {
+            int W = Phone.W;
             Personal.Ask a = asks.get(i);
             Draw.roundRect(g, 6, y + 1, W - 12, ASK_ROW - 5, 10, Ui.CELL);
             Avatars.Picture picture = Personal.preview(a);
@@ -218,14 +248,13 @@ public class ShopApp extends App {
             Draw.centered(g, Draw.fit(tr("uphone.admin.approve"), 80), 102, y + 73, 0xFFFFFFFF);
             Draw.roundRect(g, 150, y + 66, 32, 22, 9, armed("ask " + a.nick()) ? RED : GREY);
             Draw.centered(g, "×", 166.5f, y + 73, armed("ask " + a.nick()) ? 0xFFFFFFFF : Ui.LABEL);
-        }
+        });
     }
 
     private void drawOrders(GuiGraphicsExtractor g, float top) {
-        if (orders.isEmpty()) Draw.centered(g, tr("uphone.shop.no_orders"), W / 2f, 180, Ui.SECONDARY);
-        for (int i = 0; i < orders.size(); i++) {
-            float y = top + i * ORDER_ROW - scroll;
-            if (y < top - ORDER_ROW || y > END) continue;
+        if (orders.isEmpty()) Draw.centered(g, tr("uphone.shop.no_orders"), Phone.W / 2f, 180, Ui.SECONDARY);
+        each(g, top, orders.size(), ORDER_ROW, (i, y) -> {
+            int W = Phone.W;
             Shop.Order o = orders.get(i);
             Draw.roundRect(g, 8, y, W - 16, ORDER_ROW - 4, 10, Ui.CELL);
             // What the player was asked to pay; a personal case has a price of its own for each.
@@ -238,7 +267,7 @@ public class ShopApp extends App {
             Draw.centered(g, tr("uphone.shop.give"), W - 57, y + 14, 0xFFFFFFFF);
             Draw.circle(g, W - 21, y + 18, 10, GREY);
             Draw.centered(g, "×", W - 20.5f, y + 14, Ui.LABEL);
-        }
+        });
     }
 
     // ---- input ----
@@ -252,31 +281,46 @@ public class ShopApp extends App {
         }
         if (!Shop.seller() || !online()) return false;
         if (my < TAB_Y + 22) {
-            int t = (int) ((mx - 8) / ((W - 16) / 4f));
+            int t = (int) ((mx - 8) / ((Phone.W - 16) / 4f));
             if (t < 0 || t >= Tab.values().length) return false;
             unfocus();
             tab = Tab.values()[t];
             scroll = 0;
             armed = "";
-        } else if (tab == Tab.NUMBERS && my < LIST_Y + FORM_H) {
+        } else if (tab == Tab.NUMBERS && my < LIST_Y + FORM_H && (!Ui.broad() || mx < columnWidth())) {
             if (!clickForm(my)) return false;
         } else {
             float top = listTop();
             if (my < top || my >= END) return false;
-            double at = my - top + scroll;
-            boolean done = switch (tab) {
-                case CASES -> clickCase(mx, at);
-                case NUMBERS -> clickNumber(mx, at);
-                case PERSONAL -> clickAsk(mx, at);
-                case ORDERS -> clickOrder(mx, at);
-            };
-            if (!done) {
+            if (!clickList(mx - listLeft(), my - top + scroll)) {
                 unfocus();
                 return false;
             }
         }
         phone.click();
         return true;
+    }
+
+    /** A tap on the list, handed to the row as if its column were the only one. */
+    private boolean clickList(double x, double at) {
+        int columns = columns(), width = columnWidth();
+        if (x < 0 || x >= columns * width) return false;
+        float height = switch (tab) {
+            case CASES -> CASE_ROW;
+            case NUMBERS -> NUMBER_ROW;
+            case PERSONAL -> ASK_ROW;
+            case ORDERS -> ORDER_ROW;
+        };
+        int column = (int) (x / width);
+        double in = x - column * width, down = ((int) (at / height) * columns + column) * height + at % height;
+        boolean[] done = new boolean[1];
+        Ui.column(width, () -> done[0] = switch (tab) {
+            case CASES -> clickCase(in, down);
+            case NUMBERS -> clickNumber(in, down);
+            case PERSONAL -> clickAsk(in, down);
+            case ORDERS -> clickOrder(in, down);
+        });
+        return done[0];
     }
 
     private void edit(String key, int value) {
@@ -290,7 +334,7 @@ public class ShopApp extends App {
         int i = (int) (at / CASE_ROW);
         if (i < 0 || i >= cases.size()) return false;
         String item = "c" + cases.get(i).ordinal();
-        if (mx >= W - 30) {
+        if (mx >= Phone.W - 30) {
             if (Shop.gone(item)) return Shop.hide(item, false);
             if (!armed(item)) {
                 arm(item);
@@ -330,7 +374,7 @@ public class ShopApp extends App {
 
     private boolean clickNumber(double mx, double at) {
         int i = (int) (at / NUMBER_ROW);
-        if (i < 0 || i >= numbers.size() || mx < W - 30) return false;
+        if (i < 0 || i >= numbers.size() || mx < Phone.W - 30) return false;
         String num = numbers.get(i).number();
         if (!Shop.extra(num)) return false;
         if (!armed(num)) {
@@ -369,8 +413,8 @@ public class ShopApp extends App {
 
     private boolean clickOrder(double mx, double at) {
         int i = (int) (at / ORDER_ROW);
-        if (i < 0 || i >= orders.size() || mx < W - 80) return false;
-        Shop.answer(orders.get(i), mx < W - 32);
+        if (i < 0 || i >= orders.size() || mx < Phone.W - 80) return false;
+        Shop.answer(orders.get(i), mx < Phone.W - 32);
         return true;
     }
 

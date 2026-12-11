@@ -11,7 +11,6 @@ import java.util.Random;
 /** Minesweeper: a number says how many mines touch its cell. A flag by the button or by holding the cell. */
 public class MinesApp extends GameApp {
     private static final int COLS = 9, ROWS = 12, MINES = 16;
-    private static final float CELL = 20, BX = (Phone.W - COLS * CELL) / 2f, BY = 80, BUTTON_Y = BY + ROWS * CELL + 14;
     private static final long HOLD_MS = 400;
     private static final int[] INK = {0xFF2F7BFF, 0xFF2E9E4F, 0xFFE53935, 0xFF5E35B1, 0xFFB25000, 0xFF00897B, 0xFF222222, 0xFF777777};
 
@@ -33,6 +32,26 @@ public class MinesApp extends GameApp {
         laid = over = won = record = false;
         ticks = 0;
         pressedCell = -1;
+    }
+
+    // The field is the same everywhere, so that times compare; the open Duo draws it bigger.
+    private static float cell() {
+        return Ui.broad() ? 29 : 20;
+    }
+
+    private static float boardX() {
+        return (Phone.W - COLS * cell()) / 2f;
+    }
+
+    private static float boardY() {
+        return Ui.broad() ? 64 : 80;
+    }
+
+    /** The flag switch as x, y, width, height: under the field, or beside it on the open Duo. */
+    private static float[] button() {
+        if (!Ui.broad()) return new float[]{30, boardY() + ROWS * cell() + 14, Phone.W - 60, 26};
+        float side = boardX();
+        return new float[]{Phone.W - side + (side - 140) / 2, 200, 140, 40};
     }
 
     private int seconds() {
@@ -90,7 +109,7 @@ public class MinesApp extends GameApp {
     }
 
     private int cellAt(double mx, double my) {
-        int x = (int) Math.floor((mx - BX) / CELL), y = (int) Math.floor((my - BY) / CELL);
+        int x = (int) Math.floor((mx - boardX()) / cell()), y = (int) Math.floor((my - boardY()) / cell());
         return x < 0 || x >= COLS || y < 0 || y >= ROWS ? -1 : y * COLS + x;
     }
 
@@ -123,7 +142,8 @@ public class MinesApp extends GameApp {
             }
             return;
         }
-        if (Draw.inside(mx, my, 30, BUTTON_Y, Phone.W - 60, 26)) {
+        float[] b = button();
+        if (Draw.inside(mx, my, b[0], b[1], b[2], b[3])) {
             flagging = !flagging;
             phone.click();
             return;
@@ -159,27 +179,30 @@ public class MinesApp extends GameApp {
         for (boolean f : flag) if (f) flags++;
         header(g, tr("uphone.game.mines", MINES - flags) + "  " + seconds() + "s",
                 best() > 0 ? tr("uphone.game.best", best() + "s") : "");
+        float size = cell(), bx = boardX(), by = boardY(), k = size / 20, digits = Ui.broad() ? 1.5f : 1;
         for (int i = 0; i < mine.length; i++) {
-            float x = BX + i % COLS * CELL, y = BY + i / COLS * CELL;
+            float x = bx + i % COLS * size, y = by + i / COLS * size;
             boolean shown = open[i] || over && mine[i];
             int color = !shown ? 0xFF4A90E2 : mine[i] ? open[i] ? 0xFFE53935 : 0xFFB0524F : 0xFFD9DDE4;
-            Draw.roundRect(g, x + 0.5f, y + 0.5f, CELL - 1, CELL - 1, 3, color);
-            float cx = x + CELL / 2, cy = y + CELL / 2;
+            Draw.roundRect(g, x + 0.5f, y + 0.5f, size - 1, size - 1, 3, color);
+            float cx = x + size / 2, cy = y + size / 2;
             if (shown && mine[i]) {
-                Draw.circle(g, cx, cy, 5, 0xFF1B1F27);
-                Draw.rect(g, cx - 7, cy - 0.6f, 14, 1.2f, 0xFF1B1F27);
-                Draw.rect(g, cx - 0.6f, cy - 7, 1.2f, 14, 0xFF1B1F27);
+                Draw.circle(g, cx, cy, 5 * k, 0xFF1B1F27);
+                Draw.rect(g, cx - 7 * k, cy - 0.6f * k, 14 * k, 1.2f * k, 0xFF1B1F27);
+                Draw.rect(g, cx - 0.6f * k, cy - 7 * k, 1.2f * k, 14 * k, 0xFF1B1F27);
             } else if (shown) {
                 int n = near(i);
-                if (n > 0) Draw.centered(g, String.valueOf(n), cx + 0.5f, cy - 3.5f, INK[n - 1]);
+                if (n > 0) Draw.centered(g, String.valueOf(n), cx + 0.5f, cy - 3.5f * digits, digits, INK[n - 1]);
             } else if (flag[i]) {
-                Draw.rect(g, cx - 3, cy - 6, 1.4f, 12, 0xFFFFFFFF);
-                for (int k = 0; k < 4; k++) Draw.rect(g, cx - 2, cy - 6 + k, 8 - 2 * k, 1.05f, 0xFFFF453A);
-                for (int k = 1; k < 4; k++) Draw.rect(g, cx - 2, cy - 3 + k - 1, 6 - 2 * k, 1.05f, 0xFFFF453A);
+                Draw.rect(g, cx - 3 * k, cy - 6 * k, 1.4f * k, 12 * k, 0xFFFFFFFF);
+                for (int j = 0; j < 4; j++) Draw.rect(g, cx - 2 * k, cy + (j - 6) * k, (8 - 2 * j) * k, 1.05f * k, 0xFFFF453A);
+                for (int j = 1; j < 4; j++) Draw.rect(g, cx - 2 * k, cy + (j - 4) * k, (6 - 2 * j) * k, 1.05f * k, 0xFFFF453A);
             }
         }
-        Draw.roundRect(g, 30, BUTTON_Y, Phone.W - 60, 26, 13, flagging ? 0xFFFF453A : 0xFF333A47);
-        Draw.centered(g, tr(flagging ? "uphone.game.flag_on" : "uphone.game.flag_off"), Phone.W / 2f, BUTTON_Y + 9, 0xFFFFFFFF);
+        float[] b = button();
+        Draw.roundRect(g, b[0], b[1], b[2], b[3], b[3] / 2, flagging ? 0xFFFF453A : 0xFF333A47);
+        Draw.centered(g, tr(flagging ? "uphone.game.flag_on" : "uphone.game.flag_off"), b[0] + b[2] / 2, b[1] + b[3] / 2 - 4,
+                0xFFFFFFFF);
         if (over) {
             over(g, mx, my, tr(won ? "uphone.game.won" : "uphone.game.boom"), seconds() + "s", record);
         }

@@ -27,6 +27,9 @@ public class UPhone implements ClientModInitializer {
     public static KeyMapping openKey;
     /** Frees the mouse as a cursor on the phone (and gives the camera back). */
     public static KeyMapping touchKey;
+    public static KeyMapping lockKey;
+    /** Opens and shuts the Duo. */
+    public static KeyMapping foldKey;
 
     public static Identifier id(String path) {
         return Identifier.fromNamespaceAndPath(MOD_ID, path);
@@ -36,10 +39,23 @@ public class UPhone implements ClientModInitializer {
     public void onInitializeClient() {
         openKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.open", InputConstants.KEY_Y, CATEGORY));
         touchKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.touch", InputConstants.KEY_LALT, CATEGORY));
+        lockKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.lock", InputConstants.KEY_J, CATEGORY));
+        foldKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.fold", InputConstants.KEY_K, CATEGORY));
         SpecialModelRenderers.ID_MAPPER.put(id("phone"), PhoneItemRenderer.Unbaked.MAP_CODEC);
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, id("phone"), Phone::hud); // chat stays readable
         HudElementRegistry.addLast(id("phone_touch"), Phone::hudTouch);
         HudElementRegistry.addLast(id("banner"), Banner::hud);
+        net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback.EVENT.register((type, renderer, helper, context) -> {
+            if (renderer instanceof net.minecraft.client.renderer.entity.player.AvatarRenderer<?> avatar) {
+                helper.register(new dev.vlads.uphone.ui.PhoneEarLayer(avatar));
+            }
+        });
+        HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, id("watch"), dev.vlads.uphone.ui.Watch::hud);
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(
+                mc -> {
+                    dev.vlads.uphone.ui.Battery.flush(); // the charge is not written down every tick
+                    dev.vlads.uphone.net.SvcCall.stop();
+                });
         Messenger.onIncoming = Banner::incoming;
         dev.vlads.uphone.net.Calls.init();
         dev.vlads.uphone.net.Avatars.init();
@@ -66,14 +82,24 @@ public class UPhone implements ClientModInitializer {
             Phone phone = Phone.INSTANCE;
             phone.tick();
             Messenger.setPhoneOut(phone.isOut(), phone.looks() / 10, phone.looks() % 10, dev.vlads.uphone.ui.Selfie.local(),
-                    dev.vlads.uphone.ui.PhoneStyle.own().code());
+                    phone.atEar(), dev.vlads.uphone.ui.PhoneStyle.own().code());
             Apps.tickAll();
+            dev.vlads.uphone.ui.Quiet.tick(mc);
+            dev.vlads.uphone.ui.BreakWarning.tick(mc);
+            Banner.tick(mc);
+            dev.vlads.uphone.audio.Ringtones.tick();
             while (openKey.consumeClick()) {
                 if (dev.vlads.uphone.apps.CameraApp.recording()) {
                     dev.vlads.uphone.apps.CameraApp.stopRecording();
                     continue;
                 }
                 if (mc.gui.screen() == null && mc.player != null) phone.toggle();
+            }
+            while (foldKey.consumeClick()) {
+                if (mc.gui.screen() == null && mc.player != null) phone.toggleFold();
+            }
+            while (lockKey.consumeClick()) {
+                if (mc.gui.screen() == null && mc.player != null) phone.toggleLock();
             }
             while (touchKey.consumeClick()) {
                 if (mc.gui.screen() != null || mc.player == null) continue;

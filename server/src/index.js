@@ -41,6 +41,8 @@ for (const i of [18, 19, 20, 21]) PRICES["c" + i] = 400; // denim, chhoko, flame
 const CUSTOM_CASE = "c22";
 PRICES[CUSTOM_CASE] = 500;
 for (let i = 7; i <= 14; i++) PRICES["h" + i] = 150;
+// Phones ("p" + model): UPhone 18, UPhone Duo, Samsuzh Flip; the first four models are free.
+Object.assign(PRICES, { p4: 750, p5: 1500, p6: 1000 });
 // Phone numbers: everyone gets a random one of eight digits, and the nine made of one digit are sold ("n" + number),
 // one owner each. The seller makes further ones of any length.
 const DIGITS = 8;
@@ -63,9 +65,18 @@ const MAX_LISTENERS = 20;
 const MAX_MUSIC_FRAME = 1025; // the 4 and a block of up to 1 KB
 const MUSIC_FRAMES_PER_10S = 400; // 25 a second, with room to spare
 const MUSIC_PER_10S = 20; // lists of listeners, one every two seconds
+// Games for two (sea battle): moves go from one phone to the other, and the relay keeps nothing of them.
+const GAME_OPS = ["invite", "accept", "decline", "busy", "leave", "resign", "state", "shot", "result"];
+const GAME_ID = /^[A-Za-z0-9-]{1,40}$/;
+const GAME_PER_10S = 60; // a shot, its answer and a sign of life every five seconds
+// A table for a few: card games and shared lists. The relay hands each frame to the others named and keeps nothing.
+const TABLE_APPS = ["durak", "uno", "list"];
+const TABLE_SEATS = 3; // the others at a table of four
+const TABLE_PER_10S = 150; // moves, signs of life and a whole list sent again
+const MAX_TABLE = 6_000; // characters of what one phone tells the others
 // The seller changes prices, takes cases out of the shop, makes numbers to sell and approves players' own cases.
 const PERSONAL = "c23"; // a case with a picture the seller approved for one player; nobody else is shown it
-const SHOP_ITEM = /^[ch]\d{1,2}$/;
+const SHOP_ITEM = /^[chp]\d{1,2}$/;
 const FREE_ITEMS = ["c1", "c2", "h1", "h2"]; // not in PRICES, but the seller may price or remove them too
 const listed = (item) => Object.hasOwn(PRICES, item) || FREE_ITEMS.includes(item);
 const MAX_PRICE = 1_000_000;
@@ -78,6 +89,42 @@ const MAX_ROOM = 8; // players in one group call
 const MAX_AVATAR = 40_000; // bytes of a profile picture
 const MAX_AVATAR_FRAME = 60_000;
 const SIDE_PER_10S = 60; // avatar requests and group calls, so that a long list of faces holds up no message
+// The photo feed: everyone sees the latest posts. Its photos are no bigger than those of the chats (MAX_MEDIA).
+const FEED_PAGE = 10;
+const FEED_KEEP = 300; // newest posts kept; older ones go with their photos and likes
+const FEED_PER_HOUR = 5; // posts of one player
+const FEED_ALL_PER_HOUR = 30; // posts of all players together, so that many names cannot push the others out
+const FEED_TEXT = 140;
+const FEED_PER_10S = 60; // its pages, likes and photos, counted apart so that scrolling holds up no message
+const FEED_TYPES = ["feed", "feed_post", "feed_like", "feed_delete"];
+// The marketplace (frames "market..."): listings and auctions everyone sees, and reviews after a deal. The relay holds no
+// money and no items: the two settle in their chat. (Named "bazaar" here: MARKET_* are the numbers sold by owners.)
+const BAZAAR_PAGE = 10;
+const BAZAAR_TITLE = 40;
+const BAZAAR_TEXT = 200;
+const BAZAAR_REVIEW = 140;
+const BAZAAR_MAX_SUM = 100_000_000;
+const BAZAAR_HOURS = [1, 6, 24]; // how long an auction may run
+const BAZAAR_OPEN = 5; // open listings of one player
+const BAZAAR_ALL_OPEN = 300;
+const BAZAAR_PER_HOUR = 5; // new listings of one player
+const BAZAAR_ALL_PER_HOUR = 40;
+const BAZAAR_BIDS_PER_HOUR = 60; // bids of one player
+const BAZAAR_SALE_MS = 7 * 86_400_000; // a sale nobody closed ends by itself
+const BAZAAR_OFFERS_PER_HOUR = 10; // buyers one player may name: each of them is told
+const BAZAAR_KEEP_MS = 30 * 86_400_000; // finished listings are kept this long
+const BAZAAR_DONE_KEEP = 500;
+const BAZAAR_REVIEWS_KEEP = 3000;
+const BAZAAR_NEWS = 20;
+const BAZAAR_ITEM_ID = /^[a-z0-9_.-]{1,32}:[a-z0-9_./-]{1,64}$/; // the item held when posting, for its icon
+const BAZAAR_PER_10S = 40; // counted apart, like the feed
+const BAZAAR_TYPES = ["market", "market_get", "market_post", "market_bid", "market_sold", "market_delete", "market_review",
+  "market_review_delete", "market_seller", "market_news", "market_answer"];
+const isSum = (x) => Number.isInteger(x) && x >= 1 && x <= BAZAAR_MAX_SUM;
+/** What a stranger wrote, without colour codes or marks that turn the writing around; line breaks stay if asked. */
+const written = (x, max, lines = false) => (typeof x === "string" ? x : "")
+  .replace(/[\u0000-\u0009\u000b-\u001f\u007f§\u2028-\u202e\u2066-\u2069]/g, " ")
+  .replace(/\n\s*/g, lines ? "\n" : " ").trim().slice(0, max);
 
 export default {
   async fetch(request, env) {
@@ -135,6 +182,10 @@ export class Hub extends DurableObject {
     this.callRate = new Map(); // ws -> {start, count, bytes}
     this.musicRate = new Map();
     this.musicFrameRate = new Map();
+    this.gameRate = new Map();
+    this.tableRate = new Map();
+    this.feedRate = new Map();
+    this.bazaarRate = new Map();
     this.blockCache = new Map(); // owner -> Set of the nicks they blocked
     ctx.blockConcurrencyWhile(async () => {
       this.sql.exec(`
@@ -162,7 +213,23 @@ export class Hub extends DurableObject {
         CREATE TABLE IF NOT EXISTS gone (item TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS extra_numbers (num TEXT PRIMARY KEY, price INTEGER NOT NULL, ts INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS personal (nick TEXT PRIMARY KEY COLLATE NOCASE, ask BLOB, ask_ts INTEGER, declined INTEGER NOT NULL DEFAULT 0, data BLOB, price INTEGER, ts INTEGER);
+        CREATE TABLE IF NOT EXISTS feed (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT NOT NULL COLLATE NOCASE, text TEXT NOT NULL, photo TEXT NOT NULL, data BLOB NOT NULL, w INTEGER, h INTEGER, ts INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS feed_photo ON feed (photo);
+        CREATE TABLE IF NOT EXISTS feed_likes (post INTEGER NOT NULL, nick TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY (post, nick));
+        CREATE TABLE IF NOT EXISTS feed_log (nick TEXT NOT NULL COLLATE NOCASE, ts INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS feed_log_nick ON feed_log (nick);
+        CREATE TABLE IF NOT EXISTS market (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT NOT NULL COLLATE NOCASE, title TEXT NOT NULL, text TEXT NOT NULL, price INTEGER NOT NULL, item TEXT NOT NULL, ends INTEGER NOT NULL DEFAULT 0, bid INTEGER NOT NULL DEFAULT 0, bidder TEXT COLLATE NOCASE, bids INTEGER NOT NULL DEFAULT 0, buyer TEXT COLLATE NOCASE, done INTEGER NOT NULL DEFAULT 0, told INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS market_open ON market (done, ends);
+        CREATE TABLE IF NOT EXISTS market_reviews (listing INTEGER PRIMARY KEY, seller TEXT NOT NULL COLLATE NOCASE, buyer TEXT NOT NULL COLLATE NOCASE, stars INTEGER NOT NULL, text TEXT NOT NULL, gone INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS market_reviews_seller ON market_reviews (seller, listing);
+        CREATE TABLE IF NOT EXISTS market_log (nick TEXT NOT NULL COLLATE NOCASE, kind TEXT NOT NULL, ts INTEGER NOT NULL);
       `);
+      try {
+        // Whom the seller of a plain sale named as its buyer, until that player says yes or no.
+        this.sql.exec("ALTER TABLE market ADD COLUMN offer TEXT COLLATE NOCASE");
+      } catch {
+        // already there
+      }
       try {
         // What the buyer was asked to pay when they pressed the button.
         this.sql.exec("ALTER TABLE orders ADD COLUMN price INTEGER");
@@ -183,6 +250,12 @@ export class Hub extends DurableObject {
       try {
         // How long a number the phone of the last login reads; empty for an old one.
         this.sql.exec("ALTER TABLE users ADD COLUMN digits INTEGER");
+      } catch {
+        // already there
+      }
+      try {
+        // The phone of the last login reads payments for phone models; empty for an old one.
+        this.sql.exec("ALTER TABLE users ADD COLUMN phones INTEGER");
       } catch {
         // already there
       }
@@ -238,11 +311,13 @@ export class Hub extends DurableObject {
     return this.ctx.getWebSockets().filter((ws) => (this.nickOf(ws) ?? "").toLowerCase() === key);
   }
 
+  /** False when it could not be sent. */
   send(ws, obj) {
     try {
       ws.send(JSON.stringify(obj));
+      return true;
     } catch {
-      // closed socket; the close handler cleans up
+      return false; // closed socket; the close handler cleans up
     }
   }
 
@@ -269,15 +344,17 @@ export class Hub extends DurableObject {
     const out = new Map();
     const looks = {};
     const styles = {};
+    const ears = [];
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment();
       if (a?.nick && a.phone) {
         out.set(a.nick.toLowerCase(), a.nick);
         looks[a.nick.toLowerCase()] = a.look ?? 0;
         styles[a.nick.toLowerCase()] = a.style ?? 0;
+        if (a.ear) ears.push(a.nick.toLowerCase());
       }
     }
-    return { nicks: [...out.values()], looks, styles };
+    return { nicks: [...out.values()], looks, styles, ears };
   }
 
   pushPhones() {
@@ -286,7 +363,7 @@ export class Hub extends DurableObject {
   }
 
   setPhone(ws, nick, m) {
-    const make = Number.isInteger(m.m) && m.m >= 0 && m.m < 4 ? m.m : 0;
+    const asked = Number.isInteger(m.m) && m.m >= 0 && m.m < 7 ? m.m : 0;
     const color = Number.isInteger(m.c) && m.c >= 0 && m.c < 6 ? m.c : 0;
     // Case and charm. The limit is generous so that new ones need no new relay.
     const part = (n) => (Number.isInteger(n) && n >= 0 && n < 100 ? n : 0);
@@ -302,7 +379,8 @@ export class Hub extends DurableObject {
       if (gone.has(item)) return 0;
       return seller || !this.priceOf(item, nick) ? n : 0;
     };
-    this.keep(ws, { nick, phone: m.on === true, look: make * 10 + color + (m.s === true ? 100 : 0),
+    const make = worn("p", asked); // a model that was not paid for is shown as the first one
+    this.keep(ws, { nick, phone: m.on === true, look: make * 10 + color + (m.s === true ? 100 : 0), ear: m.e === true,
       style: worn("c", part(m.k)) * 100 + worn("h", part(m.h)) });
     this.pushPhones();
   }
@@ -337,6 +415,46 @@ export class Hub extends DurableObject {
     }
     const msg = { t: "call", from: nick, op: m.op, video: m.video === true };
     for (const s of there) this.send(s, msg);
+  }
+
+  // ---- games for two ----
+
+  /** A move of a game, handed to the other player's phone; the phones keep the game themselves. */
+  game(ws, nick, m) {
+    const to = typeof m.to === "string" ? m.to : "";
+    const id = typeof m.id === "string" && GAME_ID.test(m.id) ? m.id : "";
+    if (!isNick(to) || to.toLowerCase() === nick.toLowerCase() || !id || !GAME_OPS.includes(m.op)) {
+      return this.send(ws, { t: "error", code: "bad_game" });
+    }
+    const there = this.sockets(to);
+    // To someone they blocked, a phone looks switched off.
+    if (there.length === 0 || this.hides(to, nick)) return this.send(ws, { t: "game", from: to, id, op: "unavailable" });
+    const msg = { t: "game", from: nick, id, op: m.op };
+    const whole = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
+    if (whole(m.r, 10_000)) msg.r = m.r; // which game in a row
+    if (whole(m.n, 100)) msg.n = m.n; // which shot
+    if (whole(m.cell, 99)) msg.cell = m.cell;
+    if (whole(m.res, 2)) msg.res = m.res; // miss, hit, sunk
+    if (Array.isArray(m.ship) && m.ship.length <= 4 && m.ship.every((c) => whole(c, 99))) msg.ship = m.ship;
+    if (m.ready === true) msg.ready = true;
+    if (m.again === true) msg.again = true;
+    for (const s of there) this.send(s, msg);
+  }
+
+  /** What one phone at a table tells the others; the phones make sense of it themselves. */
+  table(ws, nick, m) {
+    const named = (Array.isArray(m.to) ? m.to : []).filter((x) => isNick(x) && x.toLowerCase() !== nick.toLowerCase());
+    const to = [...new Map(named.map((x) => [x.toLowerCase(), x])).values()].slice(0, TABLE_SEATS); // each player once
+    const id = typeof m.id === "string" && GAME_ID.test(m.id) ? m.id : "";
+    if (!to.length || !id || !TABLE_APPS.includes(m.app) || typeof m.data !== "string" || m.data.length > MAX_TABLE) {
+      return this.send(ws, { t: "error", code: "bad_table" });
+    }
+    for (const name of to) {
+      const there = this.sockets(name);
+      // To someone they blocked, a phone looks switched off.
+      if (there.length === 0 || this.hides(name, nick)) this.send(ws, { t: "table", from: name, app: m.app, id, off: true });
+      else for (const s of there) this.send(s, { t: "table", from: nick, app: m.app, id, data: m.data });
+    }
   }
 
   // ---- group calls: a room per group chat, voice only ----
@@ -470,6 +588,10 @@ export class Hub extends DurableObject {
     if (row?.ready) shop[PERSONAL] = row.price;
     const personal = { waiting: !!row?.waiting, declined: !!row?.declined, v: row?.ready ? row.ts : 0 };
     const gone = this.gone();
+    // Money for a phone is lost on a seller's jar that cannot read it: none is sold until it can.
+    if (!this.sql.exec("SELECT 1 FROM users WHERE nick = ? AND phones = 1", SELLER).toArray().length) {
+      for (const item of ["p4", "p5", "p6"]) delete shop[item];
+    }
     const out = { shop, gone, extra, personal };
     // A phone older than "gone" takes every priced item for sale: what is removed is left out for those without it.
     if (nick.toLowerCase() !== SELLER) {
@@ -996,6 +1118,7 @@ export class Hub extends DurableObject {
       if (old.has(key)) continue;
       this.hangUp(ws, key);
       for (const s of this.sockets(x)) this.hangUp(s, nick.toLowerCase());
+      this.sql.exec("UPDATE market SET offer = NULL WHERE done = 0 AND ((nick = ? AND offer = ?) OR (nick = ? AND offer = ?))", nick, x, x, nick);
     }
     this.broadcastOnline();
   }
@@ -1099,8 +1222,23 @@ export class Hub extends DurableObject {
     const side = data.startsWith('{"t":"avatar_get"') || data.startsWith('{"t":"case_get"') || data.startsWith('{"t":"group_call"')
       || data.startsWith('{"t":"personal_get"');
     const music = data.startsWith('{"t":"music_to"');
-    if (music) {
+    // Game moves have their own count too; one that is dropped is sent again by the phone.
+    const game = data.startsWith('{"t":"game"');
+    const table = data.startsWith('{"t":"table"');
+    // The photo feed, and its photos by their "f-" ids; a photo that is dropped is asked for again by the phone.
+    const feedPhoto = data.startsWith('{"t":"media","id":"f-');
+    const feed = feedPhoto || data.startsWith('{"t":"feed');
+    const bazaar = data.startsWith('{"t":"market');
+    if (feed) {
+      if (this.limited(ws, this.feedRate, FEED_PER_10S)) return feedPhoto ? undefined : this.send(ws, { t: "feed_error", code: "slow_down" });
+    } else if (bazaar) {
+      if (this.limited(ws, this.bazaarRate, BAZAAR_PER_10S)) return this.send(ws, { t: "market_error", code: "slow_down" });
+    } else if (music) {
       if (this.limited(ws, this.musicRate, MUSIC_PER_10S)) return;
+    } else if (game) {
+      if (this.limited(ws, this.gameRate, GAME_PER_10S)) return;
+    } else if (table) {
+      if (this.limited(ws, this.tableRate, TABLE_PER_10S)) return;
     } else if (side) {
       if (this.limited(ws, this.sideRate, SIDE_PER_10S)) return;
     } else if (this.limited(ws, this.rate, RATE_PER_10S)) {
@@ -1112,12 +1250,17 @@ export class Hub extends DurableObject {
     } catch {
       return this.send(ws, { t: "error", code: "bad_json" });
     }
-    const max = m?.t === "upload" ? MAX_UPLOAD_FRAME : m?.t === "avatar" || m?.t === "case" || m?.t === "personal" ? MAX_AVATAR_FRAME : MAX_FRAME;
+    const max = m?.t === "upload" || m?.t === "feed_post" ? MAX_UPLOAD_FRAME :m?.t === "avatar" || m?.t === "case" || m?.t === "personal" ? MAX_AVATAR_FRAME : MAX_FRAME;
     if (!m || typeof m !== "object" || data.length > max) {
       return this.send(ws, { t: "error", code: "bad_frame" });
     }
     if (side && !["avatar_get", "case_get", "group_call", "personal_get"].includes(m.t)) return; // a second "t" in the frame
     if (music && m.t !== "music_to") return;
+    if (game && m.t !== "game") return;
+    if (table && m.t !== "table") return;
+    if (bazaar && !BAZAAR_TYPES.includes(m.t)) return;
+    // Under the feed's count only the feed's photos are served: a second "id" in the frame must not name a chat's.
+    if (feed && !(feedPhoto ? m.t === "media" && typeof m.id === "string" && m.id.startsWith("f-") : FEED_TYPES.includes(m.t))) return;
     const nick = this.nickOf(ws);
     if (m.t === "hello") return this.hello(ws, m);
     if (!nick) return this.send(ws, { t: "error", code: "not_logged_in" });
@@ -1137,6 +1280,8 @@ export class Hub extends DurableObject {
         case "ping": return this.send(ws, { t: "pong" });
         case "phone": return this.setPhone(ws, nick, m);
         case "call": return this.call(ws, nick, m);
+        case "game": return this.game(ws, nick, m);
+        case "table": return this.table(ws, nick, m);
         case "group_call": return this.groupCall(ws, nick, m);
         case "buy": return this.buy(ws, nick, m);
         case "price":
@@ -1161,8 +1306,24 @@ export class Hub extends DurableObject {
         case "dial": return this.dial(ws, m);
         case "music_to": return this.music(ws, nick, m);
         case "idea": return this.idea(ws, nick, m);
-        case "my_ideas": return this.send(ws, { t: "ideas", ideas: this.ideasOf(nick) });
+        case "my_ideas": return this.send(ws, this.ideasFor(nick));
+        case "idea_reply": return this.replyIdea(ws, nick, m);
         case "idea_delete": return this.deleteIdea(ws, nick, m);
+        case "feed": return this.feed(ws, nick, m);
+        case "feed_post": return this.feedPost(ws, nick, m);
+        case "feed_like": return this.feedLike(ws, nick, m);
+        case "feed_delete": return this.feedDelete(ws, nick, m);
+        case "market":
+        case "market_get":
+        case "market_post":
+        case "market_bid":
+        case "market_sold":
+        case "market_delete":
+        case "market_review":
+        case "market_review_delete":
+        case "market_seller":
+        case "market_news":
+        case "market_answer": return this.bazaar(ws, nick, m);
         default: return this.send(ws, { t: "error", code: "unknown_type" });
       }
     } catch (e) {
@@ -1177,6 +1338,10 @@ export class Hub extends DurableObject {
     this.callRate.delete(ws);
     this.musicRate.delete(ws);
     this.musicFrameRate.delete(ws);
+    this.gameRate.delete(ws);
+    this.tableRate.delete(ws);
+    this.feedRate.delete(ws);
+    this.bazaarRate.delete(ws);
     const nick = this.nickOf(ws);
     const room = ws.deserializeAttachment()?.room;
     this.stopMusic(ws);
@@ -1212,7 +1377,8 @@ export class Hub extends DurableObject {
     } else {
       nick = row.nick;
     }
-    this.sql.exec("UPDATE users SET digits = ? WHERE nick = ?", m.digits === DIGITS ? DIGITS : null, nick);
+    this.sql.exec("UPDATE users SET digits = ?, phones = ? WHERE nick = ?", m.digits === DIGITS ? DIGITS : null,
+      m.phones === true ? 1 : null, nick);
     this.stopMusic(ws);
     ws.serializeAttachment({ nick });
     // A dropped connection that has not closed yet must not stay in a call, nor go on playing or listening.
@@ -1237,8 +1403,12 @@ export class Hub extends DurableObject {
     } catch (e) {
       console.error(e); // a phone without a number still logs in
     }
-    this.send(ws, { t: "welcome", protocol: PROTOCOL, nick, chats, online: this.onlineFor(nick), hidden: this.hiddenFrom(nick),
+    this.send(ws, { t: "welcome", protocol: PROTOCOL, games: true, feed: true, table: true, market: true, nick,chats, online: this.onlineFor(nick), hidden: this.hiddenFrom(nick),
       rooms, avatars: versions("avatars"), cases: versions("cases"), ...this.shopFor(nick), owned: this.owned(nick), orders: this.ordersFor(nick), phones: this.phoneList(), numbers });
+    if (nick.toLowerCase() === SELLER) { // ideas that came while the author was away
+      const waiting = this.sql.exec("SELECT COUNT(*) AS n FROM ideas WHERE status = 'new' AND nick <> ?", nick).one().n;
+      if (waiting > 0) this.send(ws, { t: "ideas_waiting", n: waiting });
+    }
     this.broadcastOnline();
   }
 
@@ -1392,6 +1562,7 @@ export class Hub extends DurableObject {
   /** The bytes of a photo or voice message, for members of its chat only. */
   media(ws, nick, m) {
     const id = String(m.id ?? "").slice(0, 64);
+    if (id.startsWith("f-")) return this.feedPicture(ws, nick, id);
     const row = this.sql.exec("SELECT chat, data FROM media WHERE id = ?", id).toArray()[0];
     if (!row || !this.isMember(row.chat, nick)) return this.send(ws, { t: "media", id });
     this.send(ws, { t: "media", id, data: toBase64(row.data) });
@@ -1419,7 +1590,364 @@ export class Hub extends DurableObject {
     this.sql.exec("UPDATE members SET read_id = MAX(read_id, ?) WHERE chat = ? AND nick = ?", upTo, m.chat ?? "", nick);
   }
 
-  // ---- ideas: players suggest features, the author answers on /admin ----
+  // ---- the photo feed: posts everyone sees, with likes ----
+
+  /** Whether one of the two has blocked the other: then neither is shown the other's posts. */
+  apart(a, b) {
+    return this.hides(a, b) || this.hides(b, a);
+  }
+
+  /** Posts older than that one as this player gets them, newest first. The photos are fetched apart, like a chat's. */
+  feedRows(nick, before, limit) {
+    return this.sql.exec(
+      `SELECT id, nick AS "from", text, photo, w, h, ts,
+         (SELECT COUNT(*) FROM feed_likes WHERE post = feed.id) AS likes,
+         EXISTS (SELECT 1 FROM feed_likes WHERE post = feed.id AND nick = ?) AS liked
+       FROM feed WHERE id < ? AND NOT EXISTS (SELECT 1 FROM blocks b
+         WHERE (b.owner = ? AND b.nick = feed.nick) OR (b.owner = feed.nick AND b.nick = ?))
+       ORDER BY id DESC LIMIT ?`, nick, before, nick, nick, limit)
+      .toArray().map((r) => ({ ...r, liked: !!r.liked }));
+  }
+
+  feed(ws, nick, m) {
+    const before = Number.isInteger(m.before) && m.before > 0 ? m.before : 0;
+    const posts = this.feedRows(nick, before || Number.MAX_SAFE_INTEGER, FEED_PAGE);
+    this.send(ws, { t: "feed", before, posts, more: posts.length === FEED_PAGE });
+  }
+
+  feedPost(ws, nick, m) {
+    const nonce = typeof m.nonce === "string" ? m.nonce.slice(0, 40) : "";
+    const fail = (code) => this.send(ws, { t: "feed_error", code, nonce });
+    if (typeof m.data !== "string" || (m.text !== undefined && typeof m.text !== "string")) return fail("bad_post");
+    const now = Date.now();
+    // Counted apart from the posts, so that deleting one gives no new try.
+    this.sql.exec("DELETE FROM feed_log WHERE ts <= ?", now - 3_600_000);
+    if (this.sql.exec("SELECT COUNT(*) AS n FROM feed_log WHERE nick = ?", nick).one().n >= FEED_PER_HOUR) return fail("limit");
+    if (this.sql.exec("SELECT COUNT(*) AS n FROM feed_log").one().n >= FEED_ALL_PER_HOUR) return fail("busy");
+    let bytes;
+    try {
+      bytes = fromBase64(m.data);
+    } catch {
+      return fail("bad_photo");
+    }
+    if (bytes.length > MAX_MEDIA || bytes[0] !== 0xff || bytes[1] !== 0xd8) return fail("bad_photo");
+    // One line, without colour codes or marks that turn the writing around.
+    const text = (m.text ?? "").replace(/[\u0000-\u001f\u007f§\u2028-\u202e\u2066-\u2069]/g, " ").trim().slice(0, FEED_TEXT);
+    const side = (v) => (Number.isInteger(v) && v > 0 && v <= 4096 ? v : 0);
+    const photo = "f-" + crypto.randomUUID();
+    const w = side(m.w), h = side(m.h);
+    const id = this.sql.exec("INSERT INTO feed (nick, text, photo, data, w, h, ts) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+      nick, text, photo, bytes.buffer, w, h, now).one().id;
+    this.sql.exec("INSERT INTO feed_log (nick, ts) VALUES (?, ?)", nick, now);
+    this.sql.exec("DELETE FROM feed WHERE id <= (SELECT id FROM feed ORDER BY id DESC LIMIT 1 OFFSET ?)", FEED_KEEP);
+    this.sql.exec("DELETE FROM feed_likes WHERE post NOT IN (SELECT id FROM feed)");
+    this.send(ws, { t: "feed_posted", nonce, post: { id, from: nick, text, photo, w, h, ts: now, likes: 0, liked: false } });
+  }
+
+  feedLike(ws, nick, m) {
+    if (!Number.isInteger(m.id)) return this.send(ws, { t: "feed_error", code: "bad_post" });
+    const post = this.sql.exec("SELECT nick FROM feed WHERE id = ?", m.id).toArray()[0];
+    if (!post || this.apart(nick, post.nick)) return this.send(ws, { t: "feed_gone", id: m.id });
+    if (m.on === true) this.sql.exec("INSERT OR IGNORE INTO feed_likes (post, nick) VALUES (?, ?)", m.id, nick);
+    else this.sql.exec("DELETE FROM feed_likes WHERE post = ? AND nick = ?", m.id, nick);
+    const likes = this.sql.exec("SELECT COUNT(*) AS n FROM feed_likes WHERE post = ?", m.id).one().n;
+    this.send(ws, { t: "feed_like", id: m.id, likes, liked: m.on === true });
+  }
+
+  /** One's own post, or any of them for the seller, who looks after the feed. */
+  feedDelete(ws, nick, m) {
+    if (!Number.isInteger(m.id)) return this.send(ws, { t: "feed_error", code: "bad_post" });
+    const post = this.sql.exec("SELECT nick FROM feed WHERE id = ?", m.id).toArray()[0];
+    if (!post) return this.send(ws, { t: "feed_gone", id: m.id });
+    const me = nick.toLowerCase();
+    if (post.nick.toLowerCase() !== me && me !== SELLER) return this.send(ws, { t: "feed_error", code: "not_yours" });
+    this.sql.exec("DELETE FROM feed WHERE id = ?", m.id);
+    this.sql.exec("DELETE FROM feed_likes WHERE post = ?", m.id);
+    for (const s of this.ctx.getWebSockets()) if (this.nickOf(s)) this.send(s, { t: "feed_gone", id: m.id });
+  }
+
+  /** The photo of a post, answered like a chat's. */
+  feedPicture(ws, nick, id) {
+    const row = this.sql.exec("SELECT nick, data FROM feed WHERE photo = ?", id).toArray()[0];
+    if (!row || this.apart(nick, row.nick)) return this.send(ws, { t: "media", id });
+    this.send(ws, { t: "media", id, data: toBase64(row.data) });
+  }
+
+  // ---- the marketplace: listings, auctions and reviews of deals ----
+
+  bazaar(ws, nick, m) {
+    this.bazaarSettle(); // by the relay's clock, before anything is read or bid
+    switch (m.t) {
+      case "market": return this.bazaarList(ws, nick, m);
+      case "market_get": return this.bazaarShow(ws, nick, m.id);
+      case "market_post": return this.bazaarPost(ws, nick, m);
+      case "market_bid": return this.bazaarBid(ws, nick, m);
+      case "market_sold": return this.bazaarSold(ws, nick, m);
+      case "market_answer": return this.bazaarAnswer(ws, nick, m);
+      case "market_delete": return this.bazaarDelete(ws, nick, m);
+      case "market_review": return this.bazaarReview(ws, nick, m);
+      case "market_review_delete": return this.bazaarReviewDelete(ws, nick, m);
+      case "market_seller": return this.bazaarSeller(ws, nick, m);
+      case "market_news":
+        this.keep(ws, { market: true });
+        this.bazaarTell(nick);
+        return this.bazaarAlarm();
+    }
+  }
+
+  /** Ends the auctions whose time is up and drops what is old. */
+  bazaarSettle() {
+    const now = Date.now();
+    const over = this.sql.exec("SELECT id, nick, bidder FROM market WHERE done = 0 AND ends > 0 AND ends <= ?", now).toArray();
+    // The highest bidder wins; "told" is who has nothing left to hear: 1 the seller, 2 the buyer.
+    for (const r of over) this.sql.exec("UPDATE market SET done = ends, buyer = bidder, told = ? WHERE id = ?", r.bidder ? 0 : 2, r.id);
+    this.sql.exec("UPDATE market SET done = ?, offer = NULL, told = 3 WHERE done = 0 AND ends = 0 AND ts <= ?", now, now - BAZAAR_SALE_MS);
+    this.sql.exec("DELETE FROM market WHERE done > 0 AND done <= ?", now - BAZAAR_KEEP_MS);
+    for (const r of over) {
+      this.bazaarTell(r.nick);
+      if (r.bidder) this.bazaarTell(r.bidder);
+    }
+  }
+
+  /** Has the alarm ring when the next auction ends, so that those online are told at once. */
+  bazaarAlarm() {
+    const next = this.sql.exec("SELECT MIN(ends) AS t FROM market WHERE done = 0 AND ends > 0").one().t;
+    if (next) this.ctx.storage.setAlarm(next);
+  }
+
+  async alarm() {
+    this.bazaarSettle();
+    this.bazaarAlarm();
+  }
+
+  /** Tells a player of deals and offers they have not heard of; only phones that asked, as an older one would drop it. */
+  bazaarTell(nick) {
+    const phones = this.sockets(nick).filter((s) => s.deserializeAttachment()?.market);
+    if (!phones.length) return;
+    // "told" 4 is the named buyer of an open sale, who has heard of the offer.
+    const rows = this.sql.exec(
+      `SELECT id, nick, title, price, ends, bid, buyer, done FROM market
+       WHERE (done > 0 AND ((nick = ? AND told & 1 = 0) OR (buyer = ? AND told & 2 = 0)))
+         OR (done = 0 AND offer = ? AND told & 4 = 0) ORDER BY id LIMIT ?`,
+      nick, nick, nick, BAZAAR_NEWS).toArray();
+    if (!rows.length) return;
+    const me = nick.toLowerCase();
+    const items = rows.map((r) => {
+      const selling = r.nick.toLowerCase() === me;
+      const kind = !r.done ? "offer" : !selling ? "won" : !r.buyer ? "unsold" : r.ends ? "sold" : "confirmed";
+      return { id: r.id, kind, title: r.title, sum: r.ends && r.buyer ? r.bid : r.price, nick: (selling ? r.buyer : r.nick) ?? "" };
+    });
+    let sent = false;
+    for (const s of phones) sent = this.send(s, { t: "market_news", items }) || sent;
+    // Marked only once it has gone out; else it waits for the next time.
+    if (!sent) return;
+    for (const r of rows) {
+      this.sql.exec("UPDATE market SET told = told | ? WHERE id = ?", !r.done ? 4 : r.nick.toLowerCase() === me ? 1 : 2, r.id);
+    }
+  }
+
+  /**
+   * Listings as this player gets them, newest first. Between two of whom one blocked the other a listing is hidden,
+   * unless they made that deal: blocking must not take away the buyer's review. A deleted deal is the buyer's only.
+   * Of a third one apart from them neither the nick nor the review is shown.
+   */
+  bazaarRows(nick, where, args, limit) {
+    const now = Date.now();
+    const me = nick.toLowerCase();
+    const named = (x) => (x && !this.apart(nick, x) ? x : "");
+    return this.sql.exec(
+      `SELECT m.id, m.nick AS "from", m.title, m.text, m.price, m.item, m.ends, m.bid, m.bidder, m.bids, m.buyer, m.offer, m.done, m.ts,
+         (SELECT COUNT(*) FROM market_reviews WHERE seller = m.nick AND gone = 0) AS reviews,
+         (SELECT AVG(stars) FROM market_reviews WHERE seller = m.nick AND gone = 0) AS rating,
+         r.stars, r.text AS words
+       FROM market m LEFT JOIN market_reviews r ON r.listing = m.id AND r.gone = 0
+       WHERE (m.gone = 0 OR m.buyer = ?) AND (m.nick = ? OR m.buyer = ? OR NOT EXISTS (SELECT 1 FROM blocks b
+         WHERE (b.owner = ? AND b.nick = m.nick) OR (b.owner = m.nick AND b.nick = ?))) AND ${where}
+       ORDER BY m.id DESC LIMIT ?`, nick, nick, nick, nick, nick, ...args, limit)
+      .toArray().map(({ ends, done, bidder, buyer, offer, rating, stars, words, ...r }) => ({
+        ...r,
+        auction: ends > 0,
+        ...(ends > 0 && !done ? { left: Math.max(0, ends - now) } : {}),
+        done: done > 0,
+        bidder: named(bidder),
+        buyer: named(buyer),
+        sold: !!buyer, // also when the buyer's nick is not to be shown
+        // Who was named and has not answered is known to the two of them alone.
+        offer: offer && (r.from.toLowerCase() === me || offer.toLowerCase() === me) ? offer : "",
+        rating: rating ?? 0,
+        ...(stars && named(buyer) ? { review: { stars, text: words } } : {}),
+      }));
+  }
+
+  bazaarOne(nick, id) {
+    return Number.isInteger(id) ? this.bazaarRows(nick, "m.id = ?", [id], 1)[0] : undefined;
+  }
+
+  bazaarShow(ws, nick, id) {
+    if (!Number.isInteger(id)) return this.send(ws, { t: "market_error", code: "bad" });
+    const item = this.bazaarOne(nick, id);
+    this.send(ws, item ? { t: "market_item", item } : { t: "market_gone", id });
+  }
+
+  /** All the open listings, or "mine": those I sell, bought, am named the buyer of, or have the highest bid on. */
+  bazaarList(ws, nick, m) {
+    const scope = m.scope === "mine" ? "mine" : "all";
+    const before = Number.isInteger(m.before) && m.before > 0 ? m.before : 0;
+    const top = before || Number.MAX_SAFE_INTEGER;
+    const items = scope === "mine"
+      ? this.bazaarRows(nick, "m.id < ? AND (m.nick = ? OR m.buyer = ? OR (m.done = 0 AND (m.bidder = ? OR m.offer = ?)))",
+        [top, nick, nick, nick, nick], BAZAAR_PAGE)
+      : this.bazaarRows(nick, "m.id < ? AND m.done = 0", [top], BAZAAR_PAGE);
+    this.send(ws, { t: "market", scope, before, items, more: items.length === BAZAAR_PAGE });
+  }
+
+  /** Listings posted or bids made in the last hour, by all and by this player; deleting one gives no new try. */
+  bazaarSpent(kind, nick) {
+    this.sql.exec("DELETE FROM market_log WHERE ts <= ?", Date.now() - 3_600_000);
+    return this.sql.exec("SELECT COUNT(*) AS n, COALESCE(SUM(nick = ?), 0) AS mine FROM market_log WHERE kind = ?", nick, kind).one();
+  }
+
+  bazaarPost(ws, nick, m) {
+    const nonce = typeof m.nonce === "string" ? m.nonce.slice(0, 40) : "";
+    const fail = (code) => this.send(ws, { t: "market_error", code, nonce });
+    const title = written(m.title, BAZAAR_TITLE);
+    const text = written(m.text, BAZAAR_TEXT, true);
+    const hours = m.hours ?? 0; // 0 for a plain sale
+    if (!title) return fail("title");
+    if (!isSum(m.price)) return fail("price");
+    if (hours !== 0 && !BAZAAR_HOURS.includes(hours)) return fail("bad");
+    const spent = this.bazaarSpent("post", nick);
+    if (spent.mine >= BAZAAR_PER_HOUR) return fail("limit");
+    if (spent.n >= BAZAAR_ALL_PER_HOUR) return fail("busy");
+    if (this.sql.exec("SELECT COUNT(*) AS n FROM market WHERE done = 0 AND nick = ?", nick).one().n >= BAZAAR_OPEN) return fail("too_many");
+    if (this.sql.exec("SELECT COUNT(*) AS n FROM market WHERE done = 0").one().n >= BAZAAR_ALL_OPEN) return fail("full");
+    const item = typeof m.item === "string" && BAZAAR_ITEM_ID.test(m.item) ? m.item : "";
+    const now = Date.now();
+    const id = this.sql.exec("INSERT INTO market (nick, title, text, price, item, ends, ts) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+      nick, title, text, m.price, item, hours ? now + hours * 3_600_000 : 0, now).one().id;
+    this.sql.exec("INSERT INTO market_log (nick, kind, ts) VALUES (?, 'post', ?)", nick, now);
+    // Here and not at every frame: only new listings make the finished ones too many.
+    this.sql.exec("DELETE FROM market WHERE id IN (SELECT id FROM market WHERE done > 0 ORDER BY done DESC, id DESC LIMIT -1 OFFSET ?)",
+      BAZAAR_DONE_KEEP);
+    if (hours) this.bazaarAlarm();
+    this.send(ws, { t: "market_posted", nonce, item: this.bazaarOne(nick, id) });
+  }
+
+  /** The refusal, and the listing as it stands now. */
+  bazaarFail(ws, code, item) {
+    this.send(ws, { t: "market_error", code, id: item.id });
+    this.send(ws, { t: "market_item", item });
+  }
+
+  bazaarBid(ws, nick, m) {
+    const item = this.bazaarOne(nick, m.id);
+    if (!item) return this.bazaarShow(ws, nick, m.id);
+    const fail = (code) => this.bazaarFail(ws, code, item);
+    if (!item.auction || item.done) return fail("closed");
+    if (item.from.toLowerCase() === nick.toLowerCase()) return fail("own");
+    if (!isSum(m.sum)) return fail("price");
+    if (m.sum < (item.bids ? item.bid + 1 : item.price)) return fail("low");
+    if (this.bazaarSpent("bid", nick).mine >= BAZAAR_BIDS_PER_HOUR) return fail("bid_limit");
+    this.sql.exec("UPDATE market SET bid = ?, bidder = ?, bids = bids + 1 WHERE id = ?", m.sum, nick, m.id);
+    this.sql.exec("INSERT INTO market_log (nick, kind, ts) VALUES (?, 'bid', ?)", nick, Date.now());
+    this.bazaarShow(ws, nick, m.id);
+  }
+
+  /** The seller of a plain listing names who bought it. That is only an offer until the one named says yes. */
+  bazaarSold(ws, nick, m) {
+    const item = this.bazaarOne(nick, m.id);
+    if (!item) return this.bazaarShow(ws, nick, m.id);
+    const fail = (code) => this.bazaarFail(ws, code, item);
+    const me = nick.toLowerCase();
+    if (item.from.toLowerCase() !== me) return fail("not_yours");
+    if (item.auction || item.done) return fail("closed");
+    const buyer = isNick(m.buyer) ? this.sql.exec("SELECT nick FROM users WHERE nick = ?", m.buyer).toArray()[0]?.nick : undefined;
+    if (!buyer || buyer.toLowerCase() === me || this.apart(nick, buyer)) return fail("no_buyer");
+    // Naming the same one again changes nothing and tells them nothing anew.
+    if (buyer !== item.offer) {
+      if (this.bazaarSpent("offer", nick).mine >= BAZAAR_OFFERS_PER_HOUR) return fail("offer_limit");
+      this.sql.exec("UPDATE market SET offer = ?, told = 0 WHERE id = ?", buyer, m.id);
+      this.sql.exec("INSERT INTO market_log (nick, kind, ts) VALUES (?, 'offer', ?)", nick, Date.now());
+    }
+    this.bazaarShow(ws, nick, m.id);
+    this.bazaarTell(buyer);
+  }
+
+  /** The named buyer says whether they did buy it: yes makes the deal, from which a review may follow. */
+  bazaarAnswer(ws, nick, m) {
+    const item = this.bazaarOne(nick, m.id);
+    if (!item) return this.bazaarShow(ws, nick, m.id);
+    const fail = (code) => this.bazaarFail(ws, code, item);
+    if (item.done || item.offer.toLowerCase() !== nick.toLowerCase()) return fail("closed");
+    if (typeof m.yes !== "boolean") return fail("bad");
+    if (m.yes) this.sql.exec("UPDATE market SET done = ?, buyer = offer, offer = NULL, told = 2 WHERE id = ?", Date.now(), m.id);
+    else this.sql.exec("UPDATE market SET offer = NULL WHERE id = ?", m.id);
+    this.bazaarShow(ws, nick, m.id);
+    // The seller's page, if it is open, changes with it.
+    for (const s of this.sockets(item.from)) if (s.deserializeAttachment()?.market) this.bazaarShow(s, item.from, m.id);
+    if (m.yes) this.bazaarTell(item.from);
+  }
+
+  /** One's own listing, or any of them for the seller of the shop, who looks after the market. */
+  bazaarDelete(ws, nick, m) {
+    if (!Number.isInteger(m.id)) return this.send(ws, { t: "market_error", code: "bad" });
+    const row = this.sql.exec("SELECT nick, buyer, ends, done, bids FROM market WHERE id = ?", m.id).toArray()[0];
+    if (!row) return this.send(ws, { t: "market_gone", id: m.id });
+    const me = nick.toLowerCase();
+    const own = row.nick.toLowerCase() === me;
+    if (!own && me !== SELLER) return this.send(ws, { t: "market_error", code: "not_yours", id: m.id });
+    // Players have bid on their word: only the moderator takes such an auction down.
+    if (me !== SELLER && row.ends && !row.done && row.bids) return this.bazaarFail(ws, "has_bids", this.bazaarOne(nick, m.id));
+    // A deal its own seller deletes stays with the buyer: deleting must be no way out of a review.
+    const keep = own && !!row.buyer;
+    if (keep) this.sql.exec("UPDATE market SET gone = 1, told = told | 1 WHERE id = ?", m.id);
+    else this.sql.exec("DELETE FROM market WHERE id = ?", m.id);
+    for (const s of this.ctx.getWebSockets()) {
+      const to = this.nickOf(s);
+      if (to && !(keep && to.toLowerCase() === row.buyer.toLowerCase())) this.send(s, { t: "market_gone", id: m.id });
+    }
+  }
+
+  bazaarReview(ws, nick, m) {
+    const item = this.bazaarOne(nick, m.id);
+    if (!item) return this.bazaarShow(ws, nick, m.id);
+    const fail = (code) => this.bazaarFail(ws, code, item);
+    const me = nick.toLowerCase();
+    if (!item.done || item.buyer.toLowerCase() !== me || item.from.toLowerCase() === me) return fail("not_buyer");
+    if (!Number.isInteger(m.stars) || m.stars < 1 || m.stars > 5) return fail("bad");
+    // A review taken down by the moderator stays as a row, so it is not written again.
+    if (this.sql.exec("SELECT 1 FROM market_reviews WHERE listing = ?", m.id).toArray().length) return fail("reviewed");
+    this.sql.exec("INSERT INTO market_reviews (listing, seller, buyer, stars, text, ts) VALUES (?, ?, ?, ?, ?, ?)",
+      m.id, item.from, nick, m.stars, written(m.text, BAZAAR_REVIEW), Date.now());
+    this.sql.exec("DELETE FROM market_reviews WHERE listing IN (SELECT listing FROM market_reviews ORDER BY ts DESC LIMIT -1 OFFSET ?)",
+      BAZAAR_REVIEWS_KEEP);
+    this.bazaarShow(ws, nick, m.id);
+  }
+
+  bazaarReviewDelete(ws, nick, m) {
+    if (nick.toLowerCase() !== SELLER) return this.send(ws, { t: "market_error", code: "not_seller" });
+    if (!Number.isInteger(m.id)) return this.send(ws, { t: "market_error", code: "bad" });
+    this.sql.exec("UPDATE market_reviews SET gone = 1, text = '' WHERE listing = ?", m.id);
+    this.send(ws, { t: "market_review_gone", id: m.id });
+  }
+
+  /** A seller's average and the reviews of their deals. */
+  bazaarSeller(ws, nick, m) {
+    if (!isNick(m.nick)) return this.send(ws, { t: "market_error", code: "bad" });
+    const before = Number.isInteger(m.before) && m.before > 0 ? m.before : 0;
+    const hidden = this.apart(nick, m.nick);
+    const total = hidden ? { n: 0, avg: 0 }
+      : this.sql.exec("SELECT COUNT(*) AS n, AVG(stars) AS avg FROM market_reviews WHERE seller = ? AND gone = 0", m.nick).one();
+    const list = hidden ? [] : this.sql.exec(
+      `SELECT listing AS id, buyer AS "from", stars, text, ts FROM market_reviews r
+       WHERE seller = ? AND gone = 0 AND listing < ? AND NOT EXISTS (SELECT 1 FROM blocks b
+         WHERE (b.owner = ? AND b.nick = r.buyer) OR (b.owner = r.buyer AND b.nick = ?))
+       ORDER BY listing DESC LIMIT ?`, m.nick, before || Number.MAX_SAFE_INTEGER, nick, nick, BAZAAR_PAGE).toArray();
+    this.send(ws, { t: "market_seller", nick: m.nick, before, reviews: total.n, rating: total.avg ?? 0, list,
+      more: list.length === BAZAAR_PAGE });
+  }
+
+  // ---- ideas: players suggest features, the author answers from the phone or on /admin ----
 
   ideaJson(r) {
     return { id: r.id, text: r.text, status: r.status, reply: r.reply ?? "", ts: r.ts };
@@ -1429,21 +1957,48 @@ export class Hub extends DurableObject {
     return this.sql.exec("SELECT * FROM ideas WHERE nick = ? AND status != 'deleted' ORDER BY id DESC LIMIT 50", nick).toArray().map((r) => this.ideaJson(r));
   }
 
+  allIdeas(limit) {
+    return this.sql.exec("SELECT * FROM ideas WHERE status != 'deleted' ORDER BY (status = 'new') DESC, id DESC LIMIT ?", limit).toArray();
+  }
+
+  /** The player's own ideas; the author of UPhone gets everyone's, with who wrote each. */
+  ideasFor(nick) {
+    if (nick.toLowerCase() !== SELLER) return { t: "ideas", ideas: this.ideasOf(nick) };
+    return { t: "ideas", all: true, ideas: this.allIdeas(100).map((r) => ({ ...this.ideaJson(r), nick: r.nick })) };
+  }
+
+  replyIdea(ws, nick, m) {
+    if (nick.toLowerCase() !== SELLER) return this.send(ws, { t: "error", code: "not_seller" });
+    if (Number.isInteger(m.id)) this.answerIdea(m.id, m.status, m.reply);
+    this.send(ws, this.ideasFor(nick));
+  }
+
+  /** The author's answer, to the one who wrote the idea if they are online. */
+  answerIdea(id, status, reply) {
+    const row = this.sql.exec("SELECT * FROM ideas WHERE id = ? AND status != 'deleted'", id).toArray()[0];
+    if (!row) return;
+    const to = IDEA_STATUSES.includes(status) ? status : row.status;
+    const text = written(reply, MAX_IDEA, true);
+    this.sql.exec("UPDATE ideas SET status = ?, reply = ?, reply_ts = ? WHERE id = ?", to, text, Date.now(), id);
+    this.sendTo(row.nick, { t: "idea_update", idea: { ...this.ideaJson({ ...row, status: to, reply: text }), nick: row.nick } });
+  }
+
   idea(ws, nick, m) {
-    const text = typeof m.text === "string" ? m.text.trim() : "";
+    const text = written(m.text, MAX_IDEA + 1, true);
     if (text.length < 5 || text.length > MAX_IDEA) return this.send(ws, { t: "error", code: "idea_text" });
     const since = Date.now() - 86_400_000;
     const today = this.sql.exec("SELECT COUNT(*) AS n FROM ideas WHERE nick = ? AND ts > ?", nick, since).one().n;
     if (today >= IDEAS_PER_DAY) return this.send(ws, { t: "error", code: "idea_limit" });
     const ts = Date.now();
     const id = this.sql.exec("INSERT INTO ideas (nick, text, ts) VALUES (?, ?, ?) RETURNING id", nick, text, ts).one().id;
-    this.send(ws, { t: "idea_ok", idea: { id, text, status: "new", reply: "", ts } });
+    this.send(ws, { t: "idea_ok", idea: { id, text, status: "new", reply: "", ts, nick } });
+    if (nick.toLowerCase() !== SELLER) this.sendTo(SELLER, { t: "idea_new", idea: { id, text, status: "new", reply: "", ts, nick } });
   }
 
   // Only marked: the day's limit of new ideas still counts it.
   deleteIdea(ws, nick, m) {
     if (Number.isInteger(m.id)) this.sql.exec("UPDATE ideas SET status = 'deleted' WHERE id = ? AND nick = ?", m.id, nick);
-    this.send(ws, { t: "ideas", ideas: this.ideasOf(nick) });
+    this.send(ws, this.ideasFor(nick));
   }
 
   async admin(request, url) {
@@ -1451,20 +2006,13 @@ export class Hub extends DurableObject {
     if (request.method === "POST") params = new URLSearchParams(await request.text());
     const key = params.get("key") ?? "";
     if (!this.env.ADMIN_KEY || key !== this.env.ADMIN_KEY) return new Response("Forbidden", { status: 403 });
-    const rows = () => this.sql.exec("SELECT * FROM ideas WHERE status != 'deleted' ORDER BY (status = 'new') DESC, id DESC LIMIT 300").toArray();
+    const rows = () => this.allIdeas(300);
 
     if (url.pathname === "/admin/ideas.json") {
       return Response.json(rows().map((r) => ({ ...this.ideaJson(r), nick: r.nick })));
     }
     if (url.pathname === "/admin/reply" && request.method === "POST") {
-      const id = Number(params.get("id"));
-      const status = IDEA_STATUSES.includes(params.get("status")) ? params.get("status") : "new";
-      const reply = (params.get("reply") ?? "").trim().slice(0, MAX_IDEA);
-      const row = this.sql.exec("SELECT * FROM ideas WHERE id = ? AND status != 'deleted'", id).toArray()[0];
-      if (row) {
-        this.sql.exec("UPDATE ideas SET status = ?, reply = ?, reply_ts = ? WHERE id = ?", status, reply, Date.now(), id);
-        this.sendTo(row.nick, { t: "idea_update", idea: this.ideaJson({ ...row, status, reply }) });
-      }
+      this.answerIdea(Number(params.get("id")), params.get("status"), params.get("reply"));
       return Response.redirect(url.origin + "/admin?key=" + encodeURIComponent(key), 303);
     }
 

@@ -24,6 +24,7 @@ import java.io.IOException;
 import java.text.Collator;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
@@ -35,12 +36,12 @@ import java.util.function.Consumer;
 
 /**
  * The craft book: every recipe, a calculator of the raw materials something takes, and the material lists of
- * Litematica schematics with what has been collected so far.
+ * Litematica schematics with what has been collected so far. The open Duo shows two of its screens side by side.
  */
 public class CraftApp extends App {
     private static final int RECIPES = 0, CALC = 1, SCHEMES = 2;
     // What is on screen; each keeps its own scroll.
-    private static final int V_RECIPES = 0, V_PICK = 1, V_ITEM = 2, V_CALC = 3, V_FILES = 4, V_PARTS = 5;
+    private static final int V_RECIPES = 0, V_PICK = 1, V_ITEM = 2, V_CALC = 3, V_FILES = 4, V_PARTS = 5, NONE = -1;
     /** Nothing to tap lies under BOTTOM: that strip belongs to the home swipe. */
     private static final float TOP = 54, BOTTOM = Phone.H - 22, PANEL = 328, ROW = 22;
     private static final int FIELD_HINT = 0xFFC7C7CC, PRESSED = 0xFFE5E5EA, GREEN = 0xFF34C759, RED = 0xFFFF3B30;
@@ -60,7 +61,9 @@ public class CraftApp extends App {
     /** What can be tapped, as drawn in the last frame; later ones lie on top. */
     private final List<Hit> hits = new ArrayList<>();
     private final float[] scroll = new float[6];
-    private float scrollMax;
+    private final float[] scrollMax = new float[6];
+    /** Where the column being drawn stands on the open Duo, for its taps. */
+    private float columnX;
 
     private int tab;
     private boolean picking;
@@ -151,6 +154,21 @@ public class CraftApp extends App {
         if (tab == RECIPES) return V_RECIPES;
         if (tab == CALC) return V_CALC;
         return plan == null ? V_FILES : V_PARTS;
+    }
+
+    /** The open Duo's left side: the tab's own list or calculator, or the materials a page was opened from. */
+    private int leftView() {
+        if (tab == RECIPES) return V_RECIPES;
+        if (tab == CALC) return V_CALC;
+        return plan != null && !pages.isEmpty() ? V_PARTS : V_FILES;
+    }
+
+    /** Its right side: what was opened from the left one; the calculator always has the items to pick beside it. */
+    private int rightView() {
+        if (picking) return V_PICK;
+        if (!pages.isEmpty()) return V_ITEM;
+        if (tab == CALC) return V_PICK;
+        return tab == SCHEMES && plan != null ? V_PARTS : NONE;
     }
 
     @Override
@@ -258,7 +276,7 @@ public class CraftApp extends App {
     // ---- drawing ----
 
     private void hit(float x, float y, float w, float h, Runnable action) {
-        hits.add(new Hit(x, y, w, h, action));
+        hits.add(new Hit(columnX + x, y, w, h, action));
     }
 
     /** A hit inside a scrolled area: only the part in sight can be tapped. */
@@ -282,8 +300,8 @@ public class CraftApp extends App {
 
     /** The scroll of a view, kept within its content. */
     private float scrolled(int view, float content, float room) {
-        scrollMax = Math.max(0, content - room);
-        scroll[view] = Math.max(0, Math.min(scrollMax, scroll[view]));
+        scrollMax[view] = Math.max(0, content - room);
+        scroll[view] = Math.max(0, Math.min(scrollMax[view], scroll[view]));
         return scroll[view];
     }
 
@@ -304,6 +322,8 @@ public class CraftApp extends App {
             Draw.centered(g, Draw.fit(tr(labels[i]), w - 4), x + w / 2, 36, Ui.LABEL);
             hit(x, 31, w, 18, () -> {
                 tab = to;
+                picking = false; // on the open Duo the tabs stay in sight beside an open page
+                pages.clear();
                 if (to == SCHEMES && plan == null) files = null; // look again for new files
             });
         }
@@ -321,17 +341,41 @@ public class CraftApp extends App {
         }
         hits.clear();
         hovered = null;
-        scrollMax = 0;
-        switch (view()) {
+        Arrays.fill(scrollMax, 0);
+        if (Ui.broad()) {
+            int half = Phone.W / 2;
+            column(g, leftView(), 0, half, mx, my);
+            column(g, rightView(), half, half, mx, my);
+            Draw.rect(g, half - 0.25f, Phone.STATUS, 0.5f, Phone.H - Phone.STATUS, Ui.SEPARATOR);
+        } else {
+            draw(g, view(), mx, my);
+        }
+        if (hovered != null) {
+            float w = Math.min(Phone.W - 12, Draw.font().width(hovered) + 14);
+            Draw.roundRect(g, (Phone.W - w) / 2, Phone.H - 34, w, 16, 8, 0xE6000000);
+            Draw.centered(g, Draw.fit(hovered, w - 10), Phone.W / 2f, Phone.H - 30, 0xFFFFFFFF);
+        }
+    }
+
+    private void column(GuiGraphicsExtractor g, int view, int x, int width, double mx, double my) {
+        columnX = x;
+        Ui.column(g, x, width, () -> draw(g, view, mx - x, my));
+        columnX = 0;
+    }
+
+    private void draw(GuiGraphicsExtractor g, int view, double mx, double my) {
+        switch (view) {
             case V_RECIPES -> {
                 tabs(g);
                 itemList(g, mx, my, V_RECIPES, item -> {
                     scroll[V_ITEM] = 0;
+                    pages.clear();
                     pages.push(item);
                 });
             }
             case V_PICK -> {
-                header(g, tr("uphone.craft.pick"));
+                if (picking) header(g, tr("uphone.craft.pick"));
+                else Draw.centered(g, tr("uphone.craft.pick"), Phone.W / 2f, 36, Ui.SECONDARY);
                 itemList(g, mx, my, V_PICK, item -> {
                     picking = false;
                     calculate(item, Math.max(1, number(amount)));
@@ -346,12 +390,10 @@ public class CraftApp extends App {
                 tabs(g);
                 fileList(g, mx, my);
             }
+            case NONE -> {
+                if (tab == RECIPES) Draw.centered(g, tr("uphone.craft.pick"), Phone.W / 2f, 180, Ui.SECONDARY);
+            }
             default -> partList(g, mx, my);
-        }
-        if (hovered != null) {
-            float w = Math.min(Phone.W - 12, Draw.font().width(hovered) + 14);
-            Draw.roundRect(g, (Phone.W - w) / 2, Phone.H - 34, w, 16, 8, 0xE6000000);
-            Draw.centered(g, Draw.fit(hovered, w - 10), Phone.W / 2f, Phone.H - 30, 0xFFFFFFFF);
         }
     }
 
@@ -382,7 +424,8 @@ public class CraftApp extends App {
         for (int i = (int) (s / ROW); i < list.size() && top + i * ROW - s < BOTTOM; i++) {
             Item item = list.get(i);
             float y = top + i * ROW - s;
-            if (my >= top && my < BOTTOM && Draw.inside(mx, my, 8, y, w - 16, ROW)) Draw.rect(g, 8, y, w - 16, ROW, PRESSED);
+            boolean open = view == V_RECIPES && item == pages.peek(); // its page is beside the list on the open Duo
+            if (open || my >= top && my < BOTTOM && Draw.inside(mx, my, 8, y, w - 16, ROW)) Draw.rect(g, 8, y, w - 16, ROW, PRESSED);
             icon(g, item, 13, y + 3, 16);
             Draw.text(g, Draw.fit(name(item), w - 46), 34, y + 7, Ui.LABEL);
             hit(8, y, w - 16, ROW, top, BOTTOM, () -> pick.accept(item));
@@ -589,7 +632,9 @@ public class CraftApp extends App {
         for (int i = (int) (s / 28); i < list.size() && top + i * 28 - s < BOTTOM; i++) {
             Schematics.Entry e = list.get(i);
             float y = top + i * 28 - s;
-            if (my >= top && my < BOTTOM && Draw.inside(mx, my, 8, y, w - 16, 28)) Draw.rect(g, 8, y, w - 16, 28, PRESSED);
+            if (e.equals(plan) || my >= top && my < BOTTOM && Draw.inside(mx, my, 8, y, w - 16, 28)) {
+                Draw.rect(g, 8, y, w - 16, 28, PRESSED);
+            }
             int cut = e.name().lastIndexOf('/');
             String under = tr("uphone.craft.size", Math.max(1, e.size() / 1024));
             if (cut >= 0) under = e.name().substring(0, cut) + " · " + under;
@@ -801,8 +846,8 @@ public class CraftApp extends App {
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
-        int view = view();
-        scroll[view] = Math.max(0, Math.min(scrollMax, scroll[view] - (float) amount * 24));
+        int view = !Ui.broad() ? view() : mx < Phone.W / 2f ? leftView() : rightView();
+        if (view != NONE) scroll[view] = Math.max(0, Math.min(scrollMax[view], scroll[view] - (float) amount * 24));
         return true;
     }
 

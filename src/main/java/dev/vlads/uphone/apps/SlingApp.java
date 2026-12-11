@@ -14,7 +14,7 @@ import java.util.List;
  * Towers stand on a grid of columns; what loses its support falls.
  */
 public class SlingApp extends GameApp {
-    private static final float C = 15, GROUND = 372, LEFT = 108, SLING_X = 34, SLING_Y = GROUND - 44;
+    private static final float C = 15, GROUND = 372, SLING_X = 34, SLING_Y = GROUND - 44;
     private static final float R = 7, PULL = 34, POWER = 11, GRAVITY = 300;
     private static final int CATS = 3, COLUMNS = 6;
 
@@ -42,14 +42,23 @@ public class SlingApp extends GameApp {
         }
 
         float x() {
-            return LEFT + column * C;
+            return towersX() + column * C;
         }
+    }
+
+    /** Where the towers stand: further from the sling on the open Duo. */
+    private static float towersX() {
+        return Ui.broad() ? 270 : 108;
     }
 
     private final List<Block> blocks = new ArrayList<>();
     private int level, cats, score;
     private float x, y, vx, vy, still;
+    /** Where the towers stood in the last frame. */
+    private float towers = 108;
     private boolean aiming, flying, over, won, record;
+    /** The cat in the air has already hit something. */
+    private boolean struck;
 
     public SlingApp() {
         super("sling");
@@ -124,6 +133,7 @@ public class SlingApp extends GameApp {
         vx = (SLING_X - x) * POWER;
         vy = (SLING_Y - y) * POWER;
         flying = true;
+        struck = false;
         cats--;
         Phone.sound(SoundEvents.NOTE_BLOCK_BASS.value(), 1.5f, 0.6f);
     }
@@ -153,6 +163,7 @@ public class SlingApp extends GameApp {
             float nx = Math.max(b.x(), Math.min(b.x() + C, x)), ny = Math.max(b.y, Math.min(b.y + C, y));
             float dx = x - nx, dy = y - ny;
             if (dx * dx + dy * dy >= R * R) continue;
+            struck = true;
             boolean side = Math.abs(dx) > Math.abs(dy);
             // Only a real knock hurts: a cat lying or sliding on a block does not wear it down.
             if (Math.abs(side ? vx : vy) > 40) hurt(b, (float) Math.hypot(vx, vy));
@@ -220,6 +231,13 @@ public class SlingApp extends GameApp {
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
         float dt = step();
+        if (towers != towersX()) { // the Duo folded or opened: a cat still on its way comes back to be thrown again
+            towers = towersX();
+            if (flying) {
+                if (!struck) cats++;
+                reload();
+            }
+        }
         if (dt > 0 && !over) {
             if (flying) {
                 fly(dt / 2);
@@ -241,8 +259,10 @@ public class SlingApp extends GameApp {
         }
 
         // Hills, grass and earth.
-        Draw.circle(g, 40, GROUND + 40, 80, 0xFF9BD37A);
-        Draw.circle(g, 170, GROUND + 60, 100, 0xFF86C86A);
+        for (int hill = 0; hill < Phone.W; hill += 300) {
+            Draw.circle(g, hill + 40, GROUND + 40, 80, 0xFF9BD37A);
+            Draw.circle(g, hill + 170, GROUND + 60, 100, 0xFF86C86A);
+        }
         Draw.rect(g, 0, GROUND, Phone.W, 7, 0xFF5FA843);
         Draw.rect(g, 0, GROUND + 7, Phone.W, Phone.H - GROUND - 7, 0xFF9A6B3F);
 

@@ -7,8 +7,10 @@ import net.minecraft.world.entity.player.Player;
 
 /** Who holds a phone, and who holds it at arm's length (a selfie, a video call): that decides how the arm is drawn. */
 public final class Selfie {
-    /** How far the front camera is from the eyes, in blocks; the arm with the phone reaches towards it. */
+    /** The spot the arm with the phone is aimed at, in blocks from the eyes. */
     public static final float DISTANCE = 1.6f;
+    /** Where the picture is taken from: where the phone is, at the end of the arm, so the face is near. */
+    public static final float CAMERA = 0.9f;
     private static boolean front;
     private static CameraType before = CameraType.FIRST_PERSON;
     private static Object owner;
@@ -16,7 +18,7 @@ public final class Selfie {
     private Selfie() {
     }
 
-    /** Our front camera is on: the game looks back at the player from arm's length. */
+    /** Our front camera is on: the game looks back at the player from the phone. */
     public static boolean local() {
         return front;
     }
@@ -50,6 +52,12 @@ public final class Selfie {
     public static boolean of(Player p) {
         Minecraft mc = Minecraft.getInstance();
         if (p == mc.player) return local() && Phone.INSTANCE.outAmount() > 0.5f;
-        return Messenger.phoneLook(p.getGameProfile().name()) >= 100;
+        return Messenger.phoneLook(p.getGameProfile().name()) % 200 >= 100;
+    }
+
+    /** A voice call with the phone at the ear: the arm of the phone's hand comes up to the head. */
+    public static boolean ear(Player p) {
+        if (p == Minecraft.getInstance().player) return Phone.INSTANCE.atEar();
+        return Messenger.phoneLook(p.getGameProfile().name()) >= 200;
     }
 }

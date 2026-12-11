@@ -5,8 +5,11 @@ import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.apps.App;
 import dev.vlads.uphone.apps.Apps;
+import dev.vlads.uphone.apps.CameraApp;
 import dev.vlads.uphone.apps.FolderApp;
 import dev.vlads.uphone.apps.MessagesApp;
+import dev.vlads.uphone.apps.PhotosApp;
+import dev.vlads.uphone.net.Calls;
 import dev.vlads.uphone.net.Messenger;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -32,13 +35,20 @@ import java.util.Locale;
  * while it is out. To tap it, the player switches to touch mode ({@link PhoneInputScreen}): the mouse becomes a
  * cursor and the movement keys still work.
  * <p>
- * The display is drawn in its own units ({@link #W} by {@link #H}) at a whole or half number of real pixels per
+ * The display is drawn in its own units ({@link #COL} by {@link #H}) at a whole or half number of real pixels per
  * unit, so the Minecraft font stays crisp.
  */
 public final class Phone {
-    public static final int W = 200, H = 434, STATUS = 28;
+    public static final int COL = 200, H = 434, STATUS = 28;
+    /**
+     * How wide the app on screen is laid out: {@link #COL} on an ordinary phone, the whole screen on the Duo (300
+     * on its cover, 600 open). Apps read it every frame and every tap; it is never to be kept in a constant.
+     */
+    public static int W = COL;
     public static final int GLASS = 0xFF0A0A0C;
-    private static final int ICON = 40, GRID_TOP = 46, ROW = 64, DOCK_Y = H - 84, DOCK_H = 66, COLS = 4, ROWS = 5;
+    private static final int ICON = 40, GRID_TOP = 46, ROW = 64, DOCK_Y = H - 84, DOCK_H = 66, COLS = 4, ROWS = 4;
+    /** Room the dock takes when it stands along an edge of the open Duo. */
+    private static final int DOCK_W = 56;
 
     public static final Phone INSTANCE = new Phone();
     /** Raised less than this (of the way to touching), the phone in first person is the solid 3D one. */
@@ -48,14 +58,26 @@ public final class Phone {
     private final Anim out = new Anim(0.32f, 0);
     /** 0 = held low, 1 = raised for touching. */
     private final Anim touch = new Anim(0.26f, 0);
+    /** 0 = in the hand, 1 = at the ear for a voice call. */
+    private final Anim ear = new Anim(0.3f, 0);
     private final Anim lock = new Anim(0.38f, 1);
+    /** A folding model: 0 = shut, 1 = open. */
+    private final Anim fold = new Anim(0.9f, 1, true);
+    /** The Duo is folded shut and used through the screen on its cover. */
+    private boolean closed;
+    /** The small screen on the lid of a shut clamshell. */
+    private final FlipCover cover = new FlipCover(this);
+    /** Where the button that opens or shuts the Duo is, in GUI units; null when it is not shown. */
+    private float[] foldButton;
+    /** The open Duo's screen is being laid out or drawn, as one wide screen. */
+    private boolean spread;
     private final Anim appAnim = new Anim(0.42f, 0, true);
     /** 0 = upright, 1 = on its side, for a full screen video. */
     private final Anim turn = new Anim(0.3f, 0, true);
     private App app;
-    private float[] appFrom = {W / 2f - 20, H / 2f - 20, ICON, ICON};
+    private float[] appFrom = {COL / 2f - 20, H / 2f - 20, ICON, ICON};
     private long takenOutAt;
-    private int page; // home screen page
+    private int page; // home screen page; -1 is the widgets, left of the first one
 
     // App switcher: the recently used apps as cards, opened by dragging up from the bottom edge and holding.
     private final Anim sw = new Anim(0.3f, 0);
@@ -107,7 +129,13 @@ public final class Phone {
      * smoothing of its own, and the body trails behind the display. The whole phone is then flat on the HUD.
      */
     public boolean solid() {
-        return held() && !Shaders.inUse();
+        return held() && !Shaders.inUse() && !(model == PhoneModel.FLIP && fold.value() < 0.999f)
+                && !(model == PhoneModel.DUO && fold.value() > 0.001f && fold.value() < 0.999f);
+    }
+
+    /** How far the app area (as wide as {@link #COL}) is in from each side of a screen. */
+    private int inset() {
+        return (model.screenW() - COL) / 2;
     }
 
     /** Held low in first person, where the game draws hands. */
@@ -129,18 +157,18 @@ public final class Phone {
         return body3d;
     }
 
-    /** The app in front asks for the whole display, and the phone is raised to be turned. */
+    /** The app in front asks for the whole display: the phone lies on its side, raised or only held. */
     private boolean sideways() {
         App a = app();
-        return a != null && a.landscape() && isOut() && touching() && !locked() && !switching() && appAnim.done()
-                && dev.vlads.uphone.net.Calls.state != dev.vlads.uphone.net.Calls.State.INCOMING;
+        return a != null && model != PhoneModel.DUO && a.landscape() && isOut() && !atEar() && !locked() && !switching() && appAnim.done()
+                && !dev.vlads.uphone.net.Calls.ringing();
     }
 
     /** The top left corner of the turned display, in the upright body's units. */
     private float[] turnedCorner() {
         float cx = model.bodyW() / 2f, cy = model.bodyH() / 2f;
-        float dx = model.side + W / 2f - cx, dy = model.top + H / 2f - cy;
-        return new float[]{cx + dy - H / 2f, cy - dx - W / 2f};
+        float dx = model.side + COL / 2f - cx, dy = model.top + H / 2f - cy;
+        return new float[]{cx + dy - H / 2f, cy - dx - COL / 2f};
     }
 
     public boolean touching() {
@@ -159,6 +187,9 @@ public final class Phone {
         takenOutAt = System.currentTimeMillis();
         // Locked only after lying in the pocket for the time chosen in Settings.
         if (takenOutAt - pocketedAt >= PhoneConfig.get().autoLock * 1000L) lock.set(1);
+        cover.reset();
+        fold.set(0); // a folding one opens as it comes out; a locked clamshell stays shut
+        if (!shut() && !(model == PhoneModel.DUO && closed)) fold.go(1);
         sound(SoundEvents.ARMOR_EQUIP_LEATHER.value(), 1.4f, 0.5f);
     }
 
@@ -166,6 +197,7 @@ public final class Phone {
         if (!isOut()) return;
         touch(false);
         out.go(0);
+        fold.go(0);
         sw.set(0);
         pocketedAt = System.currentTimeMillis();
         if (app != null) app.hidden();
@@ -191,6 +223,7 @@ public final class Phone {
         touch.go(0);
         mouseX = mouseY = Double.NaN;
         dragging = false;
+        cover.cancel();
         pressedIcon = null;
         if (app != null) app.unfocus();
     }
@@ -206,7 +239,8 @@ public final class Phone {
             recents.add(0, next);
         }
         sw.go(0);
-        appFrom = from != null ? from : new float[]{W / 2f - ICON / 2f, H / 2f - ICON / 2f, ICON, ICON};
+        appFrom = from != null ? from : new float[]{COL / 2f - ICON / 2f, H / 2f - ICON / 2f, ICON, ICON};
+        sizeApps(next, wide());
         app.open(this);
         appAnim.go(1);
         click();
@@ -237,13 +271,13 @@ public final class Phone {
     }
 
     private float cardSpacing() {
-        return W * CARD_SCALE + 12;
+        return COL * CARD_SCALE + 12;
     }
 
     /** The rectangle of card i in display units, with the switcher fully open. */
     private float[] cardRect(int i, float scroll) {
-        float cw = W * CARD_SCALE, ch = H * CARD_SCALE;
-        float cx = W / 2f - (i - scroll) * cardSpacing();
+        float cw = COL * CARD_SCALE, ch = H * CARD_SCALE;
+        float cx = COL / 2f - (i - scroll) * cardSpacing();
         return new float[]{cx - cw / 2, H * 0.47f - ch / 2, cw, ch};
     }
 
@@ -258,17 +292,17 @@ public final class Phone {
     private void drawSwitcher(GuiGraphicsExtractor g) {
         float v = sw.value();
         if (app != null && appAnim.target() > 0.5f) { // an app is growing out of its card: just the dimming fades
-            Draw.rect(g, 0, 0, W, H, Draw.withAlpha(0x000000, 0.55f * v));
+            Draw.rect(g, screenX() - chromeX(), 0, screenSpan(), H, Draw.withAlpha(0x000000, 0.55f * v));
             return;
         }
         if (Math.abs(swScroll - swTarget) > 0.001f && swCard < 0 && !dragging) swScroll += (swTarget - swScroll) * 0.25f;
-        Draw.rect(g, 0, 0, W, H, Draw.withAlpha(0x000000, 0.55f * v));
+        Draw.rect(g, screenX() - chromeX(), 0, screenSpan(), H, Draw.withAlpha(0x000000, 0.55f * v));
         float cs = Anim.lerp(1, CARD_SCALE, v);
-        float cw = W * cs, ch = H * cs, space = (W * CARD_SCALE + 12) * v;
+        float cw = COL * cs, ch = H * cs, space = (COL * CARD_SCALE + 12) * v;
         for (int i = 0; i < recents.size(); i++) {
             App ap = recents.get(i);
-            float cx = W / 2f - (i - swScroll) * space;
-            if (cx + cw / 2 < 0 || cx - cw / 2 > W) continue;
+            float cx = COL / 2f - (i - swScroll) * space;
+            if (cx + cw / 2 < screenX() - chromeX() || cx - cw / 2 > screenX() - chromeX() + screenSpan()) continue;
             float lift = i == dragCard ? Math.max(0, (float) (dragStartY - dragY)) : 0;
             float x = cx - cw / 2, y = H * Anim.lerp(0.5f, 0.47f, v) - ch / 2 - lift;
             Draw.roundRect(g, x, y, cw, ch, 14 * cs, ap.background());
@@ -278,7 +312,7 @@ public final class Phone {
             }
             if (v > 0.6f) Draw.centered(g, Draw.fit(ap.title(), cw), cx, y - 12, Draw.withAlpha(0xFFFFFF, (v - 0.6f) / 0.4f));
         }
-        if (recents.isEmpty()) Draw.centered(g, "—", W / 2f, H / 2f, 0xFFFFFFFF);
+        if (recents.isEmpty()) Draw.centered(g, "—", COL / 2f, H / 2f, 0xFFFFFFFF);
     }
 
     public void unlock() {
@@ -287,8 +321,80 @@ public final class Phone {
         sound(SoundEvents.UI_BUTTON_CLICK.value(), 2f, 0.15f);
     }
 
+    /** Opens the Duo into one wide screen, or shuts it to the screen on its cover. */
+    public void toggleFold() {
+        if (!isOut() || model != PhoneModel.DUO) return;
+        closed = !closed;
+        dragging = false;
+        pressedIcon = null;
+        fold.go(closed ? 0 : 1);
+        sound(SoundEvents.ARMOR_EQUIP_LEATHER.value(), 1.6f, 0.5f);
+    }
+
+    boolean onFoldButton(double gx, double gy) {
+        float[] b = foldButton;
+        return b != null && isOut() && Draw.inside(gx, gy, b[0], b[1], b[2], b[3]);
+    }
+
+    /** A clamshell that is locked is folded shut. */
+    boolean shut() {
+        return model == PhoneModel.FLIP && locked();
+    }
+
+    /** The Duo is fully open: one screen twice as wide. */
+    boolean wide() {
+        return model == PhoneModel.DUO && fold.value() >= 0.999f && ear.value() < 0.05f;
+    }
+
+    /** The lock key and the side button: darkens the screen (a clamshell folds), or wakes it. */
+    public void toggleLock() {
+        if (!isOut()) return;
+        if (locked()) {
+            unlock();
+            return;
+        }
+        if (app != null) {
+            app.unfocus();
+            Selfie.release(app); // the front camera does not stay on a dark screen
+        }
+        sw.set(0);
+        lock.go(1);
+        cover.reset();
+        click();
+    }
+
     public boolean locked() {
         return lock.target() > 0.5f;
+    }
+
+    /** The app is on screen. */
+    public boolean shows(App a) {
+        return a == app();
+    }
+
+    /** Sets {@link #W} for an app (a folder keeps to one column) on the Duo's cover or its open screen. */
+    private void sizeApps(App a, boolean open) {
+        spread = open && model == PhoneModel.DUO;
+        W = a != null && a.overlay() || model != PhoneModel.DUO ? COL : spread ? 2 * model.screenW() : model.screenW();
+    }
+
+    /** Left edge of the screen, in the units of the phone's one column. */
+    private float screenX() {
+        return -inset() - (spread ? model.screenW() : 0);
+    }
+
+    private float screenSpan() {
+        return spread ? 2 * model.screenW() : model.screenW();
+    }
+
+    /** Where the app's own x = 0 is. */
+    private float appX() {
+        return app != null && app.overlay() ? 0 : screenX();
+    }
+
+    /** Where the switcher, banners and the call card stand: in the middle of the screen. */
+    private float chromeX() {
+        return spread ? -inset() - COL / 2f : 0;
     }
 
     public App app() {
@@ -305,13 +411,55 @@ public final class Phone {
             }
             pocketedAt = 0; // left the world: locked when next taken out
         }
+        PhoneModel before = model;
         model = PhoneModel.values()[Math.floorMod(PhoneConfig.get().model, PhoneModel.values().length)];
+        if (dev.vlads.uphone.net.Shop.locked(model.item())) model = PhoneModel.UPHONE; // not paid for
+        if (model != before && isOut()) {
+            fold.set(0);
+            fold.go(model == PhoneModel.DUO && closed ? 0 : 1);
+        }
+        boolean heavy = !locked() && app() instanceof CameraApp || CameraApp.recording() || Calls.state == Calls.State.ACTIVE;
+        Battery.tick(mc, isOut(), heavy);
+        if (Battery.dead()) powerOff();
         if (app != null && appAnim.target() == 0 && appAnim.done()) app = null;
+        sizeApps(app, wide());
         if (app != null && isOut()) app.tick();
+        cover.tick();
+        if (model == PhoneModel.FLIP && isOut()) fold.go(locked() ? 0 : 1); // a clamshell is shut while locked
         if (touching() && !(mc.gui.screen() instanceof PhoneInputScreen)) {
             touch.go(0);
             if (app != null) app.unfocus();
         }
+        ear.go(isOut() && !touching() && !shut() && dev.vlads.uphone.net.Calls.inVoice() ? 1 : 0);
+    }
+
+    /** The battery ran out: whatever ran stops, and a call is dropped, as there is no screen to hang it up with. */
+    private void powerOff() {
+        if (app != null) {
+            app.hidden();
+            app = null;
+            appAnim.set(0);
+            Messenger.viewing = null;
+        }
+        sw.set(0);
+        dragging = false;
+        pressedIcon = null;
+        CameraApp.stopRecording();
+        Calls.end(); // an incoming one too: it could not be seen or answered
+    }
+
+    /** At the ear for a voice call: the display is off and the phone is turned in towards the head. */
+    public boolean atEar() {
+        return ear.target() > 0.5f;
+    }
+
+    /** How far the phone has turned on its side, 0 to 1. */
+    float turnAmount() {
+        return turn.value();
+    }
+
+    public float earAmount() {
+        return ear.value();
     }
 
     public void click() {
@@ -321,7 +469,7 @@ public final class Phone {
     /** A ringtone or a notification: as loud as chosen in Settings. */
     public static void alert(net.minecraft.sounds.SoundEvent event, float pitch, float volume) {
         float v = volume * PhoneConfig.get().ringVolume / 100f;
-        if (v > 0) sound(event, pitch, v);
+        if (v > 0 && !Quiet.holdsSound()) sound(event, pitch, v);
     }
 
     public static void sound(net.minecraft.sounds.SoundEvent event, float pitch, float volume) {
@@ -347,6 +495,9 @@ public final class Phone {
         return Math.min(windowW * 0.5f / model.bodyH(), windowH * 0.55f / model.bodyW());
     }
 
+    /** How big the shut Duo is next to the other phones. */
+    static final float DUO_SHUT = 0.8f;
+
     /** Works out where the phone is this frame, in GUI units. */
     private void layout(int gw, int gh) {
         Minecraft mc = Minecraft.getInstance();
@@ -359,10 +510,19 @@ public final class Phone {
         if (Math.abs(held - raw) > raw * 0.08f) held = raw;
         float turned = turn.value();
         float wide = pixelsFor(sidewaysPixels(gw * scale, realH));
-        float pixels = Anim.lerp(Anim.lerp(held, raised, t), wide, turned);
+        // On its side and only held it is a little bigger than held upright: it is there to be watched.
+        float pixels = Anim.lerp(Anim.lerp(held, raised, t), Anim.lerp(Math.min(wide, held * 1.4f), wide, t), turned);
+        // The shut Duo is short and wide, so it is drawn smaller; it grows to full size as it opens.
+        // Never below a pixel a unit because of that, where the size was not already under it.
+        if (model == PhoneModel.DUO) {
+            float small = pixels * Anim.lerp(DUO_SHUT, 1, fold.value() * (1 - ear.value()));
+            pixels = Math.max(small, Math.min(1, pixels));
+        }
         unit = pixels / scale;
         Draw.k = pixels;
-        float w = model.bodyW() * unit, h = bodyH * unit;
+        // The half of the Duo that opens out to the left of the shut phone.
+        float extra = model == PhoneModel.DUO ? model.screenW() * unit * fold.value() * (1 - ear.value()) : 0;
+        float w = model.bodyW() * unit + extra, h = bodyH * unit;
 
         // In the off hand: the left side, so the sword stays in view on the right. Mirrored for left-handed players.
         boolean rightHand = phoneInRightHand();
@@ -372,23 +532,33 @@ public final class Phone {
             raisedX = gw - w - raisedX;
         }
         float heldY = gh - h - gh * 0.13f, raisedY = (gh - h) / 2f;
+        // The open Duo is raised to the middle, as if held with both hands.
+        if (model == PhoneModel.DUO) raisedX = Anim.lerp(raisedX, (gw - w) / 2, fold.value());
         ox = Anim.lerp(heldX, raisedX, t);
         float y = Anim.lerp(heldY, raisedY, t);
 
         // Walking sway while held low, like a hand moving with the steps.
         LocalPlayer p = mc.player;
+        float swayX = 0, swayY = 0;
         if (p != null && t < 1) {
             float speed = (float) Math.min(1, p.getDeltaMovement().horizontalDistance() * 6);
             float phase = p.moveDist * (float) Math.PI;
             float sway = (float) Math.abs(Math.cos(phase)) * 5 * speed * (1 - t);
-            ox += (float) Math.sin(phase) * 3 * speed * (1 - t);
-            y += sway;
+            swayX = (float) Math.sin(phase) * 3 * speed * (1 - t);
+            swayY = sway;
         }
         // On its side the phone stays in the same hand: low on that side, its long edge towards the middle.
         float sideX = gw * 0.12f + bodyH * unit / 2;
         if (rightHand) sideX = gw - sideX;
         ox = Anim.lerp(ox, sideX - w / 2, turned);
         y = Anim.lerp(y, gh - gh * 0.14f - model.bodyW() * unit / 2 - h / 2, turned);
+        ox += swayX;
+        y += swayY;
+        float e = ear.value();
+        float earX = (rightHand ? gw * 0.7f : gw * 0.3f) - w / 2, earY = gh * 0.36f - h / 2;
+        ox = Anim.lerp(ox, earX, e);
+        y = Anim.lerp(y, earY, e);
+        ox += extra; // ox is where the shut phone's body is
         oy = Anim.lerp(gh + 8, y, out.value());
     }
 
@@ -404,6 +574,8 @@ public final class Phone {
         float turned = turn.value();
         float x = Anim.lerp(r[0] + r[2] * (right ? 0.6f : 0.4f), r[0] + r[2] / 2 + r[3] * (right ? 0.3f : -0.3f), turned);
         float y = Anim.lerp(r[1] + r[3] * 0.92f, r[1] + r[3] / 2 + r[2] * 0.42f, turned);
+        // The hand holds the outer half.
+        if (model == PhoneModel.DUO && !right) x -= model.screenW() * unit * fold.value() * (1 - ear.value());
         return new float[]{x, y};
     }
 
@@ -429,7 +601,7 @@ public final class Phone {
 
     /** GUI coordinates to display units. */
     double lx(double mx) {
-        return (mx - ox) / unit - (sideways() ? turnedCorner()[0] : model.side);
+        return (mx - ox) / unit - (sideways() ? turnedCorner()[0] : model.side + inset());
     }
 
     double ly(double my) {
@@ -441,7 +613,10 @@ public final class Phone {
         if (sideways()) {
             return Math.abs(x - model.bodyW() / 2f) <= model.bodyH() / 2f && Math.abs(y - model.bodyH() / 2f) <= model.bodyW() / 2f;
         }
-        return x >= 0 && x < model.bodyW() && y >= 0 && y < model.bodyH();
+        if (shut()) return cover.contains(x, y - model.bodyH() / 2f);
+        float from = wide() ? -model.screenW() : 0;
+        float button = y > model.bodyH() * 0.25f && y < model.bodyH() * 0.4f ? 6 : 0; // the side button sticks out
+        return x >= from && x < model.bodyW() + button && y >= 0 && y < model.bodyH();
     }
 
     // ---- drawing ----
@@ -490,6 +665,7 @@ public final class Phone {
             Draw.k = k0;
             return;
         }
+        sizeApps(app, wide());
         double mx = touching() ? mouseX : -1, my = touching() ? mouseY : -1;
 
         Matrix3x2fStack pose = g.pose();
@@ -504,60 +680,296 @@ public final class Phone {
 
         int color = PhoneModel.COLORS[Math.floorMod(PhoneConfig.get().color, PhoneModel.COLORS.length)];
         PhoneStyle style = PhoneStyle.own();
-        if (!body3d) {
-            model.drawBody(g, color, style);
-            model.drawCharm(g, style, phoneInRightHand());
-        }
-
-        pose.translate(model.side, model.top);
-        if (turn.value() > 0.01f) {
-            // Scissor boxes cannot turn with the phone, so the display is plain black while it turns.
-            Draw.rect(g, 0, 0, W, H, 0xFF000000);
+        float open = turn.value() > 0.01f ? 1 : fold.value();
+        if (model == PhoneModel.FLIP && open < 0.999f) {
+            drawClam(g, mx, my, color, style, open);
+        } else if (model == PhoneModel.DUO && open > 0.001f && open < 0.999f) {
+            drawUnfolding(g, color, style, open);
+        } else if (wide() && turn.value() <= 0.01f) {
+            drawOpen(g, mx, my, color, style);
         } else {
-            g.enableScissor(0, 0, W, H);
-            drawDisplay(g, mx, my);
-            g.disableScissor();
+            drawPhone(g, mx, my, color, style);
         }
-        float[] body = {-model.side, -model.top, model.bodyW(), model.bodyH(), model.frameR - 2.2f};
-        Draw.cornerMask(g, 0, 0, W, H, model.screenR, GLASS, body);
         pose.popMatrix();
 
         if (landscape) {
             float[] corner = turnedCorner();
             pose.translate(corner[0], corner[1]);
-            g.enableScissor(0, 0, H, W);
-            app().renderLandscape(g, mx, my, H, W);
+            g.enableScissor(0, 0, H, COL);
+            app().renderLandscape(g, mx, my, H, COL);
             g.disableScissor();
             float[] turnedBody = {model.bodyW() / 2f - model.bodyH() / 2f - corner[0], model.bodyH() / 2f - model.bodyW() / 2f - corner[1],
                     model.bodyH(), model.bodyW(), model.frameR - 2.2f};
-            Draw.cornerMask(g, 0, 0, H, W, model.screenR, GLASS, turnedBody);
+            Draw.cornerMask(g, 0, 0, H, COL, model.screenR, GLASS, turnedBody);
         }
         pose.popMatrix();
+        sizeApps(app, wide()); // the unfolding animation lays out both ways
+        drawFoldButton(g);
         Draw.k = k0;
     }
 
-    private void drawDisplay(GuiGraphicsExtractor g, double mx, double my) {
-        Identifier wall = Wallpapers.current(false);
+    /** Under the raised Duo: a button that opens or shuts it. */
+    private void drawFoldButton(GuiGraphicsExtractor g) {
+        foldButton = null;
+        if (model != PhoneModel.DUO || !touching()) return;
+        String text = I18n.get(closed ? "uphone.duo.unfold" : "uphone.duo.fold",
+                UPhone.foldKey.getTranslatedKeyMessage().getString());
+        float extra = model.screenW() * unit * fold.value() * (1 - ear.value());
+        float w = Draw.font().width(text) + 16, h = 16;
+        float x = ox - extra + (model.bodyW() * unit + extra - w) / 2;
+        float y = Math.min(g.guiHeight() - h - 2, oy + model.bodyH() * unit + 4);
+        Draw.k = Minecraft.getInstance().getWindow().getGuiScale();
+        Draw.roundRect(g, x, y, w, h, 8, 0xB0000000);
+        Draw.centered(g, text, x + w / 2, y + 4, 0xFFFFFFFF);
+        foldButton = new float[]{x, y, w, h};
+    }
+
+    /** The body (unless the world draws it) and what the screen shows, at the body's top left corner. */
+    private void drawPhone(GuiGraphicsExtractor g, double mx, double my, int color, PhoneStyle style) {
+        Matrix3x2fStack pose = g.pose();
+        pose.pushMatrix();
+        if (!body3d) {
+            model.drawBody(g, color, style);
+            model.drawCharm(g, style, phoneInRightHand());
+        }
+        int in = inset();
+        pose.translate(model.side + in, model.top);
+        if (turn.value() > 0.01f) {
+            // Scissor boxes cannot turn with the phone, so the display is plain black while it turns.
+            Draw.rect(g, 0, 0, COL, H, 0xFF000000);
+        } else if (!atEar() && ear.value() < 0.05f) { // not before it has turned back from the ear
+            g.enableScissor(-in, 0, COL + in, H);
+            drawDisplay(g, mx, my);
+            g.disableScissor();
+        }
+        float[] body = {-model.side - in, -model.top, model.bodyW(), model.bodyH(), model.frameR - 2.2f};
+        Draw.cornerMask(g, -in, 0, model.screenW(), H, model.screenR, GLASS, body);
+        pose.popMatrix();
+    }
+
+    /** The clamshell opening: the lower half lies still and the lid swings up from over it. */
+    private void drawClam(GuiGraphicsExtractor g, double mx, double my, int color, PhoneStyle style, float f) {
+        int bw = model.bodyW(), bh = model.bodyH();
+        int mid = bh / 2;
+        float up = (float) -Math.cos(Math.PI * f); // -1: folded over the lower half, 1: upright
+        g.enableScissor(-8, mid, bw + 8, bh + 8);
+        drawPhone(g, mx, my, color, style);
+        g.disableScissor();
+        if (Math.abs(up) < 0.03f) return;
+        Matrix3x2fStack pose = g.pose();
+        pose.pushMatrix();
+        pose.translate(0, mid);
+        pose.scale(1, Math.abs(up));
+        if (up < 0) {
+            model.drawLid(g, color, mid);
+            boolean still = f <= 0.001f; // nothing lights up under the mouse while the lid moves
+            cover.draw(g, still ? mx : -1, still ? my : -1);
+            model.drawLidLenses(g, color);
+        } else {
+            pose.translate(0, -mid);
+            g.enableScissor(-8, -8, bw + 8, mid);
+            drawPhone(g, mx, my, color, style);
+            g.disableScissor();
+        }
+        pose.popMatrix();
+    }
+
+    /** The Duo opening like a book: the cover swings left from over one half and shows the other. */
+    private void drawUnfolding(GuiGraphicsExtractor g, int color, PhoneStyle style, float f) {
+        int bw = model.bodyW(), bh = model.bodyH(), hinge = model.side;
+        float w = (float) -Math.cos(Math.PI * f); // -1: shut, 1: laid open
+        sizeApps(app, true);
+        g.enableScissor(hinge, -8, bw + 8, bh + 8);
+        drawOpen(g, -1, -1, color, style);
+        g.disableScissor();
+        if (Math.abs(w) < 0.03f) return;
+        Matrix3x2fStack pose = g.pose();
+        pose.pushMatrix();
+        pose.translate(hinge, 0);
+        pose.scale(Math.abs(w), 1);
+        pose.translate(-hinge, 0);
+        if (w < 0) {
+            sizeApps(app, false);
+            drawPhone(g, -1, -1, color, style);
+        } else {
+            g.enableScissor(-model.screenW() - 8, -8, hinge, bh + 8);
+            drawOpen(g, -1, -1, color, style);
+            g.disableScissor();
+        }
+        pose.popMatrix();
+    }
+
+    /** The open Duo: one screen across the whole body, which an app fills from edge to edge. */
+    private void drawOpen(GuiGraphicsExtractor g, double mx, double my, int color, PhoneStyle style) {
+        Matrix3x2fStack pose = g.pose();
+        int in = inset(), sw = model.screenW();
+        float x = screenX(), span = screenSpan(), seam = -in;
+        pose.pushMatrix();
+        if (!body3d) {
+            model.drawOpen(g, color, style);
+            pose.pushMatrix();
+            if (!phoneInRightHand()) pose.translate(-sw, 0); // the charm hangs from the outer edge
+            model.drawCharm(g, style, phoneInRightHand());
+            pose.popMatrix();
+        }
+        pose.translate(model.side + in, model.top);
+        g.enableScissor((int) x, 0, (int) (x + span), H);
+        if (Battery.dead()) {
+            Battery.drawEmpty(g, x, 0, span, H);
+        } else {
+            float l = lock.value(), a = appAnim.value();
+            boolean full = app != null && !app.overlay() && a >= 1 && sw() <= 0.01f; // an app covers everything
+            if (l < 1) {
+                if (!full) wallpaper(g, Wallpapers.current(false), x, 0, span, H);
+                drawContent(g, mx, my, 1, true);
+                // The crease of the fold.
+                Draw.rect(g, seam - 6, 0, 12, H, 0x0C000000);
+                Draw.rect(g, seam - 2, 0, 4, H, 0x12000000);
+            }
+            if (l > 0) drawLock(g, Wallpapers.current(true), l, x, span);
+
+            boolean inApp = l <= 0.5f && app != null && !app.overlay() && a >= 0.5f;
+            boolean white = !inApp || app.dark();
+            int ink = white ? 0xFFFFFFFF : 0xFF111111;
+            drawOpenStatus(g, ink, inApp);
+            pose.pushMatrix();
+            pose.translate(chromeX(), 0);
+            drawNotices(g);
+            pose.popMatrix();
+            homeBar(g, seam, ink);
+        }
+        g.disableScissor();
+        float[] body = {x - model.side, -model.top, model.bodyW() + sw, model.bodyH(), model.frameR - 2.2f};
+        Draw.cornerMask(g, x, 0, span, H, model.screenR, GLASS, body);
+        pose.popMatrix();
+    }
+
+    /** How far the app switcher is open. */
+    private float sw() {
+        return sw.value();
+    }
+
+    private static void homeBar(GuiGraphicsExtractor g, float cx, int color) {
+        Draw.roundRect(g, cx - 32, H - 8, 64, 3, 1.5f, color);
+    }
+
+    /** The picture's middle, cut to the box's shape. */
+    private static void wallpaper(GuiGraphicsExtractor g, Identifier tex, float x, float y, float w, float h) {
+        float want = w / h;
+        int tw = Wallpapers.W, th = Wallpapers.H, rw = tw, rh = Math.round(tw / want);
+        if (rh > th) {
+            rh = th;
+            rw = Math.min(tw, Math.round(th * want));
+        }
+        Draw.region(g, tex, x, y, w, h, (tw - rw) / 2, (th - rh) / 2, rw, rh, tw, th, 0xFFFFFFFF);
+    }
+
+    /** The big picture card that fills the left half while nothing is open. */
+    private float[] widgetRect() {
+        int in = inset();
+        return new float[]{-in - model.screenW() + 18, 40, model.screenW() - 36, H - 152};
+    }
+
+    /** The clock and the battery under the picture card. */
+    private Widgets.Card[] smallWidgets() {
+        float[] r = widgetRect();
+        float y = r[1] + r[3] + 8, half = (r[2] - 8) / 2;
+        return new Widgets.Card[]{new Widgets.Card(Apps.CLOCK, new float[]{r[0], y, half, 66}),
+                new Widgets.Card(Apps.SETTINGS, new float[]{r[0] + half + 8, y, half, 66})};
+    }
+
+    private void drawWidgets(GuiGraphicsExtractor g, double mx, double my) {
+        float[] r = widgetRect();
+        boolean hover = lock.value() == 0 && Draw.inside(mx, my, r[0], r[1], r[2], r[3]);
+        Draw.roundRect(g, r[0], r[1], r[2], r[3], 20, 0x66101018);
+        boolean picture = ((PhotosApp) Apps.PHOTOS).widget(g, r[0], r[1], r[2], r[3], 20);
+        String date = DateTimeFormatter.ofPattern("d MMMM", locale()).format(LocalDateTime.now());
+        if (!picture) { // no photos yet: the app's own picture stands there
+            Draw.image(g, Apps.PHOTOS.icon(), r[0] + r[2] / 2 - 32, r[1] + r[3] / 2 - 48, 64, 64, 96, 96);
+            Draw.centered(g, Draw.fit(I18n.get("uphone.msg.no_photos"), r[2] - 24), r[0] + r[2] / 2, r[1] + r[3] / 2 + 28, 0xCCFFFFFF);
+        } else {
+            Draw.roundRect(g, r[0] + 8, r[1] + r[3] - 42, r[2] - 16, 34, 12, 0x88000000);
+        }
+        Draw.text(g, Draw.fit(I18n.get("uphone.duo.today"), r[2] - 36), r[0] + 18, r[1] + r[3] - 36, 0xFFFFFFFF);
+        Draw.text(g, date, r[0] + 18, r[1] + r[3] - 22, 0xCCFFFFFF);
+        if (hover) Draw.roundRect(g, r[0], r[1], r[2], r[3], 20, 0x18FFFFFF);
+        Widgets.draw(g, mx, my, smallWidgets(), lock.value() == 0);
+    }
+
+    /** The home screen and what is open over it. */
+    private void drawContent(GuiGraphicsExtractor g, double mx, double my, int dock, boolean widgets) {
         float a = appAnim.value();
         float l = lock.value();
         boolean over = app != null && app.overlay();
-        // Nothing is drawn under a fully open app, so nothing can show through it.
-        if (a < 1 || app == null || over || l > 0 || sw.value() > 0.01f) Draw.image(g, wall, 0, 0, W, H, 300, 650);
         // Under a folder the home screen stays as it is.
-        if (l < 1 && (a < 1 || over)) drawHome(g, over ? -1 : mx, over ? -1 : my, over ? 0 : a);
+        if (l < 1 && (a < 1 || over)) {
+            if (widgets) drawWidgets(g, over ? -1 : mx, over ? -1 : my);
+            drawHome(g, over ? -1 : mx, over ? -1 : my, over ? 0 : a, dock);
+        }
         if (a > 0 && app != null) {
-            if (app instanceof FolderApp folder) drawFolder(g, folder, wall, mx, my, a);
+            if (app instanceof FolderApp folder) drawFolder(g, folder, Wallpapers.current(false), mx, my, a, dock);
             else drawApp(g, mx, my, a);
         }
-        if (sw.value() > 0.01f) drawSwitcher(g);
-        if (l > 0) drawLock(g, Wallpapers.current(true), l);
+        if (sw.value() > 0.01f) {
+            g.pose().pushMatrix();
+            g.pose().translate(chromeX(), 0);
+            drawSwitcher(g);
+            g.pose().popMatrix();
+        }
+    }
+
+    /** A message banner and the call overlay, over everything. */
+    private void drawNotices(GuiGraphicsExtractor g) {
+        boolean bannerHidden = app() instanceof MessagesApp && Messenger.viewing != null && Messenger.viewing.equals(Banner.chatId());
+        if (!bannerHidden) Banner.draw(g, 8, 32, COL - 16);
+        dev.vlads.uphone.apps.CallOverlay.draw(g, this);
+    }
+
+    /** A screen as wide as the phone's body: an ordinary phone or the Duo's cover. */
+    private void drawDisplay(GuiGraphicsExtractor g, double mx, double my) {
+        float a = appAnim.value();
+        float l = lock.value();
+        int in = inset();
+        if (Battery.dead()) { // nothing but that
+            Battery.drawEmpty(g, -in, 0, model.screenW(), H);
+            return;
+        }
+        // Nothing is drawn under a fully open app, so nothing can show through it.
+        if (a < 1 || app == null || app.overlay() || l > 0 || sw.value() > 0.01f) {
+            wallpaper(g, Wallpapers.current(false), -in, 0, model.screenW(), H);
+        }
+        drawContent(g, mx, my, 0, false);
+        if (l > 0) drawLock(g, Wallpapers.current(true), l, -in, model.screenW());
 
         boolean white = l > 0.5f || a < 0.5f || app == null || app.dark();
         drawStatusBar(g, white);
-        boolean bannerHidden = app() instanceof MessagesApp && Messenger.viewing != null && Messenger.viewing.equals(Banner.chatId());
-        if (!bannerHidden) Banner.draw(g, 8, 32, W - 16);
-        dev.vlads.uphone.apps.CallOverlay.draw(g, this);
-        Draw.roundRect(g, W / 2f - 32, H - 8, 64, 3, 1.5f, white ? 0xFFFFFFFF : 0xFF111111);
+        drawNotices(g);
+        int bar = white ? 0xFFFFFFFF : 0xFF111111;
+        if (model.android()) drawNav(g, bar);
+        else homeBar(g, COL / 2f, bar);
+    }
+
+    /** Android's three buttons: back, home, recent apps. */
+    private static void drawNav(GuiGraphicsExtractor g, int color) {
+        float y = H - 11;
+        for (int i = 0; i < 8; i++) Draw.rect(g, COL * 0.25f - 4 + i, y - (i + 1) / 2f, 1, i + 1, color);
+        Draw.circle(g, COL / 2f, y, 4.5f, color);
+        Draw.roundRect(g, COL * 0.75f - 4, y - 4, 8, 8, 1.5f, color);
+    }
+
+    private void navTap(double x) {
+        if (x > COL * 0.625) {
+            openSwitcher();
+            return;
+        }
+        if (x < COL * 0.375) {
+            if (app() != null) goHome();
+        } else if (app() != null) {
+            toHome();
+        } else {
+            page = 0;
+        }
+        click();
     }
 
     /** A small hint how to touch the phone, shown for a few seconds after it is taken out. */
@@ -576,38 +988,76 @@ public final class Phone {
 
     private void drawStatusBar(GuiGraphicsExtractor g, boolean white) {
         int color = white ? 0xFFFFFFFF : 0xFF000000;
-        Draw.text(g, clock(), 22, 11, color);
-        if (PhoneConfig.get().silent) bellOff(g, 26 + Draw.font().width(clock()), 14.5f, color);
+        if (model.android()) {
+            Draw.text(g, clock(), 14, 11, color);
+            if (PhoneConfig.get().silent) bellOff(g, 18 + Draw.font().width(clock()), 14.5f, color);
+            model.drawCutout(g);
+            for (int i = 0; i < 9; i++) Draw.rect(g, COL - 36 + i, 19 - i, 1, i + 1, color); // signal
+            Battery.upright(g, COL - 23, 9, color);
+            return;
+        }
+        int in = inset();
+        Draw.text(g, clock(), 22 - in, 11, color);
+        if (PhoneConfig.get().silent) bellOff(g, 26 - in + Draw.font().width(clock()), 14.5f, color);
+        Matrix3x2fStack pose = g.pose();
+        pose.pushMatrix();
+        pose.translate(-in, 0);
         model.drawCutout(g);
-        float sx = W - 66;
+        pose.popMatrix();
+        // A camera in the corner pushes the signal and the battery in.
+        float right = COL + in - (model.cutout == PhoneModel.Cutout.CORNER ? 20 : 0);
+        signal(g, right - 66, 19.5f, color);
+        Battery.icon(g, right - 44, 10, color);
+    }
+
+    private static void signal(GuiGraphicsExtractor g, float x, float bottom, int color) {
         for (int i = 0; i < 4; i++) {
             float bh = 3 + i * 2;
-            Draw.roundRect(g, sx + i * 4, 19.5f - bh, 3, bh, 0.8f, color);
+            Draw.roundRect(g, x + i * 4, bottom - bh, 3, bh, 0.8f, color);
         }
-        float bx = W - 44;
-        Draw.roundRect(g, bx, 10, 22, 10, 3, Draw.fade(color, 0.45f));
-        Draw.roundRect(g, bx + 1.5f, 11.5f, 16, 7, 1.8f, color);
-        Draw.roundRect(g, bx + 22.5f, 13, 1.5f, 4, 0.7f, Draw.fade(color, 0.45f));
+    }
+
+    /** The open Duo has no camera in the way: the time stands in the top right corner, the rest under it. */
+    private void drawOpenStatus(GuiGraphicsExtractor g, int color, boolean row) {
+        if (row) {
+            float right = COL + inset();
+            Draw.right(g, clock(), right - 60, 9, color);
+            if (PhoneConfig.get().silent) bellOff(g, right - 74 - Draw.font().width(clock()), 12.5f, color);
+            signal(g, right - 54, 17.5f, color);
+            Battery.icon(g, right - 33, 8, color);
+            return;
+        }
+        float cx = COL + inset() - 27;
+        Draw.centered(g, clock(), cx, 12, color);
+        if (PhoneConfig.get().silent) bellOff(g, cx - Draw.font().width(clock()) / 2f - 14, 15.5f, color);
+        signal(g, cx - 14, 33, color);
+        Battery.icon(g, cx + 3, 23.5f, color);
     }
 
     /** A struck-through bell: silent mode. */
-    private static void bellOff(GuiGraphicsExtractor g, float x, float cy, int color) {
+    static void bellOff(GuiGraphicsExtractor g, float x, float cy, int color) {
         Draw.roundRect(g, x + 1, cy - 4, 6, 7, 3, color);
         Draw.rect(g, x, cy + 2, 8, 1.2f, color);
         Draw.circle(g, x + 4, cy + 4.5f, 1.2f, color);
         for (int i = 0; i < 9; i++) Draw.rect(g, x + i, cy - 5 + i, 1.3f, 1.3f, 0xFFFF3B30);
     }
 
-    private void drawLock(GuiGraphicsExtractor g, Identifier wall, float l) {
+    /** @param x left edge of the screen it covers, w that screen's width: the open Duo's is the whole of both halves */
+    private void drawLock(GuiGraphicsExtractor g, Identifier wall, float l, float x, float w) {
         Matrix3x2fStack pose = g.pose();
         pose.pushMatrix();
         pose.translate(0, -(1 - l) * H);
-        Draw.image(g, wall, 0, 0, W, H, 300, 650);
-        Draw.rect(g, 0, 0, W, H, 0x22000000);
+        wallpaper(g, wall, x, 0, w, H);
+        Draw.rect(g, x, 0, w, H, 0x22000000);
+        if (model.android()) {
+            drawAndroidLock(g);
+            pose.popMatrix();
+            return;
+        }
 
         // Padlock that opens when the face is recognised.
         boolean opening = !locked();
-        float lx = W / 2f;
+        float lx = x + w / 2;
         Draw.roundRect(g, lx - 7, 40, 14, 11, 3, 0xFFFFFFFF);
         Draw.roundRect(g, lx - 5, opening ? 30 : 33, 10, 10, 5, 0xFFFFFFFF);
         Draw.roundRect(g, lx - 3, opening ? 32 : 35, 6, 8, 3, 0xFF3A3A60);
@@ -616,36 +1066,87 @@ public final class Phone {
         LocalDateTime now = LocalDateTime.now();
         String date = DateTimeFormatter.ofPattern("EEEE, d MMMM", locale()).format(now);
         date = Character.toUpperCase(date.charAt(0)) + date.substring(1);
-        Draw.centered(g, date, W / 2f, 62, 0xEEFFFFFF);
-        Draw.centered(g, clock(), W / 2f, 76, 5, 0xFFFFFFFF);
+        Draw.centered(g, date, lx, 62, 0xEEFFFFFF);
+        Draw.centered(g, clock(), lx, 76, 5, 0xFFFFFFFF);
 
         int unread = Messenger.unreadTotal();
         if (unread > 0) {
             float cy = 190;
-            Draw.roundRect(g, 12, cy, W - 24, 46, 14, 0x55FFFFFF);
-            Draw.image(g, Apps.MESSAGES.icon(), 22, cy + 9, 28, 28, 96, 96);
-            Draw.text(g, Apps.MESSAGES.title(), 58, cy + 11, 0xFFFFFFFF);
-            Draw.text(g, Draw.fit(I18n.get("uphone.lock.unread", unread), W - 82), 58, cy + 25, 0xDDFFFFFF);
+            float card = lx - COL / 2f + 12;
+            Draw.roundRect(g, card, cy, COL - 24, 46, 14, 0x55FFFFFF);
+            Draw.image(g, Apps.MESSAGES.icon(), card + 10, cy + 9, 28, 28, 96, 96);
+            Draw.text(g, Apps.MESSAGES.title(), card + 46, cy + 11, 0xFFFFFFFF);
+            Draw.text(g, Draw.fit(I18n.get("uphone.lock.unread", unread), COL - 82), card + 46, cy + 25, 0xDDFFFFFF);
         }
-        Draw.circle(g, 40, H - 52, 18, 0x55000000);
-        Draw.circle(g, W - 40, H - 52, 18, 0x55000000);
-        Draw.roundRect(g, 37, H - 62, 6, 14, 2, 0xFFFFFFFF);
-        Draw.roundRect(g, W - 49, H - 57, 18, 12, 3, 0xFFFFFFFF);
-        Draw.circle(g, W - 40, H - 51, 3.5f, 0xFF333333);
-        Draw.centered(g, Draw.fit(I18n.get("uphone.lock.tap"), W - 16), W / 2f, H - 26, 0xCCFFFFFF);
+        // The torch and the camera: in the two corners, or one over the other on the open Duo's wide screen.
+        boolean broad = w > model.screenW();
+        float camX = x + w - 40, torchX = broad ? camX : x + 40, torchY = broad ? H - 96 : H - 52;
+        Draw.circle(g, torchX, torchY, 18, 0x55000000);
+        Draw.circle(g, camX, H - 52, 18, 0x55000000);
+        Draw.roundRect(g, torchX - 3, torchY - 10, 6, 14, 2, 0xFFFFFFFF);
+        Draw.roundRect(g, camX - 9, H - 57, 18, 12, 3, 0xFFFFFFFF);
+        Draw.circle(g, camX, H - 51, 3.5f, 0xFF333333);
+        Draw.centered(g, Draw.fit(I18n.get("uphone.lock.tap"), COL - 16), lx, H - 26, 0xCCFFFFFF);
         pose.popMatrix();
+    }
+
+    /** A big clock in two lines and a fingerprint to touch. */
+    private void drawAndroidLock(GuiGraphicsExtractor g) {
+        LocalDateTime now = LocalDateTime.now();
+        String date = DateTimeFormatter.ofPattern("EEE, d MMMM", locale()).format(now);
+        Draw.centered(g, Character.toUpperCase(date.charAt(0)) + date.substring(1), COL / 2f, 40, 0xEEFFFFFF);
+        Draw.centered(g, String.format("%02d", now.getHour()), COL / 2f, 60, 7, 0xFFFFFFFF);
+        Draw.centered(g, String.format("%02d", now.getMinute()), COL / 2f, 122, 7, 0xFFFFFFFF);
+
+        int unread = Messenger.unreadTotal();
+        if (unread > 0) {
+            float cy = 200;
+            Draw.roundRect(g, 12, cy, COL - 24, 46, 22, 0x66000000);
+            PhoneModel.picture(g, Apps.MESSAGES.icon(), 22, cy + 9, 28, 28, 14, 0, 0, 1, 1);
+            Draw.text(g, Apps.MESSAGES.title(), 58, cy + 11, 0xFFFFFFFF);
+            Draw.text(g, Draw.fit(I18n.get("uphone.lock.unread", unread), COL - 82), 58, cy + 25, 0xDDFFFFFF);
+        }
+        float x = COL / 2f, y = H - 76;
+        Draw.circle(g, x, y, 18, 0x77000000);
+        for (int r = 11; r > 2; r -= 4) {
+            Draw.circle(g, x, y, r, 0xFFFFFFFF);
+            Draw.circle(g, x, y, r - 1.5f, 0xFF3A3A60);
+        }
+        Draw.centered(g, Draw.fit(I18n.get("uphone.lock.tap"), COL - 16), COL / 2f, H - 40, 0xCCFFFFFF);
+        drawNav(g, 0xFFFFFFFF);
+    }
+
+    /** Android cuts every app's picture to a circle. */
+    private void icon(GuiGraphicsExtractor g, App ap, float x, float y, int tint) {
+        if (!model.android()) {
+            Draw.image(g, ap.icon(), x, y, ICON, ICON, ap.iconSize(), ap.iconSize(), tint);
+            return;
+        }
+        PhoneModel.picture(g, ap.icon(), x, y, ICON, ICON, ICON / 2f, 0, 0, 1, 1);
+        if (tint != 0xFFFFFFFF) Draw.circle(g, x + ICON / 2f, y + ICON / 2f, ICON / 2f, 0x30000000);
     }
 
     private int pages() {
         return Math.max(1, (Apps.grid().size() + COLS * ROWS - 1) / (COLS * ROWS));
     }
 
-    private void drawHome(GuiGraphicsExtractor g, double mx, double my, float a) {
+    /** The widgets page stands left of the first one, except on the open Duo, which has its widgets beside it. */
+    private int firstPage() {
+        return wide() ? 0 : -1;
+    }
+
+    /** Turns the home screen by so many pages, as far as there are any. */
+    private void turnPage(int by) {
+        page = Math.max(firstPage(), Math.min(pages() - 1, Math.max(firstPage(), page) + by));
+    }
+
+    /** @param dock 0: along the bottom; 1 or -1: down the right or left edge, as on the open Duo */
+    private void drawHome(GuiGraphicsExtractor g, double mx, double my, float a, int dock) {
         Matrix3x2fStack pose = g.pose();
         pose.pushMatrix();
         float s = Anim.lerp(1, 0.92f, lock.value()) * Anim.lerp(1, 1.18f, a);
         // The home screen swells away from the icon that is opening, like the app is coming out of it.
-        float px = a > 0 ? Anim.lerp(W / 2f, appFrom[0] + appFrom[2] / 2, 0.8f) : W / 2f;
+        float px = a > 0 ? Anim.lerp(COL / 2f, appFrom[0] + appFrom[2] / 2, 0.8f) : COL / 2f;
         float py = a > 0 ? Anim.lerp(H / 2f, appFrom[1] + appFrom[3] / 2, 0.8f) : H / 2f;
         pose.translate(px, py);
         pose.scale(s, s);
@@ -655,47 +1156,57 @@ public final class Phone {
         boolean live = lock.value() == 0 && a == 0;
 
         page = Math.min(page, pages() - 1);
+        int lowest = dock == 0 ? -1 : 0, shown = Math.max(lowest, page);
         List<App> grid = Apps.grid();
         int per = COLS * ROWS;
-        for (int i = page * per; i < Math.min(grid.size(), (page + 1) * per); i++) {
-            float[] r = gridRect(i - page * per);
+        if (shown < 0) Widgets.drawPage(g, mx, my, -inset(), model.screenW(), live);
+        for (int i = Math.max(0, shown * per); i < Math.min(grid.size(), (shown + 1) * per); i++) {
+            float[] r = gridRect(i - shown * per, dock);
             App ap = grid.get(i);
             boolean hover = live && Draw.inside(mx, my, r[0], r[1], r[2], r[3]);
             int tint = hover ? 0xFFDDDDDD : 0xFFFFFFFF;
-            if (!ap.drawIcon(g, r[0], r[1], ICON, tint)) Draw.image(g, ap.icon(), r[0], r[1], ICON, ICON, ap.iconSize(), ap.iconSize(), tint);
+            if (!ap.drawIcon(g, r[0], r[1], ICON, tint)) icon(g, ap, r[0], r[1], tint);
             badge(g, ap, r);
-            Draw.centered(g, Draw.fit(ap.title(), W / 4f - 4), r[0] + ICON / 2f, r[1] + ICON + 4, 0xFFFFFFFF);
+            Draw.centered(g, Draw.fit(ap.title(), cellWidth(dock) - 4), r[0] + ICON / 2f, r[1] + ICON + 4, 0xFFFFFFFF);
         }
-        if (pages() > 1) {
-            for (int p = 0; p < pages(); p++) {
-                float dx = W / 2f + (p - (pages() - 1) / 2f) * 9;
-                Draw.circle(g, dx, DOCK_Y - 10, 2.5f, p == page ? 0xFFFFFFFF : 0x77FFFFFF);
+        int count = pages() - lowest;
+        if (count > 1) {
+            for (int p = lowest; p < pages(); p++) {
+                float dx = COL / 2f - dock * DOCK_W / 2f + (p - lowest - (count - 1) / 2f) * 9;
+                int color = p == shown ? 0xFFFFFFFF : 0x77FFFFFF;
+                if (p < 0) Draw.roundRect(g, dx - 2.5f, DOCK_Y - 12.5f, 5, 5, 1.2f, color); // the widgets' mark
+                else Draw.circle(g, dx, DOCK_Y - 10, 2.5f, color);
             }
         }
 
-        Draw.roundRect(g, 10, DOCK_Y, W - 20, DOCK_H, 26, 0x40FFFFFF);
-        List<App> dock = Apps.dock();
-        for (int i = 0; i < dock.size(); i++) {
-            float[] r = dockRect(i);
+        List<App> docked = Apps.dock();
+        if (dock != 0) {
+            float[] first = dockRect(0, dock), last = dockRect(docked.size() - 1, dock);
+            Draw.roundRect(g, first[0] - 6, first[1] - 8, ICON + 12, last[1] + ICON - first[1] + 16, 20, 0x40FFFFFF);
+        } else if (!model.android()) {
+            Draw.roundRect(g, 10 - inset(), DOCK_Y, model.screenW() - 20, DOCK_H, 26, 0x40FFFFFF);
+        }
+        for (int i = 0; i < docked.size(); i++) {
+            float[] r = dockRect(i, dock);
             boolean hover = live && Draw.inside(mx, my, r[0], r[1], r[2], r[3]);
-            Draw.image(g, dock.get(i).icon(), r[0], r[1], ICON, ICON, dock.get(i).iconSize(), dock.get(i).iconSize(), hover ? 0xFFDDDDDD : 0xFFFFFFFF);
-            badge(g, dock.get(i), r);
+            icon(g, docked.get(i), r[0], r[1], hover ? 0xFFDDDDDD : 0xFFFFFFFF);
+            badge(g, docked.get(i), r);
         }
         Draw.k = k;
         pose.popMatrix();
     }
 
     /** A folder: a pane of glass that grows out of its icon over the home screen. */
-    private void drawFolder(GuiGraphicsExtractor g, FolderApp folder, Identifier wall, double mx, double my, float a) {
+    private void drawFolder(GuiGraphicsExtractor g, FolderApp folder, Identifier wall, double mx, double my, float a, int dock) {
         float[] p = folder.pane();
-        Draw.rect(g, 0, 0, W, H, Draw.withAlpha(0x000000, 0.22f * a));
+        Draw.rect(g, -inset(), 0, model.screenW(), H, Draw.withAlpha(0x000000, 0.22f * a));
         float x = Anim.lerp(appFrom[0], p[0], a), y = Anim.lerp(appFrom[1], p[1], a);
         float w = Anim.lerp(appFrom[2], p[2], a), h = Anim.lerp(appFrom[3], p[3], a);
         float radius = Anim.lerp(appFrom[2] * 0.24f, p[4], a);
         for (int i = 3; i >= 1; i--) { // its soft shadow
             Draw.roundRect(g, x - i * 1.5f, y - i * 1.5f + 4, w + i * 3, h + i * 3, radius + i * 1.5f, 0x12000000);
         }
-        Identifier glass = glass(folder, wall, p);
+        Identifier glass = glass(folder, wall, p, dock);
         Draw.image(g, glass, x, y, w, h, Math.round(p[2] * 2), Math.round(p[3] * 2));
         if (a < 0.4f) return;
         Matrix3x2fStack pose = g.pose();
@@ -711,16 +1222,18 @@ public final class Phone {
     }
 
     /** The glass over this page of the home screen. */
-    private Identifier glass(FolderApp folder, Identifier wall, float[] p) {
+    private Identifier glass(FolderApp folder, Identifier wall, float[] p, int dock) {
         List<Glass.Piece> pieces = new java.util.ArrayList<>();
         List<App> grid = Apps.grid();
         int per = COLS * ROWS;
-        StringBuilder key = new StringBuilder().append(wall).append(' ').append(folder.id).append(' ').append(p[3]);
-        for (int i = page * per; i < Math.min(grid.size(), (page + 1) * per); i++) {
-            piece(pieces, key, grid.get(i), gridRect(i - page * per));
+        StringBuilder key = new StringBuilder().append(wall).append(' ').append(folder.id).append(' ').append(p[3]).append(model.android());
+        int shown = Math.max(0, page);
+        for (int i = shown * per; i < Math.min(grid.size(), (shown + 1) * per); i++) {
+            piece(pieces, key, grid.get(i), gridRect(i - shown * per, dock));
         }
-        List<App> dock = Apps.dock();
-        for (int i = 0; i < dock.size(); i++) piece(pieces, key, dock.get(i), dockRect(i));
+        List<App> docked = Apps.dock();
+        for (int i = 0; i < docked.size(); i++) piece(pieces, key, docked.get(i), dockRect(i, dock));
+        key.append(' ').append(dock).append(' ').append(model.screenW());
         return Glass.pane(key.toString(), wall, pieces, p[0], p[1], p[2], p[3], p[4]);
     }
 
@@ -728,7 +1241,7 @@ public final class Phone {
         key.append(' ').append(ap.id);
         if (ap instanceof FolderApp f) {
             pieces.add(new Glass.Piece(null, r[0], r[1], ICON));
-            float cell = ICON * 0.27f, gap = ICON * 0.045f, edge = (ICON - 3 * cell - 2 * gap) / 2;
+            float cell = ICON * (INSTANCE.model.android() ? 0.23f : 0.27f), gap = ICON * 0.045f, edge = (ICON - 3 * cell - 2 * gap) / 2;
             for (int i = 0; i < Math.min(9, f.apps().size()); i++) {
                 pieces.add(new Glass.Piece(f.apps().get(i).icon(), r[0] + edge + i % 3 * (cell + gap), r[1] + edge + i / 3 * (cell + gap), cell));
             }
@@ -738,10 +1251,11 @@ public final class Phone {
     }
 
     private void drawApp(GuiGraphicsExtractor g, double mx, double my, float a) {
-        float x = Anim.lerp(appFrom[0], 0, a), y = Anim.lerp(appFrom[1], 0, a);
+        float left = appX();
+        float x = Anim.lerp(appFrom[0], left, a), y = Anim.lerp(appFrom[1], 0, a);
         float w = Anim.lerp(appFrom[2], W, a), h = Anim.lerp(appFrom[3], H, a);
         // A fully open app gets its background as a texture: the corners are masked by the display anyway.
-        if (a >= 1) Draw.image(g, WHITE, 0, 0, W, H, 4, 4, app.background());
+        if (a >= 1) Draw.image(g, WHITE, left, 0, W, H, 4, 4, app.background());
         else Draw.roundRect(g, x, y, w, h, Anim.lerp(10, model.screenR, a), app.background());
         if (a < 0.35f) {
             float side = Math.min(w, h);
@@ -759,7 +1273,7 @@ public final class Phone {
         float k = Draw.k;
         Draw.k = k * s;
         g.enableScissor(0, 0, W, H);
-        app.render(g, a >= 1 ? mx : -1, a >= 1 ? my : -1);
+        app.render(g, a >= 1 ? mx - left : -1, a >= 1 ? my : -1);
         g.disableScissor();
         Draw.k = k;
         pose.popMatrix();
@@ -770,20 +1284,41 @@ public final class Phone {
         if (n > 0) MessagesApp.badge(g, r[0] + ICON + 5, r[1] + 3, n);
     }
 
-    private static float[] gridRect(int i) {
-        int col = i % COLS, row = i / COLS;
-        float cell = W / (float) COLS;
-        return new float[]{col * cell + (cell - ICON) / 2f, GRID_TOP + row * ROW, ICON, ICON};
+    private float cellWidth(int dock) {
+        return (model.screenW() - (dock == 0 ? 0 : DOCK_W)) / (float) COLS;
     }
 
-    private static float[] dockRect(int i) {
-        float gap = (W - 20 - 4 * ICON) / 5f;
-        return new float[]{10 + gap + i * (ICON + gap), DOCK_Y + (DOCK_H - ICON) / 2f, ICON, ICON};
+    private float[] gridRect(int i, int dock) {
+        int col = i % COLS, row = i / COLS;
+        float cell = cellWidth(dock), left = -inset() + (dock < 0 ? DOCK_W : 0);
+        return new float[]{left + col * cell + (cell - ICON) / 2f, GRID_TOP + row * ROW, ICON, ICON};
+    }
+
+    private float[] dockRect(int i, int dock) {
+        int in = inset();
+        if (dock != 0) { // one under another, by the outer edge
+            float step = ICON + 12, top = (H - Apps.dock().size() * step + 12) / 2;
+            return new float[]{dock > 0 ? COL + in - ICON - 12 : -in + 12, top + i * step, ICON, ICON};
+        }
+        float gap = (model.screenW() - 20 - 4 * ICON) / 5f;
+        return new float[]{10 - in + gap + i * (ICON + gap), DOCK_Y + (DOCK_H - ICON) / 2f, ICON, ICON};
     }
 
     // ---- input, in display units (from PhoneInputScreen) ----
 
     void mouseDown(double mx, double my) {
+        sizeApps(app, wide());
+        if (Battery.dead()) return;
+        if (shut()) {
+            cover.press(mx, my);
+            return;
+        }
+        // The power button on the right side of the body.
+        if (!sideways() && mx > COL + inset() + model.side - 4 && my > model.bodyH() * 0.25f - model.top && my < model.bodyH() * 0.4f - model.top) {
+            dragging = false;
+            toggleLock();
+            return;
+        }
         dragging = true;
         dragStartX = dragX = mx;
         dragStartY = dragY = my;
@@ -795,54 +1330,72 @@ public final class Phone {
             app().click(mx, my);
             return;
         }
-        if (dev.vlads.uphone.apps.CallOverlay.click(this, mx, my)) {
+        if (dev.vlads.uphone.apps.CallOverlay.click(this, mx - chromeX(), my)) {
             dragging = false;
             return;
         }
         if (switching()) {
             swStart = swScroll;
-            swCard = cardAt(mx, my);
+            swCard = cardAt(mx - chromeX(), my);
             dragCard = swCard;
             return;
         }
-        if (Banner.chatId() != null && my >= 32 && my < 72) {
+        double nx = mx - chromeX(); // across the banner
+        if (Banner.chatId() != null && nx >= -model.side && nx <= COL + model.side && my >= 32 && my < 72) {
             String id = Banner.chatId();
             Banner.dismiss();
             Messenger.openRequest = id;
             if (locked()) lock.set(0);
-            openApp(Apps.MESSAGES, new float[]{8, 32, W - 16, 40});
+            openApp(Apps.MESSAGES, new float[]{8 + chromeX(), 32, COL - 16, 40});
             dragging = false;
             return;
         }
         App sender = Banner.app();
-        if (sender != null && sender != app() && my >= 32 && my < 72) {
+        if (sender != null && sender != app() && nx >= -model.side && nx <= COL + model.side && my >= 32 && my < 72) {
             Banner.dismiss();
             if (locked()) lock.set(0);
-            openApp(sender, new float[]{8, 32, W - 16, 40});
+            openApp(sender, new float[]{8 + chromeX(), 32, COL - 16, 40});
             dragging = false;
             return;
         }
         if (locked() || dragFromBottom || !appAnim.done()) return; // decided on release
         App open = app();
         if (open != null) {
-            open.click(mx, my);
+            open.click(mx - appX(), my);
+            return;
+        }
+        int dock = wide() ? 1 : 0;
+        if (wide()) { // the widgets stand on the left half
+            float[] r = widgetRect();
+            if (Draw.inside(mx, my, r[0], r[1], r[2], r[3])) {
+                pressedIcon = Apps.PHOTOS;
+                pressedRect = r;
+                return;
+            }
+        }
+        int shown = Math.max(firstPage(), page);
+        Widgets.Card card = wide() ? Widgets.at(mx, my, smallWidgets())
+                : shown < 0 ? Widgets.at(mx, my, -inset(), model.screenW()) : null;
+        if (card != null) {
+            pressedIcon = card.app();
+            pressedRect = card.r();
             return;
         }
         List<App> grid = Apps.grid();
         int per = COLS * ROWS;
-        for (int i = page * per; i < Math.min(grid.size(), (page + 1) * per); i++) {
-            float[] r = gridRect(i - page * per);
+        for (int i = Math.max(0, shown * per); i < Math.min(grid.size(), (shown + 1) * per); i++) {
+            float[] r = gridRect(i - shown * per, dock);
             if (Draw.inside(mx, my, r[0], r[1], r[2], r[3] + 14)) {
                 pressedIcon = grid.get(i);
                 pressedRect = r;
                 return;
             }
         }
-        List<App> dock = Apps.dock();
-        for (int i = 0; i < dock.size(); i++) {
-            float[] r = dockRect(i);
+        List<App> docked = Apps.dock();
+        for (int i = 0; i < docked.size(); i++) {
+            float[] r = dockRect(i, dock);
             if (Draw.inside(mx, my, r[0], r[1], r[2], r[3])) {
-                pressedIcon = dock.get(i);
+                pressedIcon = docked.get(i);
                 pressedRect = r;
                 return;
             }
@@ -850,11 +1403,13 @@ public final class Phone {
     }
 
     void mouseDrag(double mx, double my) {
+        cover.drag(mx, my);
         if (dragging) {
+            sizeApps(app, wide());
             dragX = mx;
             dragY = my;
             App open = app();
-            if (open != null && !switching() && !locked() && !dragFromBottom) open.drag(mx, my);
+            if (open != null && !switching() && !locked() && !dragFromBottom) open.drag(mx - appX(), my);
             if (switching() && !dragFromBottom && Math.abs(mx - dragStartX) > Math.abs(my - dragStartY) && Math.abs(mx - dragStartX) > 6) {
                 dragCard = -1;
                 swScroll = swTarget = Math.max(-0.3f, Math.min(recents.size() - 0.7f, swStart + (float) (mx - dragStartX) / cardSpacing()));
@@ -863,18 +1418,21 @@ public final class Phone {
     }
 
     void mouseUp() {
-        if (!dragging) return;
+        if (cover.release() || !dragging) return;
         dragging = false;
+        sizeApps(app, wide());
         double up = dragStartY - dragY, side = dragX - dragStartX;
         if (switching()) {
             switcherUp(up, side);
             return;
         }
         App open = app();
-        if (open != null && !locked() && !dragFromBottom) open.release(dragX, dragY);
+        if (open != null && !locked() && !dragFromBottom) open.release(dragX - appX(), dragY);
         long held = System.currentTimeMillis() - dragStartMs;
         if (locked()) {
             if (up > 30 || Math.abs(up) < 4) unlock();
+        } else if (model.android() && dragFromBottom && Math.abs(up) < 4 && Math.abs(side) < 6) {
+            navTap(dragX);
         } else if (dragFromBottom && up > 80 && up < 340 && held > 280) {
             openSwitcher();
         } else if (dragFromBottom && (up > 20 || Math.abs(up) < 4) && app() != null) {
@@ -882,7 +1440,7 @@ public final class Phone {
         } else if (app() == null && pressedIcon != null && Math.hypot(side, up) < 6) {
             openApp(pressedIcon, pressedRect);
         } else if (app() == null && Math.abs(side) > 40 && Math.abs(side) > Math.abs(up)) {
-            page = Math.max(0, Math.min(pages() - 1, page + (side < 0 ? 1 : -1)));
+            turnPage(side < 0 ? 1 : -1);
         }
     }
 
@@ -891,14 +1449,14 @@ public final class Phone {
     private void switcherUp(double up, double side) {
         int card = swCard, drag = dragCard;
         swCard = dragCard = -1;
-        if (dragFromBottom && up > 20) {
+        if (dragFromBottom && (up > 20 || model.android())) { // any of the buttons leaves it
             sw.go(0);
         } else if (Math.abs(up) < 6 && Math.abs(side) < 6) {
             if (card >= 0 && card < recents.size()) {
                 float[] r = cardRect(card, swScroll);
                 App target = recents.get(card);
                 sw.go(0);
-                openApp(target, r);
+                openApp(target, new float[]{r[0] + chromeX(), r[1], r[2], r[3]});
             } else {
                 sw.go(0);
             }
@@ -913,18 +1471,23 @@ public final class Phone {
     }
 
     void scroll(double mx, double my, double amount) {
+        sizeApps(app, wide());
+        if (Battery.dead()) return;
         if (switching()) {
             swTarget = Math.max(0, Math.min(recents.size() - 1, Math.round(swTarget) - (int) Math.signum(amount)));
             return;
         }
+        if (shut()) cover.scroll(amount);
         if (locked()) return;
         App open = app();
-        if (open != null) open.scroll(mx, my, amount);
-        else if (pages() > 1) page = Math.max(0, Math.min(pages() - 1, page - (int) Math.signum(amount)));
+        if (open != null) open.scroll(mx - appX(), my, amount);
+        else turnPage(-(int) Math.signum(amount));
     }
 
     /** True when the phone used the key (a focused text field, for example). */
     boolean key(KeyEvent event) {
+        sizeApps(app, wide());
+        if (Battery.dead()) return false;
         if (locked()) {
             if (event.key() != InputConstants.KEY_RETURN && event.key() != InputConstants.KEY_UP) return false;
             unlock();
@@ -935,6 +1498,7 @@ public final class Phone {
     }
 
     boolean chr(CharacterEvent event) {
+        sizeApps(app, wide());
         App open = app();
         return !locked() && open != null && open.chr(event);
     }

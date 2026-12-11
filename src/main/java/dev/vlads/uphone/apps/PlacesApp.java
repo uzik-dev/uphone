@@ -3,6 +3,7 @@ package dev.vlads.uphone.apps;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.net.Locations;
 import dev.vlads.uphone.ui.Draw;
@@ -24,7 +25,9 @@ import java.util.List;
 /**
  * Saved places (a base, a portal, a village): the distance to each and an arrow that points to it. A tap opens a
  * place to rename or delete it. With Xaero's Minimap installed its waypoints are listed here too, and new places
- * are saved as waypoints, so both maps show them.
+ * are saved as waypoints, so both maps show them. The last places of death ({@link Deaths}) head the list.
+ * On the open Duo the list stands on the left, and on the right the
+ * chosen place or, with none chosen, where the places lie around the player.
  */
 public class PlacesApp extends App {
     private static final class Place {
@@ -37,12 +40,15 @@ public class PlacesApp extends App {
         boolean moved;
     }
 
-    /** A row of the list: one of the phone's own places, or a Xaero waypoint. */
-    private record Row(String name, int x, int y, int z, boolean yKnown, String dim, Place own, Xaero.Mark mark) {
+    /** A row of the list: one of the phone's own places, a Xaero waypoint, or a place of death. */
+    private record Row(String name, int x, int y, int z, boolean yKnown, String dim, Place own, Xaero.Mark mark,
+                       PhoneConfig.Death death) {
     }
 
-    record Pin(String name, int x, int z) {
+    record Pin(String name, int x, int z, boolean death) {
     }
+
+    private static final int DEATH_INK = 0xFFD70015;
 
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("uphone-places.json");
     private static final float TOP = 112, ROW = 40;
@@ -79,6 +85,11 @@ public class PlacesApp extends App {
     @Override
     public void unfocus() {
         name.focus(false);
+    }
+
+    @Override
+    public void backgroundTick() {
+        Deaths.tick();
     }
 
     @Override
@@ -131,13 +142,16 @@ public class PlacesApp extends App {
         String server = server();
         boolean xaero = Xaero.ready();
         List<Row> out = new ArrayList<>();
+        for (PhoneConfig.Death d : Deaths.here()) {
+            out.add(new Row(tr("uphone.death.at", Deaths.when(d.at)), d.x, d.y, d.z, true, d.dim, null, null, d));
+        }
         if (xaero) {
             String dim = Xaero.dimension(dimension());
-            for (Xaero.Mark m : Xaero.marks()) out.add(new Row(m.name(), m.x(), m.y(), m.z(), m.yKnown(), dim, null, m));
+            for (Xaero.Mark m : Xaero.marks()) out.add(new Row(m.name(), m.x(), m.y(), m.z(), m.yKnown(), dim, null, m, null));
         }
         for (Place p : places()) {
             if (xaero && p.moved || p.server != null && !p.server.equals(server)) continue;
-            out.add(new Row(p.name, p.x, p.y, p.z, true, p.dim, p, null));
+            out.add(new Row(p.name, p.x, p.y, p.z, true, p.dim, p, null, null));
         }
         return out;
     }
@@ -145,7 +159,7 @@ public class PlacesApp extends App {
     /** The places of the world the player is in, for the map. */
     List<Pin> pins() {
         return rows().stream().filter(r -> r.dim.equals(dimension()) && (r.mark == null || !r.mark.hidden()))
-                .map(r -> new Pin(r.name, r.x, r.z)).toList();
+                .map(r -> new Pin(r.name, r.x, r.z, r.death != null)).toList();
     }
 
     /** The phone's own places that Xaero does not have yet and can take: same server, same dimension. */
@@ -167,7 +181,7 @@ public class PlacesApp extends App {
     /** Leaves the page of a place, taking the typed name when {@code keep}. */
     private void close(boolean keep) {
         unfocus();
-        if (open != null && keep) {
+        if (open != null && open.death == null && keep) {
             String typed = name.value().strip();
             if (!typed.isEmpty() && !name.value().equals(before)) {
                 if (open.mark != null) {
@@ -182,7 +196,9 @@ public class PlacesApp extends App {
     }
 
     private void delete() {
-        if (open.mark != null) {
+        if (open.death != null) {
+            Deaths.remove(open.death);
+        } else if (open.mark != null) {
             // The spare copy kept for the day Xaero is gone goes with it.
             if (Xaero.remove(open.mark)) {
                 String server = server();
@@ -206,8 +222,48 @@ public class PlacesApp extends App {
 
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
-        if (open != null) renderPlace(g);
-        else renderList(g, mx, my);
+        if (Ui.broad()) {
+            int half = Phone.W / 2;
+            Ui.column(g, 0, half, () -> renderList(g, mx, my));
+            Ui.column(g, half, half, () -> {
+                if (open != null) renderPlace(g, false);
+                else around(g);
+            });
+            Draw.rect(g, half - 0.5f, Phone.STATUS, 0.5f, Phone.H - Phone.STATUS, Ui.SEPARATOR);
+        } else if (open != null) {
+            renderPlace(g, true);
+        } else {
+            renderList(g, mx, my);
+        }
+    }
+
+    /** The places of this dimension around the player, north up; the farthest is at the rim. */
+    private void around(GuiGraphicsExtractor g) {
+        var player = Minecraft.getInstance().player;
+        if (player == null) return;
+        List<Pin> here = pins();
+        float cx = Phone.W / 2f, cy = 230, radius = 112;
+        Draw.circle(g, cx, cy, radius + 22, Ui.CELL);
+        Draw.circle(g, cx, cy, radius / 2 + 0.5f, Ui.SEPARATOR);
+        Draw.circle(g, cx, cy, radius / 2 - 0.5f, Ui.CELL);
+        Draw.centered(g, tr("uphone.compass.n"), cx, cy - radius - 17, Ui.SECONDARY);
+        double far = 16;
+        for (Pin r : here) far = Math.max(far, Math.hypot(r.x + 0.5 - player.getX(), r.z + 0.5 - player.getZ()));
+        for (Pin r : here) {
+            float x = cx + (float) ((r.x + 0.5 - player.getX()) / far) * radius;
+            float y = cy + (float) ((r.z + 0.5 - player.getZ()) / far) * radius;
+            if (r.death) deathMark(g, x, y);
+            else Draw.circle(g, x, y, 4, Ui.BLUE);
+            Draw.centered(g, Draw.fit(r.name, 70), x, y + 6, Ui.LABEL);
+        }
+        Draw.circle(g, cx, cy, 4, 0xFFFF3B30); // the player
+    }
+
+    /** A dark dot with a cross: where the player died, on this screen and on the map. */
+    static void deathMark(GuiGraphicsExtractor g, float x, float y) {
+        Draw.circle(g, x, y, 6, 0xFF1C1C1E);
+        Draw.rect(g, x - 1, y - 4, 2, 8, 0xFFFFFFFF);
+        Draw.rect(g, x - 3, y - 2, 6, 2, 0xFFFFFFFF);
     }
 
     private void renderList(GuiGraphicsExtractor g, double mx, double my) {
@@ -231,8 +287,9 @@ public class PlacesApp extends App {
             float y = TOP + i * ROW - scroll;
             if (y < TOP - ROW || y > bottom) continue;
             boolean here = r.dim.equals(dimension());
-            if (Draw.inside(mx, my, 12, y, w - 24, ROW) && my < bottom) Draw.roundRect(g, 12, y, w - 24, ROW, 11, 0xFFE5E5EA);
-            Draw.text(g, Draw.fit(r.name, w - 100), 24, y + 8, Ui.LABEL);
+            if (r.equals(open)) Draw.roundRect(g, 12, y, w - 24, ROW, 11, 0xFFD7E9FF); // shown on the right
+            else if (Draw.inside(mx, my, 12, y, w - 24, ROW) && my < bottom) Draw.roundRect(g, 12, y, w - 24, ROW, 11, 0xFFE5E5EA);
+            Draw.text(g, Draw.fit(r.name, w - 100), 24, y + 8, r.death != null ? DEATH_INK : Ui.LABEL);
             String sub = here && mc.player != null ? distance(r) : r.dim.replace('_', ' ');
             if (r.mark != null) sub += " · Xaero";
             Draw.text(g, Draw.fit(sub, w - 90), 24, y + 22, Ui.SECONDARY);
@@ -265,12 +322,14 @@ public class PlacesApp extends App {
         return movable().isEmpty() ? Phone.H - 14 : Phone.H - 36;
     }
 
-    private void renderPlace(GuiGraphicsExtractor g) {
+    private void renderPlace(GuiGraphicsExtractor g, boolean back) {
         int w = Phone.W;
-        Draw.text(g, "< " + title(), 12, Phone.STATUS + 8, Ui.BLUE);
+        if (back) Draw.text(g, "< " + title(), 12, Phone.STATUS + 8, Ui.BLUE);
         Draw.right(g, tr("uphone.places.done"), w - 12, Phone.STATUS + 8, Ui.BLUE);
         Draw.roundRect(g, 14, 60, w - 28, 24, 9, Ui.CELL);
-        name.render(g, 24, 68, w - 48, Ui.LABEL, 0xFF9A9AA0);
+        // A place of death keeps its own name: when it happened.
+        if (open.death != null) Draw.text(g, Draw.fit(open.name, w - 48), 24, 68, DEATH_INK);
+        else name.render(g, 24, 68, w - 48, Ui.LABEL, 0xFF9A9AA0);
         Draw.roundRect(g, 14, 96, w - 28, 44, 10, Ui.CELL);
         Draw.text(g, "X " + open.x + "   Y " + (open.yKnown ? String.valueOf(open.y) : "~") + "   Z " + open.z, 24, 106, Ui.LABEL);
         boolean here = open.dim.equals(dimension()) && Minecraft.getInstance().player != null;
@@ -285,23 +344,32 @@ public class PlacesApp extends App {
 
     @Override
     public boolean click(double mx, double my) {
-        Minecraft mc = Minecraft.getInstance();
-        if (open != null) {
-            if (my < Phone.STATUS + 24) {
-                close(true);
-            } else if (my >= 60 && my < 84) {
-                name.focus(true);
-            } else if (my >= 154 && my < 182) {
-                if (System.currentTimeMillis() - askedAt < 3000) delete();
-                else askedAt = System.currentTimeMillis();
-            } else {
-                return false;
-            }
-            phone.click();
-            return true;
+        if (!Ui.broad()) return open != null ? clickPlace(mx, my) : clickList(mx, my);
+        int half = Phone.W / 2;
+        boolean[] hit = new boolean[1];
+        Ui.column(half, () -> hit[0] = mx < half ? clickList(mx, my) : open != null && clickPlace(mx - half, my));
+        return hit[0];
+    }
+
+    private boolean clickPlace(double mx, double my) {
+        if (my < Phone.STATUS + 24) {
+            close(true);
+        } else if (my >= 60 && my < 84 && open.death == null) {
+            name.focus(true);
+        } else if (my >= 154 && my < 182) {
+            if (System.currentTimeMillis() - askedAt < 3000) delete();
+            else askedAt = System.currentTimeMillis();
+        } else {
+            return false;
         }
+        phone.click();
+        return true;
+    }
+
+    private boolean clickList(double mx, double my) {
+        Minecraft mc = Minecraft.getInstance();
         if (Draw.inside(mx, my, 12, 70, Phone.W - 24, 28) && mc.player != null) {
-            String called = tr("uphone.places.name", rows().size() + 1);
+            String called = tr("uphone.places.name", rows().stream().filter(r -> r.death == null).count() + 1);
             int x = mc.player.getBlockX(), y = mc.player.getBlockY(), z = mc.player.getBlockZ();
             // The minimap may be looking at another dimension: a waypoint added then would land there.
             if (!(Xaero.ready() && Xaero.dimension(dimension()).equals(dimension()) && Xaero.add(called, x, y, z))) {
@@ -331,7 +399,11 @@ public class PlacesApp extends App {
         List<Row> list = rows();
         int i = (int) ((my - TOP + scroll) / ROW);
         if (i < 0 || i >= list.size()) return false;
-        show(list.get(i));
+        Row r = list.get(i);
+        if (!r.equals(open)) { // on the open Duo another place may be on the right
+            close(true);
+            show(r);
+        }
         phone.click();
         return true;
     }

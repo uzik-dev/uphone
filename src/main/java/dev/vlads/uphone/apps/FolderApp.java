@@ -9,17 +9,27 @@ import java.util.List;
 /** A folder on the home screen: its icon shows the apps inside, and opened it lays them out on glass over the screen. */
 public class FolderApp extends App {
     private static final int COLS = 3, ICON = 40;
-    private static final float PANEL_X = 12, PANEL_Y = 108, PANEL_W = Phone.W - 24, CELL_W = PANEL_W / COLS, ROW = 62;
+    private static final float PANEL_X = 12, PANEL_Y = 108, PANEL_W = Phone.COL - 24, CELL_W = PANEL_W / COLS;
 
     private final List<App> apps;
+    private final int row; // rows stand closer in a full folder, so that it still ends above the home bar
 
     public FolderApp(String id, List<App> apps) {
         super(id);
         this.apps = List.copyOf(apps);
+        row = this.apps.size() > 4 * COLS ? 56 : 62;
     }
 
     public List<App> apps() {
         return apps;
+    }
+
+    /** What waits in the apps inside, shown on the folder. */
+    @Override
+    public int badge() {
+        int n = 0;
+        for (App a : apps) n += a.badge();
+        return n;
     }
 
     @Override
@@ -45,8 +55,9 @@ public class FolderApp extends App {
     /** The folder's icon: a pane of glass with the first nine apps in small. */
     @Override
     public boolean drawIcon(GuiGraphicsExtractor g, float x, float y, float size, int tint) {
-        Draw.roundRect(g, x, y, size, size, size * 0.24f, 0x66FFFFFF);
-        float cell = size * 0.27f, gap = size * 0.045f, edge = (size - 3 * cell - 2 * gap) / 2;
+        boolean round = Phone.INSTANCE.model().android();
+        Draw.roundRect(g, x, y, size, size, size * (round ? 0.5f : 0.24f), 0x66FFFFFF);
+        float cell = size * (round ? 0.23f : 0.27f), gap = size * 0.045f, edge = (size - 3 * cell - 2 * gap) / 2;
         for (int i = 0; i < Math.min(9, apps.size()); i++) {
             App a = apps.get(i);
             Draw.image(g, a.icon(), x + edge + i % 3 * (cell + gap), y + edge + i / 3 * (cell + gap), cell, cell,
@@ -56,11 +67,11 @@ public class FolderApp extends App {
     }
 
     private float panelHeight() {
-        return (apps.size() + COLS - 1) / COLS * ROW + 14;
+        return (apps.size() + COLS - 1) / COLS * row + 14;
     }
 
-    private static float[] cell(int i) {
-        return new float[]{PANEL_X + i % COLS * CELL_W + (CELL_W - ICON) / 2, PANEL_Y + 14 + i / COLS * ROW};
+    private float[] cell(int i) {
+        return new float[]{PANEL_X + i % COLS * CELL_W + (CELL_W - ICON) / 2, PANEL_Y + 14 + i / COLS * row};
     }
 
     @Override
@@ -75,6 +86,7 @@ public class FolderApp extends App {
             String name = Draw.fit(a.title(), CELL_W - 2);
             Draw.centered(g, name, c[0] + ICON / 2f + 0.6f, c[1] + ICON + 4.6f, 0x66000000); // readable on light glass
             Draw.centered(g, name, c[0] + ICON / 2f, c[1] + ICON + 4, 0xFFFFFFFF);
+            if (a.badge() > 0) MessagesApp.badge(g, c[0] + ICON + 5, c[1] + 3, a.badge());
         }
     }
 

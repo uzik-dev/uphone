@@ -111,7 +111,12 @@ public final class Avatars {
 
     /** The middle of a picture becomes the own one. */
     public void set(Path picture) {
-        shrink(picture, outW, outH, jpeg -> {
+        set(picture, 1, 0.5f, 0.5f);
+    }
+
+    /** The part of a picture the player chose: brought nearer {@code zoom} times, with its middle at cx, cy (0 to 1). */
+    public void set(Path picture, float zoom, float cx, float cy) {
+        shrink(picture, outW, outH, zoom, cx, cy, jpeg -> {
             try {
                 Files.createDirectories(file().getParent());
                 Files.write(file(), jpeg);
@@ -124,9 +129,13 @@ public final class Avatars {
 
     /** The middle of a picture as a JPEG small enough for the relay; {@code done} runs on the game thread. */
     static void shrink(Path picture, int outW, int outH, Consumer<byte[]> done) {
+        shrink(picture, outW, outH, 1, 0.5f, 0.5f, done);
+    }
+
+    private static void shrink(Path picture, int outW, int outH, float zoom, float cx, float cy, Consumer<byte[]> done) {
         Frames.WORKER.execute(() -> {
-            try (NativeImage full = Frames.decode(Files.readAllBytes(picture), 1024);
-                 NativeImage small = Frames.cutTo(full, outW / (float) outH, 1, outW, outH)) {
+            try (NativeImage full = Frames.decode(Files.readAllBytes(picture), zoom > 1 ? 2048 : 1024);
+                 NativeImage small = Frames.cutTo(full, outW / (float) outH, zoom, cx, cy, outW, outH)) {
                 byte[] jpeg = Frames.jpeg(small, 0.85f);
                 for (float quality = 0.65f; jpeg.length > MAX_BYTES && quality > 0.2f; quality -= 0.15f) jpeg = Frames.jpeg(small, quality);
                 byte[] fits = jpeg;

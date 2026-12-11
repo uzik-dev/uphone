@@ -21,6 +21,8 @@ dependencies {
     include implementation("javazoom:jlayer:1.0.1")
     // Chromium browser for the YouTube and TikTok apps. Optional: the player installs it, it is not carried inside.
     compileOnly files("libs/rinku_fabric_3.0.5_MC_26.3.jar")
+    // Simple Voice Chat, for calls between players on one server. Optional too.
+    compileOnly files("libs/voicechat-fabric-2.6.27+26.3.jar")
 }
 
 processResources {

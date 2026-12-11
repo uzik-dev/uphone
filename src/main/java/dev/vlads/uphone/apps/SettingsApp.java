@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import dev.vlads.uphone.Library;
 import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
+import dev.vlads.uphone.audio.Ringtones;
 import dev.vlads.uphone.net.Avatars;
 import dev.vlads.uphone.net.Personal;
 import dev.vlads.uphone.net.Shop;
@@ -24,27 +25,43 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 
-/** The phone itself (make and colour), case and charm, wallpaper, switches, sound, the keys and about. Scrolls. */
+/**
+ * The phone itself (make and colour), case and charm, wallpaper, switches, sound, the keys and about. Scrolls. On the
+ * open Duo the main list stands on the left and the chosen page on the right.
+ */
 public class SettingsApp extends App {
     private static final float TOP = 72, PROFILE_H = 50;
-    private static final float PHONE_Y = 146, MODEL_ROW = 96, COLOR_ROW = 34, MODEL_H = 68;
+    private static final float PHONE_Y = 146, MODEL_ROW = 174, COLOR_ROW = 34, MODEL_H = 68, MODEL_STEP = 78;
+    private static final int MODEL_COLUMNS = 4;
     /** The case and charm pickers: a title and a grid each, in one group. */
     private static final int CASE_COLUMNS = 6, CHARM_COLUMNS = 5;
-    private static final float STYLE_Y = 322, STYLE_TITLE = 20, CASE_CELL = 38, CHARM_CELL = 31;
+    private static final float STYLE_Y = 400, STYLE_TITLE = 20, CASE_CELL = 38, CHARM_CELL = 31;
     private static final float CASES_H = STYLE_TITLE + rows(PhoneStyle.Case.values().length, CASE_COLUMNS) * CASE_CELL + 4;
     private static final float STYLE_H = CASES_H + STYLE_TITLE
             + rows(PhoneStyle.Charm.values().length, CHARM_COLUMNS) * CHARM_CELL + 4;
     private static final float WALL_Y = STYLE_Y + STYLE_H + 30, THUMB_Y = WALL_Y + 36, OWN_Y = WALL_Y + 134, WALL_H = 242;
     /** The profile photo picker: three columns of the camera's pictures. */
-    private static final float PICK_Y = 62, PICK_W = 61.33f, PICK_H = 80, REMOVE_Y = Phone.H - 46;
+    private static final float PICK_Y = 62, PICK_H = 80, REMOVE_Y = Phone.H - 46;
     private static final float TOGGLES_Y = WALL_Y + WALL_H + 18, ROW = 30;
-    private static final int TOGGLE_ROWS = 6;
+    /** The switches, then locking by itself and the rows that open the ringtones and the sound pages. */
+    private static final int TOGGLE_ROWS = 11, LOCK_ROW = TOGGLE_ROWS - 3, TONES_ROW = TOGGLE_ROWS - 2;
     /** The choices for locking by itself, in seconds. */
     private static final int[] AUTO_LOCK = {0, 30, 60, 300};
     private static final float ABOUT_Y = TOGGLES_Y + TOGGLE_ROWS * ROW + 14, ABOUT_ROW = 25, END = ABOUT_Y + 3 * ABOUT_ROW + 16;
     /** Own pictures shown beside the "add" tile. */
     private static final int OWN_SHOWN = 3;
     private static final float THUMB_W = 34, THUMB_H = 74, SWATCH = 18;
+    /** The open Duo's main list: the rows that open a page on the right, the switches, then the keys and about. */
+    private static final float NAV_Y = TOP + PROFILE_H + 14, SWITCH_Y = NAV_Y + 5 * ROW + 14,
+            KEYS_Y = SWITCH_Y + (TOGGLE_ROWS - 2) * ROW + 14, LIST_END = KEYS_Y + 3 * ABOUT_ROW + 16;
+    private static final String[] PAGES = {"uphone.settings.phone", "uphone.settings.style", "uphone.settings.wallpaper",
+            "uphone.settings.tones", "uphone.settings.sound"};
+    /** The pages of the right half are stretches of the long page: where each begins and how tall it is. */
+    private static final float[] PAGE_Y = {PHONE_Y, STYLE_Y, WALL_Y}, PAGE_H = {MODEL_ROW + COLOR_ROW + 18, STYLE_H, WALL_H};
+    private static final float PANE_Y = 56;
+    /** The page on the right of the open Duo, an index of {@link #PAGES}; ringtones and sound have flags of their own. */
+    private int page;
+    private float pageScroll;
     private float scroll;
     /** The key waiting for a new button to be pressed, or null. */
     private KeyMapping binding;
@@ -56,6 +73,8 @@ public class SettingsApp extends App {
     /** The shared picture being chosen from Photos, or null. */
     private Avatars picking;
     private float pickScroll;
+    /** The photo being framed for the avatar, or null. */
+    private Crop crop;
     /** The case or charm shown large on its own page, "c7" or "h3", or empty. */
     private String viewing = "";
     /** That page as last drawn had the price and "pay", not "choose": a click means the button that was seen. */
@@ -66,6 +85,8 @@ public class SettingsApp extends App {
     private long buyAt, againAt;
     /** The sound settings page is on screen. */
     private boolean sounding;
+    /** The ringtones page is on screen. */
+    private boolean toning;
     private static final float PAY_Y = 354;
 
     public SettingsApp() {
@@ -83,32 +104,87 @@ public class SettingsApp extends App {
 
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
-        if (sounding) {
-            SoundPage.render(g, mx, my);
+        if (Ui.broad()) {
+            int half = Phone.W / 2;
+            Ui.column(g, 0, half, () -> drawList(g));
+            Ui.column(g, half, half, () -> drawPane(g, mx - half, my));
+            Draw.rect(g, half - 0.5f, Phone.STATUS, 0.5f, Phone.H - Phone.STATUS, Ui.SEPARATOR);
             return;
         }
-        if (picking != null || proposing) {
-            renderPick(g);
-            return;
-        }
-        if (!viewing.isEmpty()) {
-            renderItem(g);
-            return;
-        }
+        if (drawSubPage(g, mx, my)) return;
         Matrix3x2fStack pose = g.pose();
         g.enableScissor(0, Phone.STATUS, Phone.W, Phone.H); // scrolled content stays under the status bar
         pose.pushMatrix();
         pose.translate(0, -scroll);
-        draw(g, mx, my < 0 ? my : my + scroll);
+        Ui.largeTitle(g, title(), Ui.LABEL);
+        drawProfile(g);
+        drawPhones(g);
+        drawStyle(g);
+        drawWallpapers(g);
+        drawSwitches(g, TOGGLES_Y, TOGGLE_ROWS);
+        drawAbout(g, ABOUT_Y);
         pose.popMatrix();
         g.disableScissor();
     }
 
-    private void draw(GuiGraphicsExtractor g, double mx, double my) {
-        PhoneConfig cfg = PhoneConfig.get();
+    private boolean onSubPage() {
+        return sounding || toning || picking != null || proposing || !viewing.isEmpty();
+    }
+
+    /** The page that stands in place of the settings, if one is open. */
+    private boolean drawSubPage(GuiGraphicsExtractor g, double mx, double my) {
+        if (sounding) SoundPage.render(g, mx, my);
+        else if (toning) TonePage.render(g);
+        else if (picking != null || proposing) renderPick(g);
+        else if (!viewing.isEmpty()) renderItem(g);
+        else return false;
+        return true;
+    }
+
+    /** The left half of the open Duo. */
+    private void drawList(GuiGraphicsExtractor g) {
+        scroll = Math.max(0, Math.min(LIST_END - Phone.H, scroll));
+        Matrix3x2fStack pose = g.pose();
+        g.enableScissor(0, Phone.STATUS, Phone.W, Phone.H);
+        pose.pushMatrix();
+        pose.translate(0, -scroll);
+        Ui.largeTitle(g, title(), Ui.LABEL);
+        drawProfile(g);
+        Ui.group(g, NAV_Y, PAGES.length, ROW);
+        for (int i = 0; i < PAGES.length; i++) {
+            float y = NAV_Y + i * ROW;
+            if (i == (sounding ? PAGES.length - 1 : toning ? PAGES.length - 2 : page)) Draw.roundRect(g, 12, y, Phone.W - 24, ROW, 11, 0xFFD7E9FF);
+            Draw.text(g, tr(PAGES[i]), 24, y + 11, Ui.LABEL);
+            Ui.chevron(g, Phone.W - 28, y + 11);
+        }
+        drawSwitches(g, SWITCH_Y, TOGGLE_ROWS - 2); // ringtones and sound have their rows above
+        drawAbout(g, KEYS_Y);
+        pose.popMatrix();
+        g.disableScissor();
+    }
+
+    /** The right half of the open Duo. */
+    private void drawPane(GuiGraphicsExtractor g, double mx, double my) {
+        if (drawSubPage(g, mx, my)) return;
+        pageScroll = Math.min(pageScroll, maxPageScroll());
+        Matrix3x2fStack pose = g.pose();
+        g.enableScissor(0, Phone.STATUS, Phone.W, Phone.H);
+        pose.pushMatrix();
+        pose.translate(0, PANE_Y - PAGE_Y[page] - pageScroll);
+        if (page == 0) drawPhones(g);
+        else if (page == 1) drawStyle(g);
+        else drawWallpapers(g);
+        pose.popMatrix();
+        g.disableScissor();
+    }
+
+    private float maxPageScroll() {
+        return Math.max(0, PANE_Y + PAGE_H[page] + 16 - Phone.H);
+    }
+
+    private void drawProfile(GuiGraphicsExtractor g) {
         Minecraft mc = Minecraft.getInstance();
         int w = Phone.W;
-        Ui.largeTitle(g, title(), Ui.LABEL);
 
         // Profile: the player's face and name.
         Ui.group(g, TOP, 1, PROFILE_H);
@@ -121,6 +197,11 @@ public class SettingsApp extends App {
         Draw.text(g, tr("uphone.settings.messages") + ": ", 66, TOP + 27, Ui.SECONDARY);
         Draw.text(g, tr(online ? "uphone.settings.connected" : "uphone.settings.offline"),
                 66 + Draw.font().width(tr("uphone.settings.messages") + ": "), TOP + 27, online ? 0xFF34C759 : 0xFFFF9500);
+    }
+
+    private void drawPhones(GuiGraphicsExtractor g) {
+        PhoneConfig cfg = PhoneConfig.get();
+        int w = Phone.W;
 
         // The phone: make and colour.
         Draw.text(g, tr("uphone.settings.phone").toUpperCase(Phone.locale()), 24, PHONE_Y - 13, Ui.SECONDARY);
@@ -129,7 +210,7 @@ public class SettingsApp extends App {
         PhoneModel model = PhoneModel.values()[Math.floorMod(cfg.model, PhoneModel.values().length)];
         PhoneModel[] makes = PhoneModel.values();
         for (int i = 0; i < makes.length; i++) drawMake(g, makes[i], i, makes[i] == model, cfg);
-        Draw.centered(g, model.title, w / 2f, PHONE_Y + MODEL_H + 13, Ui.LABEL);
+        Draw.centered(g, model.title, w / 2f, PHONE_Y + MODEL_STEP + MODEL_H + 13, Ui.LABEL);
         for (int i = 0; i < PhoneModel.COLORS.length; i++) {
             float cx = swatchX(i), cy = PHONE_Y + MODEL_ROW + COLOR_ROW / 2;
             if (i == Math.floorMod(cfg.color, PhoneModel.COLORS.length)) Draw.circle(g, cx, cy, SWATCH / 2 + 2.5f, Ui.BLUE);
@@ -139,6 +220,10 @@ public class SettingsApp extends App {
         }
         Draw.centered(g, tr("uphone.color." + PhoneModel.COLOR_KEYS[Math.floorMod(cfg.color, PhoneModel.COLORS.length)]),
                 w / 2f, PHONE_Y + MODEL_ROW + COLOR_ROW + 5, Ui.SECONDARY);
+    }
+
+    private void drawStyle(GuiGraphicsExtractor g) {
+        int w = Phone.W;
 
         // The case and the charm.
         Draw.text(g, tr("uphone.settings.style").toUpperCase(Phone.locale()), 24, STYLE_Y - 13, Ui.SECONDARY);
@@ -172,6 +257,11 @@ public class SettingsApp extends App {
             else charmPicture(g, h, cx, cy, 1.6f);
             if (Shop.locked("h" + h.ordinal())) padlock(g, cx + 11, cy + 10);
         }
+    }
+
+    private void drawWallpapers(GuiGraphicsExtractor g) {
+        PhoneConfig cfg = PhoneConfig.get();
+        int w = Phone.W;
 
         // Wallpapers: the built-in ones, then the player's own pictures.
         Draw.text(g, tr("uphone.settings.wallpaper").toUpperCase(Phone.locale()), 24, WALL_Y - 13, Ui.SECONDARY);
@@ -209,31 +299,45 @@ public class SettingsApp extends App {
         Draw.centered(g, Draw.fit(tr(sure ? "uphone.settings.remove_again" : "uphone.settings.drop_hint"), w - 32), w / 2f, OWN_Y + 96,
                 sure ? 0xFFFF3B30 : Ui.SECONDARY);
 
-        // Toggles.
-        Ui.group(g, TOGGLES_Y, TOGGLE_ROWS, ROW);
-        String[] labels = {"uphone.settings.silent", "uphone.settings.sounds", "uphone.settings.notifications", "uphone.settings.clock24"};
-        boolean[] values = {cfg.silent, cfg.sounds, cfg.notifications, cfg.clock24h};
-        for (int i = 0; i < 4; i++) {
-            Draw.text(g, tr(labels[i]), 24, TOGGLES_Y + i * ROW + 11, Ui.LABEL);
-            Ui.toggle(g, w - 58, TOGGLES_Y + i * ROW + 5, values[i]);
-        }
-        Draw.text(g, tr("uphone.settings.autolock"), 24, TOGGLES_Y + 4 * ROW + 11, Ui.LABEL);
-        Draw.right(g, autoLockName(cfg.autoLock), w - 24, TOGGLES_Y + 4 * ROW + 11, Ui.BLUE);
-        Draw.text(g, tr("uphone.settings.sound"), 24, TOGGLES_Y + 5 * ROW + 11, Ui.LABEL);
-        Ui.chevron(g, w - 28, TOGGLES_Y + 5 * ROW + 11);
-
-        // About.
-        Ui.group(g, ABOUT_Y, 3, ABOUT_ROW);
-        String version = FabricLoader.getInstance().getModContainer(UPhone.MOD_ID)
-                .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("?");
-        Draw.text(g, tr("uphone.settings.version"), 24, ABOUT_Y + 9, Ui.LABEL);
-        Draw.right(g, "UPhone " + version, w - 24, ABOUT_Y + 9, Ui.SECONDARY);
-        drawKey(g, "uphone.settings.key", UPhone.openKey, 1);
-        drawKey(g, "uphone.settings.touch_key", UPhone.touchKey, 2);
     }
 
-    private void drawKey(GuiGraphicsExtractor g, String label, KeyMapping key, int row) {
-        float y = ABOUT_Y + row * ABOUT_ROW + 9;
+    /** The switches from {@code top}; the last two rows open the ringtones and the sound pages. */
+    private void drawSwitches(GuiGraphicsExtractor g, float top, int rows) {
+        PhoneConfig cfg = PhoneConfig.get();
+        int w = Phone.W;
+        Ui.group(g, top, rows, ROW);
+        String[] labels = {"uphone.settings.silent", "uphone.settings.sounds", "uphone.settings.notifications",
+                "uphone.settings.combat_quiet", "uphone.settings.break_warning", "uphone.settings.clock24",
+                "uphone.settings.battery", "uphone.settings.watch"};
+        boolean[] values = {cfg.silent, cfg.sounds, cfg.notifications, cfg.combatQuiet, cfg.breakWarning, cfg.clock24h,
+                cfg.battery, cfg.watch};
+        for (int i = 0; i < labels.length; i++) {
+            Draw.text(g, tr(labels[i]), 24, top + i * ROW + 11, Ui.LABEL);
+            Ui.toggle(g, w - 58, top + i * ROW + 5, values[i]);
+        }
+        float lockY = top + LOCK_ROW * ROW + 11, tonesY = lockY + ROW, soundY = tonesY + ROW;
+        Draw.text(g, tr("uphone.settings.autolock"), 24, lockY, Ui.LABEL);
+        Draw.right(g, autoLockName(cfg.autoLock), w - 24, lockY, Ui.BLUE);
+        if (rows < TOGGLE_ROWS) return;
+        Draw.text(g, tr("uphone.settings.tones"), 24, tonesY, Ui.LABEL);
+        Ui.chevron(g, w - 28, tonesY);
+        Draw.text(g, tr("uphone.settings.sound"), 24, soundY, Ui.LABEL);
+        Ui.chevron(g, w - 28, soundY);
+    }
+
+    private void drawAbout(GuiGraphicsExtractor g, float top) {
+        int w = Phone.W;
+        Ui.group(g, top, 3, ABOUT_ROW);
+        String version = FabricLoader.getInstance().getModContainer(UPhone.MOD_ID)
+                .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("?");
+        Draw.text(g, tr("uphone.settings.version"), 24, top + 9, Ui.LABEL);
+        Draw.right(g, "UPhone " + version, w - 24, top + 9, Ui.SECONDARY);
+        drawKey(g, "uphone.settings.key", UPhone.openKey, top, 1);
+        drawKey(g, "uphone.settings.touch_key", UPhone.touchKey, top, 2);
+    }
+
+    private void drawKey(GuiGraphicsExtractor g, String label, KeyMapping key, float top, int row) {
+        float y = top + row * ABOUT_ROW + 9;
         Draw.text(g, tr(label), 24, y, Ui.LABEL);
         String shown = binding == key ? tr("uphone.settings.press_key") : key.getTranslatedKeyMessage().getString();
         Draw.right(g, shown, Phone.W - 24, y, binding == key ? 0xFFFF9500 : Ui.BLUE);
@@ -250,6 +354,10 @@ public class SettingsApp extends App {
     /** The translated name of a shop item, "c7", "h3" or a phone number, "n7777777". */
     static String itemName(String item) {
         if (item.startsWith("n")) return tr("uphone.number.cool") + ": " + dev.vlads.uphone.net.Numbers.format(item.substring(1));
+        if (item.startsWith("p")) {
+            int p = Integer.parseInt(item.substring(1));
+            return p < PhoneModel.values().length ? PhoneModel.values()[p].title : item;
+        }
         boolean cover = item.startsWith("c");
         int i = Integer.parseInt(item.substring(1));
         Enum<?>[] all = cover ? PhoneStyle.Case.values() : PhoneStyle.Charm.values();
@@ -273,16 +381,18 @@ public class SettingsApp extends App {
         }
 
         // The own phone with the item on.
-        boolean cover = viewing.startsWith("c");
+        boolean cover = viewing.startsWith("c"), handset = viewing.startsWith("p");
         int i = Integer.parseInt(viewing.substring(1));
         PhoneStyle now = PhoneStyle.own();
-        PhoneStyle with = cover ? new PhoneStyle(PhoneStyle.Case.values()[i], now.charm())
+        PhoneStyle with = handset ? now : cover ? new PhoneStyle(PhoneStyle.Case.values()[i], now.charm())
                 : new PhoneStyle(now.cover(), PhoneStyle.Charm.values()[i]);
         PhoneConfig cfg = PhoneConfig.get();
-        PhoneModel make = PhoneModel.values()[Math.floorMod(cfg.model, PhoneModel.values().length)];
+        PhoneModel make = PhoneModel.values()[Math.floorMod(handset ? i : cfg.model, PhoneModel.values().length)];
         int color = PhoneModel.COLORS[Math.floorMod(cfg.color, PhoneModel.COLORS.length)];
         Draw.roundRect(g, 4, 80, w - 8, 218, 14, 0xFFD8D9E0);
 
+        g.pose().pushMatrix();
+        g.pose().translate((w - Phone.COL) / 2f, 0); // laid out for one column, in the middle of a wider screen
         // The back, where a case is seen, large on the right with the charm; the front small on the left.
         float wide = make.bodyW() + 2 * PhoneModel.RIM;
         float back = Math.min(194f / make.bodyH(), 94 / wide);
@@ -296,14 +406,16 @@ public class SettingsApp extends App {
         inUnits(g, left, 280 - make.bodyH() * front, front, () -> {
             make.drawBody(g, color, with);
             g.pose().translate(make.side, make.top);
-            Draw.image(g, Wallpapers.current(false), 0, 0, Phone.W, Phone.H, 300, 650);
+            Draw.image(g, Wallpapers.current(false), 0, 0, make.screenW(), Phone.H, 300, 650);
             make.drawCutout(g);
         });
         Draw.centered(g, tr("uphone.settings.view_front"), 38, 285, Ui.SECONDARY);
 
         // A close look: the material of the case, or the charm itself.
-        Draw.roundRect(g, 8, 87, 60, 60, 12, Ui.CELL);
-        if (cover && with.cover() != PhoneStyle.Case.NONE) {
+        if (!handset) Draw.roundRect(g, 8, 87, 60, 60, 12, Ui.CELL);
+        if (handset) {
+            // The phone itself is what is looked at: no close-up.
+        } else if (cover && with.cover() != PhoneStyle.Case.NONE) {
             Draw.roundRect(g, 11, 90, 54, 54, 10, 0xFFA9AAB4); // shows through a see-through case
             PhoneModel.picture(g, with.texture(), 11, 90, 54, 54, 10, 0.15f, 0.40f, 0.85f, 0.74f);
         } else if (!cover && with.charm() != PhoneStyle.Charm.NONE) {
@@ -311,6 +423,7 @@ public class SettingsApp extends App {
         } else {
             Draw.centered(g, "×", 38.5f, 113, Ui.SECONDARY);
         }
+        g.pose().popMatrix();
 
         priced = Shop.locked(viewing);
         if (personal() && !Personal.approved()) {
@@ -321,9 +434,9 @@ public class SettingsApp extends App {
         }
         if (!priced) {
             if (Shop.price(viewing) > 0) Draw.centered(g, tr("uphone.shop.yours"), w / 2f, 330, 0xFF34C759);
-            boolean worn = i == (cover ? now.cover().ordinal() : now.charm().ordinal());
+            boolean worn = i == (handset ? cfg.model : cover ? now.cover().ordinal() : now.charm().ordinal());
             Draw.roundRect(g, 20, PAY_Y, w - 40, 30, 12, worn ? 0xFFC7C7CC : Ui.BLUE);
-            Draw.centered(g, Draw.fit(tr(worn ? "uphone.settings.worn" : "uphone.settings.wear"), w - 44), w / 2f, PAY_Y + 11, 0xFFFFFFFF);
+            Draw.centered(g, Draw.fit(tr(worn ? "uphone.settings.worn" : handset ? "uphone.settings.choose_phone" : "uphone.settings.wear"), w - 44), w / 2f, PAY_Y + 11, 0xFFFFFFFF);
             return;
         }
         Draw.centered(g, tr("uphone.shop.price", Shop.price(viewing)), w / 2f, 302, 2, Ui.LABEL);
@@ -410,7 +523,10 @@ public class SettingsApp extends App {
         PhoneConfig cfg = PhoneConfig.get();
         int i = Integer.parseInt(viewing.substring(1));
         PhoneStyle now = PhoneStyle.own();
-        if (viewing.startsWith("c")) {
+        if (viewing.startsWith("p")) {
+            if (i == cfg.model) return false;
+            cfg.model = i;
+        } else if (viewing.startsWith("c")) {
             if (i == now.cover().ordinal()) return false;
             cfg.phoneCase = i;
         } else {
@@ -473,7 +589,7 @@ public class SettingsApp extends App {
     /** A small picture of one make, in the chosen colour and wallpaper. */
     private void drawMake(GuiGraphicsExtractor g, PhoneModel make, int i, boolean chosen, PhoneConfig cfg) {
         float s = MODEL_H / make.bodyH(), w = make.bodyW() * s;
-        float x = makeX(i) - w / 2, y = PHONE_Y + 8;
+        float x = makeX(i) - w / 2, y = makeY(i);
         if (chosen) Draw.roundRect(g, x - 4, y - 4, w + 8, MODEL_H + 8, 8, Ui.BLUE);
         if (chosen) Draw.roundRect(g, x - 2.5f, y - 2.5f, w + 5, MODEL_H + 5, 7, Ui.CELL);
         Matrix3x2fStack pose = g.pose();
@@ -484,10 +600,11 @@ public class SettingsApp extends App {
         Draw.k = k * s;
         make.drawBody(g, PhoneModel.COLORS[Math.floorMod(cfg.color, PhoneModel.COLORS.length)], PhoneStyle.own());
         pose.translate(make.side, make.top);
-        Draw.image(g, Wallpapers.current(false), 0, 0, Phone.W, Phone.H, 300, 650);
+        Draw.image(g, Wallpapers.current(false), 0, 0, make.screenW(), Phone.H, 300, 650);
         make.drawCutout(g);
         Draw.k = k;
         pose.popMatrix();
+        if (Shop.locked(make.item())) padlock(g, x + w - 5, y + MODEL_H - 9);
     }
 
     private void thumb(GuiGraphicsExtractor g, Identifier tex, float x, float y, boolean chosen) {
@@ -523,8 +640,14 @@ public class SettingsApp extends App {
     }
 
     private static float makeX(int i) {
-        float cell = (Phone.W - 24) / (float) PhoneModel.values().length;
-        return 12 + cell * i + cell / 2;
+        float cell = (Phone.W - 24) / (float) MODEL_COLUMNS;
+        int inRow = Math.min(MODEL_COLUMNS, PhoneModel.values().length - i / MODEL_COLUMNS * MODEL_COLUMNS);
+        // A row that is not full stands in the middle.
+        return 12 + cell * (i % MODEL_COLUMNS) + cell / 2 + cell * (MODEL_COLUMNS - inRow) / 2;
+    }
+
+    private static float makeY(int i) {
+        return PHONE_Y + 8 + i / MODEL_COLUMNS * MODEL_STEP;
     }
 
     private static float thumbX(int i) {
@@ -566,23 +689,33 @@ public class SettingsApp extends App {
         return Gallery.photos().stream().filter(p -> !p.video && !p.gif).toList();
     }
 
+    /** Three pictures across, whatever the width. */
+    private static float pickW() {
+        return (Phone.W - 16) / 3f;
+    }
+
     private void renderPick(GuiGraphicsExtractor g) {
+        if (crop != null) {
+            crop.render(g);
+            return;
+        }
         int w = Phone.W;
+        float pw = pickW();
         Draw.text(g, tr("uphone.msg.cancel"), 12, Phone.STATUS + 8, Ui.BLUE);
         Draw.centered(g, tr("uphone.msg.pick"), w / 2f, Phone.STATUS + 22, Ui.LABEL);
         List<Gallery.Photo> list = pickable();
         if (list.isEmpty()) Draw.centered(g, tr("uphone.msg.no_photos"), w / 2f, 180, Ui.SECONDARY);
         g.enableScissor(0, (int) PICK_Y, w, (int) REMOVE_Y - 6);
         for (int i = 0; i < list.size(); i++) {
-            float x = 4 + i % 3 * (PICK_W + 4), y = PICK_Y + i / 3 * (PICK_H + 4) - pickScroll;
+            float x = 4 + i % 3 * (pw + 4), y = PICK_Y + i / 3 * (PICK_H + 4) - pickScroll;
             if (y < PICK_Y - PICK_H || y > Phone.H) continue;
             Gallery.Photo p = list.get(i);
             Gallery.want(p);
-            Draw.rect(g, x, y, PICK_W, PICK_H, 0xFFE5E5EA);
+            Draw.rect(g, x, y, pw, PICK_H, 0xFFE5E5EA);
             if (p.tex == null) continue;
-            float k = Math.max(PICK_W / p.w, PICK_H / p.h);
-            g.enableScissor(Math.round(x), Math.round(y), Math.round(x + PICK_W), Math.round(y + PICK_H));
-            Draw.image(g, p.tex, x + (PICK_W - p.w * k) / 2, y + (PICK_H - p.h * k) / 2, p.w * k, p.h * k, p.w, p.h);
+            float k = Math.max(pw / p.w, PICK_H / p.h);
+            g.enableScissor(Math.round(x), Math.round(y), Math.round(x + pw), Math.round(y + PICK_H));
+            Draw.image(g, p.tex, x + (pw - p.w * k) / 2, y + (PICK_H - p.h * k) / 2, p.w * k, p.h * k, p.w, p.h);
             g.disableScissor();
         }
         g.disableScissor();
@@ -593,6 +726,18 @@ public class SettingsApp extends App {
     }
 
     private boolean clickPick(double mx, double my) {
+        if (crop != null) {
+            Crop.Tap tap = crop.press(mx, my);
+            if (tap == Crop.Tap.NONE) return false;
+            if (tap == Crop.Tap.USED) return true;
+            if (tap == Crop.Tap.DONE) {
+                picking.set(crop.photo.file, crop.zoom(), crop.cx(), crop.cy());
+                picking = null;
+            }
+            crop = null;
+            phone.click();
+            return true;
+        }
         if (my < PICK_Y) {
             if (mx < 70) {
                 picking = null;
@@ -605,9 +750,14 @@ public class SettingsApp extends App {
             proposing = false;
         } else {
             List<Gallery.Photo> list = pickable();
-            int col = (int) ((mx - 4) / (PICK_W + 4)), row = (int) ((my - PICK_Y + pickScroll) / (PICK_H + 4));
+            int col = (int) ((mx - 4) / (pickW() + 4)), row = (int) ((my - PICK_Y + pickScroll) / (PICK_H + 4));
             int i = row * 3 + col;
             if (my >= REMOVE_Y - 6 || col < 0 || col > 2 || i < 0 || i >= list.size()) return false;
+            if (!proposing && picking == Avatars.CHAT) { // first the player chooses what the circle shows
+                crop = new Crop(list.get(i));
+                phone.click();
+                return true;
+            }
             if (proposing) Personal.offer(list.get(i).file);
             else picking.set(list.get(i).file);
             picking = null;
@@ -619,41 +769,67 @@ public class SettingsApp extends App {
 
     @Override
     public boolean back() {
+        if (crop != null) { // back to the photos
+            crop = null;
+            return true;
+        }
         if (picking != null || proposing) { // back to the page that asked for it
             picking = null;
             proposing = false;
             return true;
         }
-        if (viewing.isEmpty() && !sounding) return false;
+        if (viewing.isEmpty() && !sounding && !toning) return false;
         if (sounding) SoundPage.release();
-        sounding = false;
+        if (toning) Ringtones.stopPreview();
+        sounding = toning = false;
         viewing = "";
         return true;
     }
 
     @Override
     public void drag(double mx, double my) {
-        if (sounding) SoundPage.drag(mx, my);
+        if (crop != null) {
+            if (Ui.broad()) crop.drag(mx - Phone.W / 2.0, my);
+            else crop.drag(mx, my);
+            return;
+        }
+        if (!sounding) return;
+        if (Ui.broad()) {
+            int half = Phone.W / 2;
+            Ui.column(half, () -> SoundPage.drag(mx - half, my));
+        } else {
+            SoundPage.drag(mx, my);
+        }
     }
 
     @Override
     public void release(double mx, double my) {
+        if (crop != null) crop.release();
         if (sounding) SoundPage.release();
     }
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
+        boolean broad = Ui.broad(), right = broad && mx >= Phone.W / 2f;
+        if ((!broad || right) && scrollSubPage(amount)) return true;
+        if (right) pageScroll = Math.max(0, Math.min(maxPageScroll(), pageScroll - (float) amount * 24));
+        else scroll = Math.max(0, Math.min((broad ? LIST_END : END) - Phone.H, scroll - (float) amount * 24));
+        return true;
+    }
+
+    private boolean scrollSubPage(double amount) {
         if (sounding) {
             SoundPage.scroll(amount);
-            return true;
-        }
-        if (picking != null || proposing) {
+        } else if (toning) {
+            TonePage.scroll(amount);
+        } else if (crop != null) {
+            crop.wheel(amount);
+        } else if (picking != null || proposing) {
             float max = Math.max(0, (pickable().size() + 2) / 3 * (PICK_H + 4) - (REMOVE_Y - 6 - PICK_Y));
             pickScroll = Math.max(0, Math.min(max, pickScroll - (float) amount * 24));
-            return true;
+        } else {
+            return !viewing.isEmpty();
         }
-        if (!viewing.isEmpty()) return true;
-        scroll = Math.max(0, Math.min(END - Phone.H, scroll - (float) amount * 24));
         return true;
     }
 
@@ -663,8 +839,12 @@ public class SettingsApp extends App {
         binding = null;
         if (sounding) SoundPage.release();
         picking = null;
-        proposing = sounding = false;
+        crop = null;
+        Ringtones.stopPreview();
+        proposing = sounding = toning = false;
         viewing = removing = "";
+        page = 0;
+        pageScroll = 0;
         PhoneConfig.editingLock = false;
     }
 
@@ -691,23 +871,84 @@ public class SettingsApp extends App {
     }
 
     @Override
-    public boolean click(double mx, double my0) {
+    public boolean click(double mx, double my) {
+        if (Ui.broad()) {
+            int half = Phone.W / 2;
+            binding = null;
+            boolean[] hit = new boolean[1];
+            Ui.column(half, () -> hit[0] = mx < half ? clickList(mx, my) : clickPane(mx - half, my));
+            return hit[0];
+        }
+        return onSubPage() ? clickSubPage(mx, my) : clickPage(mx, my, my + scroll);
+    }
+
+    private boolean clickSubPage(double mx, double my) {
         if (sounding) {
-            if (!SoundPage.click(phone, mx, my0)) sounding = false; // the page clicks by itself
+            if (!SoundPage.click(phone, mx, my)) sounding = false; // the page clicks by itself
             return true;
         }
-        if (picking != null || proposing) return clickPick(mx, my0);
-        if (!viewing.isEmpty()) return clickItem(mx, my0);
+        if (toning) {
+            if (!TonePage.click(phone, mx, my)) toning = false;
+            return true;
+        }
+        if (picking != null || proposing) return clickPick(mx, my);
+        return clickItem(mx, my);
+    }
+
+    private boolean clickList(double mx, double my0) {
+        if (my0 < Phone.STATUS) return false;
         double my = my0 + scroll;
-        PhoneConfig cfg = PhoneConfig.get();
-        binding = null;
-        if (Draw.inside(mx, my, 12, TOP, Phone.W - 24, PROFILE_H) && my0 >= Phone.STATUS) {
-            picking = Avatars.CHAT;
-            pickScroll = 0;
-            Gallery.refresh();
+        if (Draw.inside(mx, my, 12, TOP, Phone.W - 24, PROFILE_H)) {
+            closeSubPage();
+            return pickProfile();
+        }
+        for (int i = 0; i < PAGES.length; i++) {
+            if (!Draw.inside(mx, my, 12, NAV_Y + i * ROW, Phone.W - 24, ROW)) continue;
+            closeSubPage();
+            if (i == PAGES.length - 1) {
+                sounding = true;
+            } else if (i == PAGES.length - 2) {
+                openTones();
+            } else {
+                page = i;
+                pageScroll = 0;
+            }
             phone.click();
             return true;
         }
+        return clickSwitches(mx, my, SWITCH_Y, TOGGLE_ROWS - 2) || clickKeys(mx, my, KEYS_Y);
+    }
+
+    private boolean clickPane(double mx, double my) {
+        if (onSubPage()) return clickSubPage(mx, my);
+        double at = my - PANE_Y + pageScroll + PAGE_Y[page];
+        if (my < Phone.STATUS || at < PAGE_Y[page] - 18 || at >= PAGE_Y[page] + PAGE_H[page]) return false;
+        return clickPage(mx, my, at);
+    }
+
+    private void closeSubPage() {
+        if (sounding) SoundPage.release();
+        Ringtones.stopPreview();
+        sounding = toning = proposing = false;
+        picking = null;
+        crop = null;
+        viewing = "";
+    }
+
+    private boolean pickProfile() {
+        picking = Avatars.CHAT;
+        crop = null;
+        pickScroll = 0;
+        Gallery.refresh();
+        phone.click();
+        return true;
+    }
+
+    /** A tap on the long page: {@code my0} on the screen, {@code my} on the page. */
+    private boolean clickPage(double mx, double my0, double my) {
+        PhoneConfig cfg = PhoneConfig.get();
+        binding = null;
+        if (Draw.inside(mx, my, 12, TOP, Phone.W - 24, PROFILE_H) && my0 >= Phone.STATUS) return pickProfile();
         if (my >= WALL_Y + 8 && my < WALL_Y + 28) {
             PhoneConfig.editingLock = mx < Phone.W / 2f;
             phone.click();
@@ -719,18 +960,21 @@ public class SettingsApp extends App {
         }
         boolean lock = PhoneConfig.editingLock;
         for (int i = 0; i < PhoneModel.values().length; i++) {
-            float half = (Phone.W - 24) / (float) PhoneModel.values().length / 2;
-            if (Draw.inside(mx, my, makeX(i) - half, PHONE_Y, 2 * half, MODEL_ROW)) {
+            float half = (Phone.W - 24) / (float) MODEL_COLUMNS / 2;
+            if (Draw.inside(mx, my, makeX(i) - half, makeY(i) - 6, 2 * half, MODEL_STEP)) {
+                if (Shop.locked(PhoneModel.values()[i].item())) { // its page, with the price
+                    viewing = PhoneModel.values()[i].item();
+                    priced = true;
+                    buyAt = System.currentTimeMillis();
+                    againAt = 0;
+                    phone.click();
+                    return true;
+                }
                 cfg.model = i;
                 return changed(cfg);
             }
         }
-        for (int row = 1; row <= 2; row++) {
-            if (!Draw.inside(mx, my, 12, ABOUT_Y + row * ABOUT_ROW, Phone.W - 24, ABOUT_ROW)) continue;
-            binding = row == 1 ? UPhone.openKey : UPhone.touchKey;
-            phone.click();
-            return true;
-        }
+        if (clickKeys(mx, my, ABOUT_Y)) return true;
         for (int i = 0; i < PhoneModel.COLORS.length; i++) {
             if (Math.hypot(mx - swatchX(i), my - (PHONE_Y + MODEL_ROW + COLOR_ROW / 2)) < SWATCH / 2 + 3) {
                 cfg.color = i;
@@ -778,21 +1022,48 @@ public class SettingsApp extends App {
             cfg.setOwnWallpaper(lock, files.get(i).getFileName().toString());
             return changed(cfg);
         }
-        for (int i = 0; i < TOGGLE_ROWS; i++) {
-            if (!Draw.inside(mx, my, 12, TOGGLES_Y + i * ROW, Phone.W - 24, ROW)) continue;
-            if (i == 5) {
-                sounding = true;
+        return clickSwitches(mx, my, TOGGLES_Y, TOGGLE_ROWS);
+    }
+
+    private boolean clickKeys(double mx, double my, float top) {
+        for (int row = 1; row <= 2; row++) {
+            if (!Draw.inside(mx, my, 12, top + row * ABOUT_ROW, Phone.W - 24, ABOUT_ROW)) continue;
+            binding = row == 1 ? UPhone.openKey : UPhone.touchKey;
+            phone.click();
+            return true;
+        }
+        return false;
+    }
+
+    private boolean clickSwitches(double mx, double my, float top, int rows) {
+        PhoneConfig cfg = PhoneConfig.get();
+        for (int i = 0; i < rows; i++) {
+            if (!Draw.inside(mx, my, 12, top + i * ROW, Phone.W - 24, ROW)) continue;
+            if (i >= TONES_ROW) {
+                if (i == TONES_ROW) openTones();
+                else sounding = true;
                 phone.click();
                 return true;
             }
-            if (i == 4) cfg.autoLock = nextAutoLock(cfg.autoLock);
-            else if (i == 0) cfg.silent = !cfg.silent;
-            else if (i == 1) cfg.sounds = !cfg.sounds;
-            else if (i == 2) cfg.notifications = !cfg.notifications;
-            else cfg.clock24h = !cfg.clock24h;
+            switch (i) {
+                case 0 -> cfg.silent = !cfg.silent;
+                case 1 -> cfg.sounds = !cfg.sounds;
+                case 2 -> cfg.notifications = !cfg.notifications;
+                case 3 -> cfg.combatQuiet = !cfg.combatQuiet;
+                case 4 -> cfg.breakWarning = !cfg.breakWarning;
+                case 5 -> cfg.clock24h = !cfg.clock24h;
+                case 6 -> cfg.battery = !cfg.battery;
+                case 7 -> cfg.watch = !cfg.watch;
+                default -> cfg.autoLock = nextAutoLock(cfg.autoLock);
+            }
             return changed(cfg);
         }
         return false;
+    }
+
+    private void openTones() {
+        toning = true;
+        TonePage.open();
     }
 
     private boolean changed(PhoneConfig cfg) {

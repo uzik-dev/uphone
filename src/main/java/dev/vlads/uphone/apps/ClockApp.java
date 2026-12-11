@@ -12,8 +12,12 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
-/** A stopwatch with laps, a timer and alarms by the real clock; both ring even when the phone is in the pocket. */
+/**
+ * A stopwatch with laps, a timer and alarms by the real clock; both ring even when the phone is in the pocket. On the
+ * open Duo the controls stand on the left and the laps, the usual timer lengths or the alarms on the right.
+ */
 public class ClockApp extends App {
     private static final int[] PRESETS = {1, 3, 5, 10, 15};
     private static final String[] TABS = {"stopwatch", "timer", "alarm"};
@@ -24,6 +28,8 @@ public class ClockApp extends App {
     private static final float ADD_Y = 154, LIST_Y = 190, ROW = 34;
     private static final int MAX_ALARMS = 5;
     private static final long RING_MS = 30_000, SNOOZE_MS = 5 * 60_000;
+    /** On the open Duo: how far the left half is lowered, where the right one's list starts, and its timer rows. */
+    private static final float DROP = 50, SIDE_Y = 80, PRESET_ROW = 40;
     private int tab;
 
     // Stopwatch.
@@ -73,30 +79,77 @@ public class ClockApp extends App {
         return System.currentTimeMillis() < ringUntil;
     }
 
+    /** Where the tabs, laid out for one column, begin: in the middle of a wider screen. */
+    private static float tabsLeft() {
+        return (Phone.W - Phone.COL) / 2f;
+    }
+
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
+        int w = Phone.W;
         if (ringing()) {
-            renderRinging(g, mx, my);
+            if (Ui.broad()) Ui.column(g, w / 4f, w / 2, () -> renderRinging(g, mx - w / 4, my));
+            else renderRinging(g, mx, my);
             return;
         }
         // Tabs.
-        Draw.roundRect(g, TAB_X[0], TABS_Y, TAB_X[3] - TAB_X[0], 22, 8, 0xFF1C1C1E);
-        Draw.roundRect(g, TAB_X[tab] + 2, TABS_Y + 2, TAB_X[tab + 1] - TAB_X[tab] - 4, 18, 7, 0xFF3A3A3C);
+        float ox = tabsLeft();
+        Draw.roundRect(g, ox + TAB_X[0], TABS_Y, TAB_X[3] - TAB_X[0], 22, 8, 0xFF1C1C1E);
+        Draw.roundRect(g, ox + TAB_X[tab] + 2, TABS_Y + 2, TAB_X[tab + 1] - TAB_X[tab] - 4, 18, 7, 0xFF3A3A3C);
         for (int i = 0; i < TABS.length; i++)
-            Draw.centered(g, tr("uphone.clock." + TABS[i]), (TAB_X[i] + TAB_X[i + 1]) / 2, TABS_Y + 7, 0xFFFFFFFF);
-        if (tab == 0) renderStopwatch(g, mx, my);
-        else if (tab == 1) renderTimer(g, mx, my);
-        else renderAlarms(g);
+            Draw.centered(g, tr("uphone.clock." + TABS[i]), ox + (TAB_X[i] + TAB_X[i + 1]) / 2, TABS_Y + 7, 0xFFFFFFFF);
+        if (!Ui.broad()) {
+            renderTool(g, mx, my, false);
+            return;
+        }
+        int half = w / 2;
+        Ui.column(g, 0, half, () -> {
+            g.pose().translate(0, DROP);
+            renderTool(g, mx, my - DROP, true);
+        });
+        Ui.column(g, half, half, () -> renderSide(g));
+        Draw.rect(g, half - 0.5f, SIDE_Y, 0.5f, Phone.H - SIDE_Y - 20, 0xFF333336);
     }
 
-    private void renderStopwatch(GuiGraphicsExtractor g, double mx, double my) {
+    /** The chosen tool; {@code split} leaves out what stands on the right half of the open Duo. */
+    private void renderTool(GuiGraphicsExtractor g, double mx, double my, boolean split) {
+        if (tab == 0) renderStopwatch(g, mx, my, split);
+        else if (tab == 1) renderTimer(g, mx, my, split);
+        else renderAlarms(g, split);
+    }
+
+    private void renderSide(GuiGraphicsExtractor g) {
+        int w = Phone.W;
+        if (tab == 0) {
+            laps(g, SIDE_Y + 6);
+        } else if (tab == 1) {
+            // The usual lengths, large; dim while one is counting.
+            boolean idle = tIdle();
+            for (int i = 0; i < PRESETS.length; i++) {
+                float y = SIDE_Y + i * PRESET_ROW;
+                boolean on = idle && tLength == PRESETS[i] * 60_000L;
+                Draw.roundRect(g, 40, y, w - 80, PRESET_ROW - 8, 10, on ? 0xFFFF9F0A : 0xFF1C1C1E);
+                Draw.centered(g, PRESETS[i] + tr("uphone.clock.min"), w / 2f, y + 9, 1.5f,
+                        on ? 0xFF000000 : idle ? 0xFFFFFFFF : 0xFF8A8A8E);
+            }
+        } else {
+            alarmList(g, SIDE_Y);
+        }
+    }
+
+    private void renderStopwatch(GuiGraphicsExtractor g, double mx, double my, boolean split) {
         int w = Phone.W;
         long t = swTime();
         Draw.centered(g, String.format("%02d:%02d,%02d", t / 60_000, t / 1000 % 60, t / 10 % 100), w / 2f, BIG_Y, 3.5f, 0xFFFFFFFF);
         button(g, 50, swRunning ? tr("uphone.clock.lap") : tr("uphone.clock.reset"), 0xFF333336, 0xFFFFFFFF, mx, my);
         button(g, w - 50, swRunning ? tr("uphone.clock.stop") : tr("uphone.clock.start"),
                 swRunning ? 0xFF3A1513 : 0xFF0E2A14, swRunning ? 0xFFFF453A : 0xFF30D158, mx, my);
-        float y = BTN_Y + BTN_R + 24;
+        if (!split) laps(g, BTN_Y + BTN_R + 24);
+    }
+
+    /** The laps, the newest first, from {@code y} down. */
+    private void laps(GuiGraphicsExtractor g, float y) {
+        int w = Phone.W;
         for (int i = laps.size() - 1; i >= 0 && y < Phone.H - 20; i--) {
             long prev = i == 0 ? 0 : laps.get(i - 1), lap = laps.get(i) - prev;
             Draw.rect(g, 16, y - 6, w - 32, 0.5f, 0xFF333336);
@@ -106,13 +159,13 @@ public class ClockApp extends App {
         }
     }
 
-    private void renderTimer(GuiGraphicsExtractor g, double mx, double my) {
+    private void renderTimer(GuiGraphicsExtractor g, double mx, double my, boolean split) {
         int w = Phone.W;
         boolean idle = tIdle();
         if (idle) {
             // Any length, hours to seconds, and the usual ones under it.
             picker(g, timerParts(), new String[]{tr("uphone.clock.hour"), tr("uphone.clock.min"), tr("uphone.clock.sec")});
-            for (int i = 0; i < PRESETS.length; i++) {
+            for (int i = 0; !split && i < PRESETS.length; i++) {
                 float x = presetX(i);
                 boolean on = tLength == PRESETS[i] * 60_000L;
                 Draw.roundRect(g, x - 15, BTN_Y - 52, 30, 18, 9, on ? 0xFFFF9F0A : 0xFF2C2C2E);
@@ -140,20 +193,26 @@ public class ClockApp extends App {
                 tRunning ? 0xFF3A2A0E : 0xFF0E2A14, tRunning ? 0xFFFF9F0A : 0xFF30D158, mx, my);
     }
 
-    private void renderAlarms(GuiGraphicsExtractor g) {
+    private void renderAlarms(GuiGraphicsExtractor g, boolean split) {
         int w = Phone.W;
         List<PhoneConfig.Alarm> alarms = PhoneConfig.get().alarms;
         picker(g, new int[]{pickHour, pickMinute}, null);
         boolean full = alarms.size() >= MAX_ALARMS;
         Draw.roundRect(g, w / 2f - 50, ADD_Y, 100, 22, 11, full ? 0xFF2C2C2E : 0xFFFF9F0A);
         Draw.centered(g, tr("uphone.clock.add"), w / 2f, ADD_Y + 7, full ? 0xFF8A8A8E : 0xFF000000);
+        if (!split) alarmList(g, LIST_Y);
+    }
+
+    private void alarmList(GuiGraphicsExtractor g, float top) {
+        int w = Phone.W;
+        List<PhoneConfig.Alarm> alarms = PhoneConfig.get().alarms;
         if (alarms.isEmpty()) {
-            Draw.centered(g, tr("uphone.clock.no_alarms"), w / 2f, LIST_Y + 14, 0xFF8A8A8E);
-            Draw.centered(g, tr("uphone.clock.real_time"), w / 2f, LIST_Y + 28, 0xFF8A8A8E);
+            Draw.centered(g, tr("uphone.clock.no_alarms"), w / 2f, top + 14, 0xFF8A8A8E);
+            Draw.centered(g, tr("uphone.clock.real_time"), w / 2f, top + 28, 0xFF8A8A8E);
         }
         for (int i = 0; i < alarms.size() && i < MAX_ALARMS; i++) {
             PhoneConfig.Alarm a = alarms.get(i);
-            float y = LIST_Y + i * ROW;
+            float y = top + i * ROW;
             Draw.rect(g, 12, y, w - 24, 0.5f, 0xFF333336);
             Draw.text(g, time(a.minute), 14, y + 9, 2, a.at > 0 ? 0xFFFFFFFF : 0xFF8A8A8E);
             Ui.toggle(g, w - 72, y + 7, a.at > 0);
@@ -241,23 +300,41 @@ public class ClockApp extends App {
     @Override
     public boolean click(double mx, double my) {
         int w = Phone.W;
-        boolean left = Math.hypot(mx - 50, my - BTN_Y) < BTN_R, right = Math.hypot(mx - (w - 50), my - BTN_Y) < BTN_R;
         if (ringing()) {
-            if (!left && !right) return false;
-            ringUntil = 0;
-            if (left) { // stopping leaves another alarm's snooze alone
-                snoozeAt = System.currentTimeMillis() + SNOOZE_MS;
-                snoozeMinute = ringMinute;
-            }
-            Banner.dismiss();
+            return Ui.broad() ? inColumn(w / 2, () -> clickRinging(mx - w / 4, my)) : clickRinging(mx, my);
+        }
+        float ox = tabsLeft();
+        if (Draw.inside(mx, my, ox + TAB_X[0], TABS_Y, TAB_X[3] - TAB_X[0], 22)) {
+            tab = mx - ox < TAB_X[1] ? 0 : mx - ox < TAB_X[2] ? 1 : 2;
             phone.click();
             return true;
         }
-        if (Draw.inside(mx, my, TAB_X[0], TABS_Y, TAB_X[3] - TAB_X[0], 22)) {
-            tab = mx < TAB_X[1] ? 0 : mx < TAB_X[2] ? 1 : 2;
-            phone.click();
-            return true;
+        if (!Ui.broad()) return clickTool(mx, my, false);
+        int half = w / 2;
+        return inColumn(half, () -> mx < half ? clickTool(mx, my - DROP, true) : clickSide(mx - half, my));
+    }
+
+    private static boolean inColumn(int width, BooleanSupplier work) {
+        boolean[] done = new boolean[1];
+        Ui.column(width, () -> done[0] = work.getAsBoolean());
+        return done[0];
+    }
+
+    private boolean clickRinging(double mx, double my) {
+        boolean left = Math.hypot(mx - 50, my - BTN_Y) < BTN_R, right = Math.hypot(mx - (Phone.W - 50), my - BTN_Y) < BTN_R;
+        if (!left && !right) return false;
+        ringUntil = 0;
+        if (left) { // stopping leaves another alarm's snooze alone
+            snoozeAt = System.currentTimeMillis() + SNOOZE_MS;
+            snoozeMinute = ringMinute;
         }
+        Banner.dismiss();
+        phone.click();
+        return true;
+    }
+
+    private boolean clickTool(double mx, double my, boolean split) {
+        boolean left = Math.hypot(mx - 50, my - BTN_Y) < BTN_R, right = Math.hypot(mx - (Phone.W - 50), my - BTN_Y) < BTN_R;
         if (tab == 0) {
             long now = System.currentTimeMillis();
             if (right) {
@@ -279,11 +356,22 @@ public class ClockApp extends App {
             phone.click();
             return true;
         }
-        return tab == 1 ? clickTimer(mx, my, left, right) : clickAlarms(mx, my);
+        return tab == 1 ? clickTimer(mx, my, left, right, split) : clickAlarms(mx, my, split);
     }
 
-    private boolean clickTimer(double mx, double my, boolean left, boolean right) {
-        if (tIdle()) {
+    /** The right half of the open Duo: the timer's usual lengths or the alarms. */
+    private boolean clickSide(double mx, double my) {
+        if (tab == 2) return clickRows(mx, my, SIDE_Y);
+        if (tab != 1 || !tIdle() || mx < 40 || mx >= Phone.W - 40 || my < SIDE_Y) return false;
+        int i = (int) ((my - SIDE_Y) / PRESET_ROW);
+        if (i >= PRESETS.length || my >= SIDE_Y + i * PRESET_ROW + PRESET_ROW - 8) return false;
+        tLength = PRESETS[i] * 60_000L;
+        phone.click();
+        return true;
+    }
+
+    private boolean clickTimer(double mx, double my, boolean left, boolean right, boolean split) {
+        if (tIdle() && !split) {
             for (int i = 0; i < PRESETS.length; i++) {
                 if (Draw.inside(mx, my, presetX(i) - 15, BTN_Y - 52, 30, 18)) {
                     tLength = PRESETS[i] * 60_000L;
@@ -310,24 +398,31 @@ public class ClockApp extends App {
         return true;
     }
 
-    private boolean clickAlarms(double mx, double my) {
+    private boolean clickAlarms(double mx, double my, boolean split) {
         int w = Phone.W;
         PhoneConfig config = PhoneConfig.get();
         List<PhoneConfig.Alarm> alarms = config.alarms;
-        if (Draw.inside(mx, my, w / 2f - 50, ADD_Y, 100, 22)) {
-            if (alarms.size() >= MAX_ALARMS) return false;
-            PhoneConfig.Alarm a = new PhoneConfig.Alarm();
-            a.minute = pickHour * 60 + pickMinute;
-            a.at = next(a.minute);
-            alarms.add(a);
-        } else {
-            int row = (int) Math.floor((my - LIST_Y) / ROW);
-            if (row < 0 || row >= alarms.size() || row >= MAX_ALARMS) return false;
-            PhoneConfig.Alarm a = alarms.get(row);
-            if (mx >= w - 32) alarms.remove(row);
-            else if (mx >= w - 76) a.at = a.at > 0 ? 0 : next(a.minute);
-            else return false;
-        }
+        if (!Draw.inside(mx, my, w / 2f - 50, ADD_Y, 100, 22)) return !split && clickRows(mx, my, LIST_Y);
+        if (alarms.size() >= MAX_ALARMS) return false;
+        PhoneConfig.Alarm a = new PhoneConfig.Alarm();
+        a.minute = pickHour * 60 + pickMinute;
+        a.at = next(a.minute);
+        alarms.add(a);
+        config.save();
+        phone.click();
+        return true;
+    }
+
+    private boolean clickRows(double mx, double my, float top) {
+        int w = Phone.W;
+        PhoneConfig config = PhoneConfig.get();
+        List<PhoneConfig.Alarm> alarms = config.alarms;
+        int row = (int) Math.floor((my - top) / ROW);
+        if (row < 0 || row >= alarms.size() || row >= MAX_ALARMS) return false;
+        PhoneConfig.Alarm a = alarms.get(row);
+        if (mx >= w - 32) alarms.remove(row);
+        else if (mx >= w - 76) a.at = a.at > 0 ? 0 : next(a.minute);
+        else return false;
         config.save();
         phone.click();
         return true;
@@ -335,7 +430,11 @@ public class ClockApp extends App {
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
-        return !ringing() && amount != 0 && turn(mx, my, amount > 0 ? 1 : -1);
+        if (ringing() || amount == 0) return false;
+        int step = amount > 0 ? 1 : -1;
+        if (!Ui.broad()) return turn(mx, my, step);
+        int half = Phone.W / 2;
+        return mx < half && inColumn(half, () -> turn(mx, my - DROP, step));
     }
 
     @Override

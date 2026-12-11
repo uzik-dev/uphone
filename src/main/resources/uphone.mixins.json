@@ -11,7 +11,10 @@
     "GameRendererBobInvoker",
     "CameraMixin",
     "HumanoidModelMixin",
-    "PhoneArmMixin"
+    "PhoneArmMixin",
+    "CombatMixin",
+    "AvatarRenderStateMixin",
+    "LocalPlayerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -7,6 +7,7 @@ import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.apps.Apps;
 import dev.vlads.uphone.ui.Banner;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.resources.language.I18n;
@@ -48,8 +49,12 @@ public final class Shop {
      * The server's line about money received, alone on its line so that nothing typed in chat can pass for it:
      * " - Nick отправил вам 300.00 нефтей. Сообщение: uphone c7".
      */
-    private static final Pattern PAID = Pattern.compile("(?m)^[\\s◆•\\-]*(?:Игрок )?([A-Za-z0-9_]{1,16}) отправила? вам "
-            + "([0-9][0-9 \\u00a0.,]*) нефт[а-яё]*\\.? *Сообщение: *uphone ([ch][0-9]{1,2}|[nm][0-9]{1,15})\\s*$");
+    private static final String MONEY = "(?m)^[\\s◆•\\-]*(?:Игрок )?([A-Za-z0-9_]{1,16}) отправила? вам "
+            + "([0-9][0-9 \\u00a0.,]*) нефт[а-яё]*\\.?";
+    private static final Pattern PAID = Pattern.compile(MONEY
+            + " *Сообщение: *uphone ([chp][0-9]{1,2}|[nm][0-9]{1,15})\\s*$");
+    /** The same line with any message or none, for the {@link Wallet}. */
+    static final Pattern RECEIVED = Pattern.compile(MONEY + "(?: *Сообщение: *([^\\n]*?))?\\s*$");
     /** A cool number as it was paid for before numbers grew to eight digits: the relay takes it for the longer one. */
     private static final Pattern OLD_COOL = Pattern.compile("n([1-9])\\1{6}");
     /** Built in, for a relay that does not list them all: nothing that is sold ever turns free. */
@@ -77,6 +82,9 @@ public final class Shop {
         for (int i : new int[]{9, 13, 14, 15, 16, 17}) BUILT_IN.put("c" + i, 350);
         for (int i = 18; i <= 21; i++) BUILT_IN.put("c" + i, 400); // hand-made designs
         BUILT_IN.put("c22", 500); // the buyer's own picture
+        BUILT_IN.put("p4", 750); // phones: UPhone 18, UPhone Duo, Samsuzh Flip
+        BUILT_IN.put("p5", 1500);
+        BUILT_IN.put("p6", 1000);
         for (int i = 3; i <= 14; i++) BUILT_IN.put("h" + i, 150);
         for (int i = 1; i <= 9; i++) BUILT_IN.put("n" + String.valueOf(i).repeat(Numbers.DIGITS), 750);
         PRICES.putAll(BUILT_IN);
@@ -94,7 +102,13 @@ public final class Shop {
         Messenger.HANDLERS.put("orders", m -> readOrders(m.getAsJsonArray("orders")));
         Messenger.HANDLERS.put("paid_ok", Shop::reported);
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
-            if (!overlay && onShopServer()) read(message.getString());
+            if (overlay || !onShopServer()) return;
+            read(message.getString());
+            Wallet.received(message.getString());
+        });
+        // A payment of the player's own, typed or confirmed on the phone.
+        ClientSendMessageEvents.COMMAND.register(command -> {
+            if (onShopServer()) Wallet.sent(command);
         });
     }
 
@@ -274,14 +288,8 @@ public final class Shop {
     private static void read(String text) {
         Matcher m = PAID.matcher(text.replaceAll("§.", ""));
         while (m.find()) {
-            String sum = m.group(2).replace(" ", "").replace(" ", "");
-            sum = sum.contains(".") ? sum.replace(",", "") : sum.replace(',', '.');
-            double money;
-            try {
-                money = Double.parseDouble(sum);
-            } catch (NumberFormatException e) {
-                continue;
-            }
+            double money = amount(m.group(2));
+            if (money < 0) continue;
             // Nothing of that name is sold; money for the shop's items is only the seller's to report.
             if (!known(m.group(3)) || !seller() && !market(m.group(3))) continue;
             String line = m.group(1) + " " + m.group(3) + " " + (int) Math.min(money, 1_000_000);
@@ -289,6 +297,17 @@ public final class Shop {
             PhoneConfig.get().paid.add(line);
             PhoneConfig.get().save();
             report(line);
+        }
+    }
+
+    /** The sum of a money line ("1,500.00", "1 500", "2,5"), or -1 when it is not a number. */
+    static double amount(String text) {
+        String sum = text.replace(" ", "").replace(" ", "");
+        sum = sum.contains(".") ? sum.replace(",", "") : sum.replace(',', '.');
+        try {
+            return Double.parseDouble(sum);
+        } catch (NumberFormatException e) {
+            return -1;
         }
     }
 

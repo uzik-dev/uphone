@@ -4,8 +4,11 @@ import com.mojang.blaze3d.platform.NativeImage;
 import dev.vlads.uphone.Library;
 import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
+import dev.vlads.uphone.net.Drop;
+import dev.vlads.uphone.net.Relay;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
+import dev.vlads.uphone.ui.PhoneModel;
 import dev.vlads.uphone.video.Frames;
 import dev.vlads.uphone.video.LiveTexture;
 import dev.vlads.uphone.video.VideoPlayer;
@@ -25,7 +28,25 @@ import java.util.Locale;
  * {@code onlyVideos} is the Video app.
  */
 public class PhotosApp extends App {
-    private static final float GRID_Y = 80, GAP = 2, COLS = 3;
+    private static long listedAt;
+
+    /** The newest picture, cut to a rounded box (the open Duo's home screen); false while there is none to show. */
+    public boolean widget(GuiGraphicsExtractor g, float x, float y, float w, float h, float radius) {
+        if (System.currentTimeMillis() - listedAt > 5000) {
+            listedAt = System.currentTimeMillis();
+            Gallery.refresh();
+        }
+        if (Gallery.photos().isEmpty()) return false;
+        Gallery.Photo p = Gallery.photos().getFirst();
+        Gallery.want(p);
+        if (p.tex == null) return false;
+        float want = w / h, have = (float) p.w / p.h;
+        float du = have > want ? want / have : 1, dv = have > want ? 1 : have / want;
+        PhoneModel.picture(g, p.tex, x, y, w, h, radius, (1 - du) / 2, (1 - dv) / 2, (1 + du) / 2, (1 + dv) / 2);
+        return true;
+    }
+
+    private static final float GRID_Y = 80, GAP = 2;
     private static final float BUTTON_Y = Phone.H - 52, BUTTON_H = 24;
     private float scroll;
     private volatile Gallery.Photo open;
@@ -39,6 +60,17 @@ public class PhotosApp extends App {
     private final LiveTexture full;
     /** When "delete" was tapped once: a second tap within three seconds does it. */
     private long askedAt;
+
+    private static final float DROP_Y = BUTTON_Y - 32, DROP_ROW = 30;
+    private static final int DROP_ROWS = 6;
+    /** The list of players nearby is over the photo. */
+    private boolean dropping;
+    /** The players as last drawn: a tap means the row that was seen. */
+    private List<String> nearby = List.of();
+    private float dropScroll;
+    /** What became of the last UDrop, shown on its button for a moment. */
+    private String dropNote = "";
+    private long dropNoteAt;
 
     public PhotosApp() {
         this("photos", false);
@@ -89,6 +121,13 @@ public class PhotosApp extends App {
         full.clear();
         zoom.reset();
         askedAt = 0;
+        dropping = false;
+        dropNoteAt = 0;
+    }
+
+    @Override
+    public void backgroundTick() {
+        Drop.tick();
     }
 
     @Override
@@ -113,8 +152,18 @@ public class PhotosApp extends App {
         return open != null ? 0xFF000000 : 0xFFFFFFFF;
     }
 
+    /** Pictures in a row: the open Duo has room for twice as many. */
+    private static int cols() {
+        return Ui.broad() ? 6 : 3;
+    }
+
     private static float cell() {
-        return (Phone.W - (COLS - 1) * GAP) / COLS;
+        return (Phone.W - (cols() - 1) * GAP) / cols();
+    }
+
+    private float maxScroll() {
+        float rows = (float) Math.ceil(shown().size() / (float) cols());
+        return Math.max(0, GRID_Y + rows * (cell() + GAP) - Phone.H + 10);
     }
 
     @Override
@@ -131,9 +180,11 @@ public class PhotosApp extends App {
             return;
         }
         float c = cell();
+        int cols = cols();
+        scroll = Math.min(scroll, maxScroll()); // the grid is shorter after the Duo opens
         g.enableScissor(0, (int) GRID_Y, Phone.W, Phone.H);
         for (int i = 0; i < photos.size(); i++) {
-            float x = (i % 3) * (c + GAP), y = GRID_Y + (i / 3) * (c + GAP) - scroll;
+            float x = (i % cols) * (c + GAP), y = GRID_Y + (i / cols) * (c + GAP) - scroll;
             if (y + c < GRID_Y || y > Phone.H) continue;
             Gallery.Photo p = photos.get(i);
             Gallery.want(p);
@@ -172,7 +223,7 @@ public class PhotosApp extends App {
         int iw = shown != null ? player.width() : open.w, ih = shown != null ? player.height() : open.h;
         if (shown == null) shown = open.tex;
         if (shown == null) return;
-        float top = Phone.STATUS + 24, room = BUTTON_Y - 14 - top;
+        float top = Phone.STATUS + 24, room = (droppable() ? DROP_Y - 6 : BUTTON_Y - 14) - top;
         if (player == null) {
             if (full.ready()) zoom.draw(g, full.id, full.width(), full.height(), 0, top, Phone.W, room);
             else zoom.draw(g, shown, iw, ih, 0, top, Phone.W, room);
@@ -207,29 +258,116 @@ public class PhotosApp extends App {
         boolean sure = asking();
         button(g, 1, tr(sure ? "uphone.photos.delete_sure" : "uphone.photos.delete"), 0xFFFF453A, mx, my);
         button(g, 2, tr("uphone.photos.folder"), 0xFFFFFFFF, mx, my);
+        if (!droppable()) return;
+        if (dropping) {
+            renderDrop(g, mx, my);
+            return;
+        }
+        float x = dropX(), w = dropW();
+        Draw.roundRect(g, x, DROP_Y, w, BUTTON_H, 12, Draw.inside(mx, my, x, DROP_Y, w, BUTTON_H) ? 0xFF48484A : 0xFF2C2C2E);
+        boolean noted = System.currentTimeMillis() - dropNoteAt < 3000;
+        Draw.centered(g, Draw.fit(noted ? dropNote : tr("uphone.drop.button"), w - 8), Phone.W / 2f, DROP_Y + 8, Ui.BLUE);
+    }
+
+    /** A still picture can be handed to a player nearby; the relay takes no videos. */
+    private boolean droppable() {
+        return open != null && !open.video && !open.gif;
+    }
+
+    private static float dropW() {
+        return Math.min(Phone.W - 16, 180);
+    }
+
+    private static float dropX() {
+        return (Phone.W - dropW()) / 2;
+    }
+
+    private static float sheetW() {
+        return Math.min(Phone.W - 16, 260);
+    }
+
+    private static float sheetH(int rows) {
+        return 36 + Math.max(1, Math.min(DROP_ROWS, rows)) * DROP_ROW + 28;
+    }
+
+    /** The sheet of players nearby, from the bottom of the screen. */
+    private void renderDrop(GuiGraphicsExtractor g, double mx, double my) {
+        nearby = Drop.nearby();
+        float w = sheetW(), h = sheetH(nearby.size()), x = (Phone.W - w) / 2, y = BUTTON_Y + BUTTON_H - h;
+        Draw.rect(g, 0, Phone.STATUS + 24, Phone.W, Phone.H - Phone.STATUS - 24, 0x99000000);
+        Draw.roundRect(g, x, y, w, h, 14, 0xFF1C1C1E);
+        Draw.centered(g, Draw.fit(tr("uphone.drop.title"), w - 16), Phone.W / 2f, y + 12, 0xFFFFFFFF);
+        float list = y + 30, bottom = y + h - 28;
+        if (nearby.isEmpty()) {
+            String why = tr(Relay.status() == Relay.Status.ONLINE ? "uphone.drop.nobody" : "uphone.drop.offline");
+            Draw.centered(g, Draw.fit(why, w - 12), Phone.W / 2f, list + 12, Ui.SECONDARY);
+        } else {
+            dropScroll = Math.min(dropScroll, Math.max(0, (nearby.size() - DROP_ROWS) * DROP_ROW));
+            g.enableScissor((int) x, (int) list, (int) (x + w), (int) bottom);
+            for (int i = 0; i < nearby.size(); i++) {
+                float row = list + i * DROP_ROW - dropScroll;
+                if (row < list - DROP_ROW || row > bottom) continue;
+                boolean hover = Draw.inside(mx, my, x, row, w, DROP_ROW) && my >= list && my < bottom;
+                if (hover) Draw.rect(g, x, row, w, DROP_ROW, 0xFF2C2C2E);
+                Avatar.player(g, nearby.get(i), x + 10, row + 4, 22, hover ? 0xFF2C2C2E : 0xFF1C1C1E);
+                Draw.text(g, Draw.fit(PhoneConfig.nameOf(nearby.get(i)), w - 48), x + 40, row + 11, 0xFFFFFFFF);
+            }
+            g.disableScissor();
+        }
+        Draw.centered(g, tr("uphone.drop.cancel"), Phone.W / 2f, bottom + 10, Ui.BLUE);
+    }
+
+    private void clickDrop(double mx, double my) {
+        float w = sheetW(), h = sheetH(nearby.size()), x = (Phone.W - w) / 2, y = BUTTON_Y + BUTTON_H - h;
+        float list = y + 30, bottom = y + h - 28;
+        if (Draw.inside(mx, my, x, list, w, bottom - list)) {
+            int i = (int) ((my - list + dropScroll) / DROP_ROW);
+            if (i < 0 || i >= nearby.size()) return;
+            drop(nearby.get(i));
+        }
+        dropping = false; // "cancel", a player, or a tap anywhere else
+    }
+
+    private void drop(String nick) {
+        if (!Drop.nearby().contains(nick)) { // walked away meanwhile
+            note(tr("uphone.drop.gone"));
+            return;
+        }
+        String name = PhoneConfig.nameOf(nick);
+        note(tr("uphone.drop.sending", name));
+        Drop.send(nick, open.file, sent -> note(tr(sent ? "uphone.drop.sent" : "uphone.drop.failed", name)));
+    }
+
+    private void note(String text) {
+        dropNote = text;
+        dropNoteAt = System.currentTimeMillis();
     }
 
     private boolean asking() {
         return System.currentTimeMillis() - askedAt < 3000;
     }
 
-    private static final float BUTTON_W = (Phone.W - 32) / 3f;
+    private static float buttonW() {
+        return (Phone.W - 32) / 3f;
+    }
 
     private static float buttonX(int i) {
-        return 8 + i * (BUTTON_W + 8);
+        return 8 + i * (buttonW() + 8);
     }
 
     private static void button(GuiGraphicsExtractor g, int i, String label, int ink, double mx, double my) {
-        float x = buttonX(i);
-        Draw.roundRect(g, x, BUTTON_Y, BUTTON_W, BUTTON_H, 12, Draw.inside(mx, my, x, BUTTON_Y, BUTTON_W, BUTTON_H) ? 0xFF48484A : 0xFF2C2C2E);
-        Draw.centered(g, Draw.fit(label, BUTTON_W - 4), x + BUTTON_W / 2, BUTTON_Y + 8, ink);
+        float x = buttonX(i), w = buttonW();
+        Draw.roundRect(g, x, BUTTON_Y, w, BUTTON_H, 12, Draw.inside(mx, my, x, BUTTON_Y, w, BUTTON_H) ? 0xFF48484A : 0xFF2C2C2E);
+        Draw.centered(g, Draw.fit(label, w - 4), x + w / 2, BUTTON_Y + 8, ink);
     }
 
     @Override
     public boolean click(double mx, double my) {
         if (open != null) {
             if (my < Phone.STATUS + 24) close();
-            else if (choosingScreen) {
+            else if (dropping) {
+                clickDrop(mx, my);
+            } else if (choosingScreen) {
                 if (my >= BUTTON_Y && my < BUTTON_Y + BUTTON_H) {
                     setWallpaper(mx < buttonX(1) || mx >= buttonX(2), mx >= buttonX(1));
                 }
@@ -248,6 +386,10 @@ public class PhotosApp extends App {
                 } else if (player == null) {
                     choosingScreen = true;
                 }
+            } else if (droppable() && Draw.inside(mx, my, dropX(), DROP_Y, dropW(), BUTTON_H)) {
+                dropping = true;
+                dropScroll = 0;
+                nearby = Drop.nearby();
             } else if (player == null) {
                 zoom.press(mx, my); // a tap or a drag: told apart when let go
                 return true;
@@ -262,9 +404,9 @@ public class PhotosApp extends App {
         if (my < GRID_Y) return false;
         float c = cell();
         int col = (int) (mx / (c + GAP)), row = (int) ((my - GRID_Y + scroll) / (c + GAP));
-        int i = row * 3 + col;
+        int i = row * cols() + col;
         List<Gallery.Photo> photos = shown();
-        if (col < 3 && i >= 0 && i < photos.size()) {
+        if (col < cols() && i >= 0 && i < photos.size()) {
             show(photos.get(i));
             phone.click();
             return true;
@@ -288,7 +430,8 @@ public class PhotosApp extends App {
     @Override
     public boolean back() {
         if (open == null) return false;
-        close();
+        if (dropping) dropping = false;
+        else close();
         return true;
     }
 
@@ -304,11 +447,13 @@ public class PhotosApp extends App {
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
+        if (dropping) {
+            float max = Math.max(0, (nearby.size() - DROP_ROWS) * DROP_ROW);
+            dropScroll = Math.max(0, Math.min(max, dropScroll - (float) amount * 20));
+            return true;
+        }
         if (open != null) return player == null && zoom.wheel(mx, my, amount);
-        float c = cell();
-        float rows = (float) Math.ceil(shown().size() / 3f);
-        float max = Math.max(0, GRID_Y + rows * (c + GAP) - Phone.H + 10);
-        scroll = Math.max(0, Math.min(max, scroll - (float) amount * 30));
+        scroll = Math.max(0, Math.min(maxScroll(), scroll - (float) amount * 30));
         return true;
     }
 }

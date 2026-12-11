@@ -12,6 +12,32 @@ final class Ui {
     private Ui() {
     }
 
+    /** True on the open Duo: room for two columns side by side. */
+    static boolean broad() {
+        return Phone.W >= 500;
+    }
+
+    /** Draws a column of a wide screen as if it were the whole screen: from x, {@code width} wide. */
+    static void column(GuiGraphicsExtractor g, float x, int width, Runnable drawing) {
+        g.pose().pushMatrix();
+        g.pose().translate(x, 0);
+        g.enableScissor(0, 0, width, Phone.H);
+        column(width, drawing);
+        g.disableScissor();
+        g.pose().popMatrix();
+    }
+
+    /** The same for a tap, drag or scroll: pass it the column's own coordinates (mx - x). */
+    static void column(int width, Runnable work) {
+        int full = Phone.W;
+        Phone.W = width;
+        try {
+            work.run();
+        } finally {
+            Phone.W = full;
+        }
+    }
+
     /** A large page title under the status bar, as in the system apps. */
     static void largeTitle(GuiGraphicsExtractor g, String title, int color) {
         Draw.text(g, title, 16, Phone.STATUS + 14, 2, color);

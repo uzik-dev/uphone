@@ -1,7 +1,7 @@
 package dev.vlads.uphone.ui;
 
 import static dev.vlads.uphone.ui.Phone.H;
-import static dev.vlads.uphone.ui.Phone.W;
+import static dev.vlads.uphone.ui.Phone.COL;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -35,7 +35,12 @@ public final class PhoneMesh {
 
         /** The middle of a w by h texture, cut to the display's shape. */
         public static Picture cover(Identifier texture, int w, int h) {
-            float have = (float) w / h, want = (float) W / H;
+            return cover(texture, w, h, (float) COL / H);
+        }
+
+        /** The middle of a w by h texture, cut to a display want times as wide as it is tall. */
+        public static Picture cover(Identifier texture, int w, int h, float want) {
+            float have = (float) w / h;
             float du = have > want ? want / have : 1, dv = have > want ? 1 : have / want;
             return new Picture(texture, (1 - du) / 2, (1 - dv) / 2, (1 + du) / 2, (1 + dv) / 2);
         }
@@ -51,24 +56,38 @@ public final class PhoneMesh {
      */
     public static void submit(PoseStack pose, SubmitNodeCollector out, PhoneModel model, int color, Picture picture,
                               PhoneStyle style, float side, float turn, float swing, int light) {
+        submit(pose, out, model, color, picture, style, side, turn, swing, light, 0);
+    }
+
+    /** @param widen how much wider than the make's own body: the unfolded Duo is one body with both screens */
+    static void submit(PoseStack pose, SubmitNodeCollector out, PhoneModel model, int color, Picture picture,
+                       PhoneStyle style, float side, float turn, float swing, int light, int widen) {
+        submit(pose, out, model, color, picture, style, side, turn, swing, light, widen, null);
+    }
+
+    /** @param lid the picture on the open Duo's outer screen, for those who see it from behind; else null */
+    static void submit(PoseStack pose, SubmitNodeCollector out, PhoneModel model, int color, Picture picture,
+                       PhoneStyle style, float side, float turn, float swing, int light, int widen, Picture lid) {
         PhoneStyle.Case cover = style.cover();
         float grow = grow(style);
         int button = cover == PhoneStyle.Case.NONE || cover.seeThrough() ? Draw.mix(color, 0xFF000000, 0.15f)
                 : Draw.mix(cover.color, 0xFF000000, 0.12f); // a case has its own button covers
         out.submitCustomGeometry(pose, RenderTypes.entityCutout(WHITE),
-                (at, vc) -> body(new Brush(at, vc, light), model, color, grow, button));
-        out.submitCustomGeometry(pose, RenderTypes.text(picture.texture()), (at, vc) -> display(at, vc, model, picture));
+                (at, vc) -> body(new Brush(at, vc, light), model, color, grow, button, widen));
+        out.submitCustomGeometry(pose, RenderTypes.text(picture.texture()),
+                (at, vc) -> display(at, vc, model, picture, model.screenW() + widen, 0, HALF + 0.6f, 1));
+        if (lid != null) outerScreen(pose, out, model, lid, cover != PhoneStyle.Case.NONE, widen, light);
         if (cover != PhoneStyle.Case.NONE) {
             Identifier art = style.texture();
-            float mapW = model.bodyW() + 2 * CASE, mapH = model.bodyH() + 2 * CASE;
+            float mapW = model.bodyW() + widen + 2 * CASE, mapH = model.bodyH() + 2 * CASE;
             out.submitCustomGeometry(pose, cover.seeThrough() ? RenderTypes.entityTranslucent(art)
                             : RenderTypes.entityCutout(art),
-                    (at, vc) -> cover(new Brush(at, vc, light, mapW, mapH), model));
+                    (at, vc) -> cover(new Brush(at, vc, light, mapW, mapH), model, widen));
         }
         if (style.charm() != PhoneStyle.Charm.NONE) {
             // From a ring on the side near the top, so that the hand does not hide it.
             pose.pushPose();
-            pose.translate(side * (model.bodyW() / 2f + grow + 3), model.bodyH() / 2f - 40, 0);
+            pose.translate(side * ((model.bodyW() + widen) / 2f + grow + 3), model.bodyH() / 2f - 40, 0);
             pose.rotate(new Quaternionf().rotationY(turn).rotateZ(swing));
             out.submitCustomGeometry(pose, RenderTypes.entityCutout(WHITE),
                     (at, vc) -> charm(new Brush(at, vc, light), style.charm(), side));
@@ -81,8 +100,8 @@ public final class PhoneMesh {
     }
 
     /** The shell round the sides and back with rounded edges, its lip just over the edge of the glass. */
-    private static void cover(Brush b, PhoneModel m) {
-        float hw = m.bodyW() / 2f, hh = m.bodyH() / 2f, back = -HALF - 3.5f, front = HALF + 2;
+    private static void cover(Brush b, PhoneModel m, int widen) {
+        float hw = (m.bodyW() + widen) / 2f, hh = m.bodyH() / 2f, back = -HALF - 3.5f, front = HALF + 2;
         float[] outer = inset(m, hw, hh, 0), rear = inset(m, hw, hh, 2.5f), brim = inset(m, hw, hh, 1.2f);
         float[] lip = rounded(-hw + 1.5f, -hh + 1.5f, hw - 1.5f, hh - 1.5f, Math.max(1, m.frameR - 1.5f));
         b.face(rear, back, -1, -1);
@@ -168,8 +187,8 @@ public final class PhoneMesh {
         }
     }
 
-    private static void body(Brush b, PhoneModel m, int color, float grow, int button) {
-        float hw = m.bodyW() / 2f, hh = m.bodyH() / 2f;
+    private static void body(Brush b, PhoneModel m, int color, float grow, int button, int widen) {
+        float hw = (m.bodyW() + widen) / 2f, hh = m.bodyH() / 2f;
         float[] outer = rounded(-hw, -hh, hw, hh, m.frameR);
         float[] inner = rounded(-hw + BEVEL, -hh + BEVEL, hw - BEVEL, hh - BEVEL, Math.max(1, m.frameR - BEVEL));
         int rim = Draw.mix(color, 0xFFFFFFFF, 0.2f);
@@ -178,7 +197,7 @@ public final class PhoneMesh {
         b.band(outer, -HALF + BEVEL, inner, -HALF, color, -0.8f);
         b.face(inner, HALF, Phone.GLASS, 1);
         b.face(inner, -HALF, color, -1);
-        buttons(b, m, hw + grow, hh, button); // through the case, if there is one
+        buttons(b, m, hw + grow, hh, button, grow, widen); // through the case, if there is one
         camera(b, m, color, hw, hh);
 
         // On the glass, over the picture.
@@ -186,6 +205,10 @@ public final class PhoneMesh {
         switch (m.cutout) {
             case ISLAND -> b.face(rounded(-32, top - 23, 32, top - 7, 8), front, 0xFF000000, 1);
             case PUNCH -> b.face(rounded(-6, top - 21, 6, top - 9, 6), front, 0xFF000000, 1);
+            case CORNER -> { // on the cover screen only, none inside
+                float right = hw - m.side;
+                if (widen == 0) b.face(rounded(right - 23, top - 32, right - 11, top - 8, 6), front, 0xFF000000, 1);
+            }
             case NONE -> {
             }
         }
@@ -199,23 +222,49 @@ public final class PhoneMesh {
         }
     }
 
-    private static void display(PoseStack.Pose at, VertexConsumer vc, PhoneModel m, Picture p) {
-        float x0 = -m.bodyW() / 2f + m.side, y1 = m.bodyH() / 2f - m.top;
-        float[] o = rounded(x0, y1 - H, x0 + W, y1, m.screenR);
+    /** The open Duo's other screen, on the half of the back that has no cameras; over the case, if there is one. */
+    private static void outerScreen(PoseStack pose, SubmitNodeCollector out, PhoneModel m, Picture p, boolean cased,
+                                    int widen, int light) {
+        float hw = (m.bodyW() + widen) / 2f, hh = m.bodyH() / 2f, middle = -hw / 2;
+        float z = cased ? -HALF - 3.9f : -HALF - 0.4f;
+        out.submitCustomGeometry(pose, RenderTypes.entityCutout(WHITE), (at, vc) -> {
+            Brush b = new Brush(at, vc, light);
+            b.face(rounded(-hw + 3, -hh + 3, -3, hh - 3, Math.max(1, m.frameR - 3)), z, Phone.GLASS, -1);
+            float pill = middle - m.screenW() / 2f + 17, top = hh - m.top;
+            b.face(rounded(pill - 6, top - 32, pill + 6, top - 8, 6), z - 1.2f, 0xFF000000, -1);
+            if (!cased) b.face(rounded(-1.5f, -hh, 1.5f, hh, 1), -HALF - 0.4f, 0xFF3A3A3F, -1); // the fold
+        });
+        // As far off the glass, and the camera off the picture, as on the front; any nearer and they flicker.
+        out.submitCustomGeometry(pose, RenderTypes.text(p.texture()),
+                (at, vc) -> display(at, vc, m, p, m.screenW(), middle, z - 0.6f, -1));
+    }
+
+    /** A screen {@code sw} wide around {@code cx}; {@code flip} is -1 for one that faces back. */
+    private static void display(PoseStack.Pose at, VertexConsumer vc, PhoneModel m, Picture p, int sw, float cx, float z,
+                                int flip) {
+        float x0 = -sw / 2f, y1 = m.bodyH() / 2f - m.top;
+        float[] o = rounded(x0, y1 - H, x0 + sw, y1, m.screenR);
         int n = o.length / 4;
         for (int i = 0; i < n; i++) {
             int j = (i + 1) % n;
-            float[][] corners = {{x0 + W / 2f, y1 - H / 2f}, {o[i * 4], o[i * 4 + 1]}, {o[j * 4], o[j * 4 + 1]}, {o[j * 4], o[j * 4 + 1]}};
+            float[][] corners = {{x0 + sw / 2f, y1 - H / 2f}, {o[i * 4], o[i * 4 + 1]}, {o[j * 4], o[j * 4 + 1]}, {o[j * 4], o[j * 4 + 1]}};
             for (float[] c : corners) {
-                float u = p.u0() + (c[0] - x0) / W * (p.u1() - p.u0()), v = p.v0() + (y1 - c[1]) / H * (p.v1() - p.v0());
-                vc.addVertex(at, c[0], c[1], HALF + 0.6f).setColor(-1).setUv(u, v).setLight(LightCoordsUtil.FULL_BRIGHT);
+                float u = p.u0() + (c[0] - x0) / sw * (p.u1() - p.u0()), v = p.v0() + (y1 - c[1]) / H * (p.v1() - p.v0());
+                vc.addVertex(at, cx + flip * c[0], c[1], z).setColor(-1).setUv(u, v).setLight(LightCoordsUtil.FULL_BRIGHT);
             }
         }
     }
 
-    private static void buttons(Brush b, PhoneModel m, float hw, float hh, int color) {
+    private static void buttons(Brush b, PhoneModel m, float hw, float hh, int color, float grow, int widen) {
         float h = 2 * hh;
-        boolean split = m == PhoneModel.UPHONE || m == PhoneModel.RETRO; // volume on the left, power on the right
+        // volume on the left, power on the right
+        boolean split = m == PhoneModel.UPHONE || m == PhoneModel.RETRO || m == PhoneModel.UPHONE18;
+        int dark = Draw.mix(color, 0xFF000000, 0.25f);
+        if (m == PhoneModel.DUO && widen == 0) b.box(-hw - 4, -hh + 16, -HALF, -hw, hh - 16, HALF, dark); // the hinge
+        if (m == PhoneModel.FLIP) {
+            b.box(-hw - 2.5f, -11, -HALF, -hw, 11, HALF, dark);
+            b.box(hw, -11, -HALF, hw + 2.5f, 11, HALF, dark);
+        }
         if (split) {
             b.box(-hw - 3, hh - h * 0.19f, -5, -hw, hh - h * 0.14f, 5, color);
             b.box(-hw - 3, hh - h * 0.31f, -5, -hw, hh - h * 0.23f, 5, color);
@@ -226,7 +275,7 @@ public final class PhoneMesh {
             b.box(hw, hh - h * 0.37f, -5, hw + 3, hh - h * 0.30f, 5, color);
         }
         // charging port
-        float low = -hh - (hw - m.bodyW() / 2f);
+        float low = -hh - grow;
         b.box(-14, low - 0.4f, -4, 14, low, 4, 0xFF111114);
         for (int i = 0; i < 5; i++) { // speaker and microphone holes
             b.box(24 + i * 7, low - 0.4f, -2, 27 + i * 7, low, 2, 0xFF111114);
@@ -260,6 +309,25 @@ public final class PhoneMesh {
             case RETRO -> {
                 lens(b, hw - 36, hh - 36, 18, -HALF, color);
                 b.slab(disc(hw - 70, hh - 36, 6), -HALF, -HALF - 4.5f, 0xFFF5EBC0);
+            }
+            case UPHONE18 -> { // a plateau right across, three lenses at one end
+                b.slab(rounded(-hw + 8, hh - 98, hw - 8, hh - 8, 26), -HALF, -HALF - 5, Draw.mix(color, 0xFF000000, 0.12f));
+                lens(b, hw - 34, hh - 33, 19, -HALF - 5, color);
+                lens(b, hw - 34, hh - 74, 19, -HALF - 5, color);
+                lens(b, hw - 74, hh - 53, 19, -HALF - 5, color);
+                b.slab(disc(-hw + 30, hh - 30, 6), -HALF - 5, -HALF - 6, 0xFFF5EBC0);
+            }
+            case DUO -> {
+                b.slab(rounded(hw - 164, hh - 80, hw - 14, hh - 16, 32), -HALF, -HALF - 5, Draw.mix(color, 0xFF000000, 0.12f));
+                lens(b, hw - 48, hh - 48, 23, -HALF - 5, color);
+                lens(b, hw - 104, hh - 48, 23, -HALF - 5, color);
+                b.slab(disc(hw - 145, hh - 48, 6), -HALF - 5, -HALF - 6, 0xFFF5EBC0);
+            }
+            case FLIP -> { // the small screen of the lid, and the seam it folds along
+                b.face(rounded(-hw + 14, 12, hw - 14, hh - 14, 16), -HALF - 0.6f, LENS, -1);
+                lens(b, hw - 44, hh - 44, 17, -HALF - 0.6f, color);
+                lens(b, hw - 44, hh - 86, 17, -HALF - 0.6f, color);
+                b.face(rounded(-hw, -1.5f, hw, 1.5f, 1), -HALF - 0.4f, Draw.mix(color, 0xFF000000, 0.35f), -1);
             }
         }
     }

@@ -11,9 +11,12 @@ import net.minecraft.client.input.KeyEvent;
 /** A small game: its best result, swipes and arrow keys, and a pause whenever the player is not at the phone. */
 abstract class GameApp extends App {
     private static final float AGAIN_Y = 250;
+    /** How long a game stands still after the width of the screen changes. */
+    private static final long RESIZE_HOLD_MS = 1200;
     private double fromX, fromY;
     private boolean swiping;
-    private long last;
+    private long last, resume;
+    private int width;
 
     GameApp(String id) {
         super(id);
@@ -26,8 +29,21 @@ abstract class GameApp extends App {
 
     /** The cursor is on the phone and the game is in front: time may run. */
     boolean playing() {
-        return phone != null && phone.app() == this && phone.touching() && !phone.locked() && !phone.switching()
-                && Calls.state != Calls.State.INCOMING; // a ringing call pauses it, as on a phone
+        if (phone == null || phone.app() != this) return false;
+        // The Duo folding or unfolding: time waits, so that nothing is lost while the screen changes.
+        if (Phone.W != width) {
+            if (width != 0) resume = System.currentTimeMillis() + RESIZE_HOLD_MS;
+            width = Phone.W;
+        }
+        return phone.touching() && !phone.locked() && !phone.switching()
+                && !Calls.ringing() // a ringing call pauses it, as on a phone
+                && System.currentTimeMillis() >= resume;
+    }
+
+    /** Games that move on frames only watch the width here too, as the Duo can change it between two of them. */
+    @Override
+    public void backgroundTick() {
+        playing();
     }
 
     /** For games that move on every frame: seconds since the last one, 0 while the game is paused. */
@@ -117,11 +133,20 @@ abstract class GameApp extends App {
         Draw.centered(g, title, w / 2f, 150, 2, 0xFFFFFFFF);
         Draw.centered(g, result, w / 2f, 182, 3, 0xFFFFD23F);
         if (record) Draw.centered(g, tr("uphone.game.record"), w / 2f, 220, 0xFF3DDC84);
-        Draw.roundRect(g, 45, AGAIN_Y, w - 90, 32, 16, onAgain(mx, my) ? 0xFF55E89A : 0xFF3DDC84);
+        Draw.roundRect(g, againX(), AGAIN_Y, againW(), 32, 16, onAgain(mx, my) ? 0xFF55E89A : 0xFF3DDC84);
         Draw.centered(g, tr("uphone.game.again"), w / 2f, AGAIN_Y + 12, 0xFF0B2A18);
     }
 
     boolean onAgain(double mx, double my) {
-        return Draw.inside(mx, my, 45, AGAIN_Y, Phone.W - 90, 32);
+        return Draw.inside(mx, my, againX(), AGAIN_Y, againW(), 32);
+    }
+
+    /** The button to start another stays a button on a wide screen, in the middle. */
+    static float againW() {
+        return Math.min(Phone.W - 90, 210);
+    }
+
+    static float againX() {
+        return (Phone.W - againW()) / 2;
     }
 }

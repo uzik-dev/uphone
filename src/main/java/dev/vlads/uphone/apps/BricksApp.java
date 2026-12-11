@@ -8,12 +8,14 @@ import net.minecraft.sounds.SoundEvents;
 /** Bricks: the paddle follows the finger, the ball must not fall past it. */
 public class BricksApp extends GameApp {
     private static final int COLS = 8, ROWS = 6, LIVES = 3;
-    private static final float BW = 23, BH = 11, GAP = 1.5f, LEFT = (Phone.W - COLS * (BW + GAP) + GAP) / 2f, TOP = 90;
-    private static final float PAD_W = 40, PAD_Y = Phone.H - 48, R = 3.5f, CEILING = 80;
+    private static final float BH = 11, GAP = 1.5f, TOP = 90;
+    private static final float PAD_Y = Phone.H - 48, R = 3.5f, CEILING = 80;
     private static final int[] COLORS = {0xFFFF453A, 0xFFFF9F0A, 0xFFFFD60A, 0xFF30D158, 0xFF64D2FF, 0xFFBF5AF2};
 
     private final boolean[] brick = new boolean[COLS * ROWS];
-    private float pad = Phone.W / 2f, x, y, vx, vy;
+    private float pad = Phone.COL / 2f, x, y, vx, vy;
+    /** The width the ball and the paddle were last placed in. */
+    private int field = Phone.COL;
     private int score, lives, wall, left;
     private boolean flying, over, record;
 
@@ -44,6 +46,19 @@ public class BricksApp extends GameApp {
         vy = -speed * 0.866f;
     }
 
+    // The open Duo has the same wall, stretched over its whole width, and a paddle to match.
+    private static float brickW() {
+        return Ui.broad() ? 70 : 23;
+    }
+
+    private static float wallX() {
+        return (Phone.W - COLS * (brickW() + GAP) + GAP) / 2f;
+    }
+
+    private static float padW() {
+        return Ui.broad() ? 56 : 40;
+    }
+
     @Override
     public boolean click(double mx, double my) {
         if (!over) launch();
@@ -65,23 +80,24 @@ public class BricksApp extends GameApp {
             ny = y;
         }
         // The paddle sends the ball off steeper or flatter depending on where it lands.
-        if (vy > 0 && y + R <= PAD_Y && ny + R >= PAD_Y && Math.abs(nx - pad) <= PAD_W / 2 + R) {
+        if (vy > 0 && y + R <= PAD_Y && ny + R >= PAD_Y && Math.abs(nx - pad) <= padW() / 2 + R) {
             float speed = (float) Math.hypot(vx, vy);
-            float off = Math.max(-1, Math.min(1, (nx - pad) / (PAD_W / 2)));
+            float off = Math.max(-1, Math.min(1, (nx - pad) / (padW() / 2)));
             vx = speed * off * 0.82f;
             vy = -(float) Math.sqrt(speed * speed - vx * vx);
             ny = PAD_Y - R;
             phone.click();
         }
+        float bw = brickW(), wallX = wallX();
         for (int i = 0; i < brick.length; i++) {
             if (!brick[i]) continue;
-            float bx = LEFT + i % COLS * (BW + GAP), by = TOP + i / COLS * (BH + GAP);
-            if (nx + R < bx || nx - R > bx + BW || ny + R < by || ny - R > by + BH) continue;
+            float bx = wallX + i % COLS * (bw + GAP), by = TOP + i / COLS * (BH + GAP);
+            if (nx + R < bx || nx - R > bx + bw || ny + R < by || ny - R > by + BH) continue;
             brick[i] = false;
             left--;
             score += 10;
             // Back the way it came: off a side if it was beside the brick, else off top or bottom.
-            if (x + R <= bx || x - R >= bx + BW) vx = -vx;
+            if (x + R <= bx || x - R >= bx + bw) vx = -vx;
             else vy = -vy;
             nx = x;
             ny = y;
@@ -110,8 +126,15 @@ public class BricksApp extends GameApp {
 
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
-        float dt = step();
-        if (playing()) pad = (float) Math.max(PAD_W / 2, Math.min(Phone.W - PAD_W / 2, mx));
+        float dt = step(), padW = padW();
+        if (field != Phone.W) { // the Duo folded or opened: everything keeps its place across the width
+            float s = (float) Phone.W / field;
+            pad *= s;
+            x = Math.max(R, Math.min(Phone.W - R, x * s));
+            field = Phone.W;
+        }
+        // No pointer (-1) while the phone is moving: the paddle stays where it is.
+        if (playing() && mx != -1) pad = (float) Math.max(padW / 2, Math.min(Phone.W - padW / 2, mx));
         if (!flying) {
             x = pad;
             y = PAD_Y - R;
@@ -121,10 +144,11 @@ public class BricksApp extends GameApp {
             if (flying) move(dt / 2);
         }
         header(g, tr("uphone.game.score", score), tr("uphone.game.best", Math.max(best(), score)));
+        float bw = brickW(), wallX = wallX();
         for (int i = 0; i < brick.length; i++) {
-            if (brick[i]) Draw.roundRect(g, LEFT + i % COLS * (BW + GAP), TOP + i / COLS * (BH + GAP), BW, BH, 2.5f, COLORS[i / COLS]);
+            if (brick[i]) Draw.roundRect(g, wallX + i % COLS * (bw + GAP), TOP + i / COLS * (BH + GAP), bw, BH, 2.5f, COLORS[i / COLS]);
         }
-        Draw.roundRect(g, pad - PAD_W / 2, PAD_Y, PAD_W, 7, 3.5f, 0xFFE8E8F0);
+        Draw.roundRect(g, pad - padW / 2, PAD_Y, padW, 7, 3.5f, 0xFFE8E8F0);
         if (!over) Draw.circle(g, x, y, R, 0xFFFFFFFF);
         for (int i = 0; i < lives; i++) Draw.circle(g, 16 + i * 11, Phone.H - 22, 3.5f, 0xFFFF453A);
         if (!flying && !over) Draw.centered(g, tr("uphone.game.tap"), Phone.W / 2f, 250, 0xFF8E8EA0);

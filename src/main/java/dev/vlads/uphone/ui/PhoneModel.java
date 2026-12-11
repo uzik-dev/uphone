@@ -1,7 +1,7 @@
 package dev.vlads.uphone.ui;
 
 import static dev.vlads.uphone.ui.Phone.H;
-import static dev.vlads.uphone.ui.Phone.W;
+import static dev.vlads.uphone.ui.Phone.COL;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -28,13 +28,19 @@ public enum PhoneModel {
     /** Thin even bezels, very round corners, a pill-shaped camera island. */
     UPHONE("UPhone 16", 9, 9, 9, 30, 27, Cutout.ISLAND),
     /** Very thin bezels, a round punch-hole camera, almost square corners. */
-    NOVA("Nova X", 4, 4, 5, 9, 6, Cutout.PUNCH),
+    NOVA("Samsuzh S25", 4, 4, 5, 9, 6, Cutout.PUNCH),
     /** A classic: wider top and bottom bezels, a round home button, square display. */
-    RETRO("Retro S", 14, 26, 38, 32, 3, Cutout.NONE),
+    RETRO("UPhone 6s", 14, 26, 38, 32, 3, Cutout.NONE),
     /** Even rounded bezels, a punch-hole camera and a camera bar across the back. */
-    SLATE("Slate", 8, 8, 9, 26, 20, Cutout.PUNCH);
+    SLATE("Goozle Pix", 8, 8, 9, 26, 20, Cutout.PUNCH),
+    /** The newest: thinner bezels and a camera plateau right across the back. */
+    UPHONE18("UPhone 18", 7, 7, 7, 26, 22, Cutout.ISLAND),
+    /** A book that opens: short and wide when shut, with a screen on the cover; one wide screen inside. */
+    DUO("UPhone Duo", 8, 8, 8, 24, 20, Cutout.CORNER),
+    /** A clamshell: folds across the middle, a small screen on the lid. */
+    FLIP("Samsuzh Flip", 6, 7, 7, 20, 16, Cutout.PUNCH);
 
-    public enum Cutout {ISLAND, PUNCH, NONE}
+    public enum Cutout {ISLAND, PUNCH, CORNER, NONE}
 
     public static final int[] COLORS = {0xFF3A3A3F, 0xFFD9D9DE, 0xFFE6CBA5, 0xFF2F4566, 0xFFF0C4CF, 0xFF55715E};
     public static final String[] COLOR_KEYS = {"graphite", "silver", "gold", "blue", "pink", "green"};
@@ -53,8 +59,33 @@ public enum PhoneModel {
         this.cutout = cutout;
     }
 
+    /** Not one of the UPhones: it runs the other system. */
+    public boolean android() {
+        return this == NOVA || this == SLATE || this == FLIP;
+    }
+
+    /** What the shop sells it as; the first four cost nothing. */
+    public String item() {
+        return "p" + ordinal();
+    }
+
+    /** The hinge of a folding one, peeking out round the body. */
+    private void hinge(GuiGraphicsExtractor g, int color, boolean behind) {
+        int dark = Draw.mix(color, 0xFF000000, 0.35f), bw = bodyW(), bh = bodyH();
+        if (this == DUO) Draw.roundRect(g, behind ? bw - 3 : -4, 16, 7, bh - 32, 3, dark);
+        if (this == FLIP) {
+            Draw.roundRect(g, -3, bh / 2f - 11, 6, 22, 2.5f, dark);
+            Draw.roundRect(g, bw - 3, bh / 2f - 11, 6, 22, 2.5f, dark);
+        }
+    }
+
+    /** The display's width in units: apps are {@link Phone#COL} wide, the Duo's screens are wider than that. */
+    public int screenW() {
+        return this == DUO ? 300 : COL;
+    }
+
     public int bodyW() {
-        return W + 2 * side;
+        return screenW() + 2 * side;
     }
 
     public int bodyH() {
@@ -68,11 +99,32 @@ public enum PhoneModel {
 
     /** The body in its case, drawn at (0, 0) in phone units. The display goes at (side, top). */
     public void drawBody(GuiGraphicsExtractor g, int color, PhoneStyle style) {
-        int bw = bodyW(), bh = bodyH();
+        drawBody(g, color, style, true);
+    }
+
+    void drawBody(GuiGraphicsExtractor g, int color, PhoneStyle style, boolean spine) {
+        drawBody(g, color, style, spine, bodyW());
+    }
+
+    /** The unfolded Duo: one body round both halves, the second one left of where the shut phone is. */
+    void drawOpen(GuiGraphicsExtractor g, int color, PhoneStyle style) {
+        Matrix3x2fStack pose = g.pose();
+        pose.pushMatrix();
+        pose.translate(-screenW(), 0);
+        drawBody(g, color, style, false, bodyW() + screenW());
+        int dark = Draw.mix(color, 0xFF000000, 0.45f); // the hinge, seen in the frame above and below the screen
+        Draw.rect(g, screenW() + side - 5, 0, 10, 2.2f, dark);
+        Draw.rect(g, screenW() + side - 5, bodyH() - 2.2f, 10, 2.2f, dark);
+        pose.popMatrix();
+    }
+
+    private void drawBody(GuiGraphicsExtractor g, int color, PhoneStyle style, boolean spine, int bw) {
+        int bh = bodyH();
         PhoneStyle.Case cover = style.cover();
         float e = cover == PhoneStyle.Case.NONE ? 0 : RIM; // buttons show through the case
-        if (e > 0) shell(g, style);
-        buttons(g, e, buttonColor(color, cover), false);
+        if (e > 0) shell(g, style, bw);
+        buttons(g, e, buttonColor(color, cover), false, bw);
+        if (spine) hinge(g, color, false);
         // Metal rim with a lighter edge, then the black glass.
         Draw.roundRect(g, 0, 0, bw, bh, frameR, Draw.mix(color, 0xFFFFFFFF, 0.18f));
         Draw.roundRect(g, 0.8f, 0.8f, bw - 1.6f, bh - 1.6f, frameR - 0.8f, color);
@@ -89,16 +141,38 @@ public enum PhoneModel {
         }
     }
 
+    /** The side button of the shut clamshell, on the lid's right edge. */
+    static final float LID_BUTTON_Y = 56, LID_BUTTON_H = 36;
+
+    /**
+     * The lid of the clamshell folded over its lower half, seen from outside: h tall, at (0, 0). Only the body and
+     * the dark glass of its small screen: {@link FlipCover} fills that, then {@link #drawLidLenses} goes on top.
+     */
+    void drawLid(GuiGraphicsExtractor g, int color, float h) {
+        Draw.roundRect(g, 3, 5, bodyW(), h, frameR, 0x70000000); // the thickness of the folded phone
+        int bw = bodyW();
+        Draw.roundRect(g, bw - 2, LID_BUTTON_Y, 3.5f, LID_BUTTON_H, 1.5f, Draw.mix(color, 0xFF000000, 0.25f));
+        Draw.roundRect(g, 0, 0, bw, h, frameR, Draw.mix(color, 0xFFFFFFFF, 0.25f));
+        Draw.roundRect(g, 1.5f, 1.5f, bw - 3, h - 3, frameR - 1.5f, color);
+        Draw.roundRect(g, 14, 14, bw - 28, h - 28, 16, LENS);
+    }
+
+    void drawLidLenses(GuiGraphicsExtractor g, int color) {
+        lens(g, bodyW() - 44, 44, 17, color);
+        lens(g, bodyW() - 44, 86, 17, color);
+    }
+
     /** The back of the phone as seen from behind, in the same box as {@link #drawBody}: the case and the camera. */
     public void drawBack(GuiGraphicsExtractor g, int color, PhoneStyle style) {
         int bw = bodyW(), bh = bodyH();
         PhoneStyle.Case cover = style.cover();
         float e = cover == PhoneStyle.Case.NONE ? 0 : RIM;
-        buttons(g, e, buttonColor(color, cover), true);
+        buttons(g, e, buttonColor(color, cover), true, bw);
+        hinge(g, color, true);
         Draw.roundRect(g, 0, 0, bw, bh, frameR, Draw.mix(color, 0xFFFFFFFF, 0.25f));
         Draw.roundRect(g, 1.5f, 1.5f, bw - 3, bh - 3, frameR - 1.5f, color);
         if (e > 0) {
-            shell(g, style);
+            shell(g, style, bw);
         } else { // the bare back has our mark in the middle
             Draw.circle(g, bw / 2f, bh / 2f, 16, Draw.mix(color, 0xFFFFFFFF, 0.3f));
             Draw.circle(g, bw / 2f, bh / 2f, 13, color);
@@ -108,9 +182,9 @@ public enum PhoneModel {
     }
 
     /** The case round the flat phone: a dark edge and its picture. */
-    private void shell(GuiGraphicsExtractor g, PhoneStyle style) {
+    private void shell(GuiGraphicsExtractor g, PhoneStyle style, int bw) {
         PhoneStyle.Case cover = style.cover();
-        float x = -RIM, y = -RIM, w = bodyW() + 2 * RIM, h = bodyH() + 2 * RIM, r = frameR + RIM;
+        float x = -RIM, y = -RIM, w = bw + 2 * RIM, h = bodyH() + 2 * RIM, r = frameR + RIM;
         float in = cover.seeThrough() || cover.cutout ? 0 : 1; // through a see-through or cut case a dark fill would show
         if (in > 0) Draw.roundRect(g, x, y, w, h, r, Draw.mix(cover.color, 0xFF000000, 0.35f));
         picture(g, style.texture(), x + in, y + in, w - 2 * in, h - 2 * in, r - in, 0, 0, 1, 1);
@@ -122,10 +196,10 @@ public enum PhoneModel {
     }
 
     /** Side buttons: volume on the left and power on the right, or both on the right; from behind it is mirrored. */
-    private void buttons(GuiGraphicsExtractor g, float e, int color, boolean behind) {
-        int bw = bodyW(), bh = bodyH();
+    private void buttons(GuiGraphicsExtractor g, float e, int color, boolean behind, int bw) {
+        int bh = bodyH();
         float left = -1.5f - e, right = bw - 0.5f + e;
-        if (this == UPHONE || this == RETRO) { // as on the 3D one
+        if (this == UPHONE || this == RETRO || this == UPHONE18) { // as on the 3D one
             float volume = behind ? right : left, power = behind ? left : right;
             Draw.roundRect(g, volume, bh * 0.14f, 2, bh * 0.05f, 1, color);
             Draw.roundRect(g, volume, bh * 0.23f, 2, bh * 0.08f, 1, color);
@@ -145,6 +219,9 @@ public enum PhoneModel {
             case NOVA -> new float[]{12, 12, 84, 152, 24};
             case SLATE -> new float[]{0, 49, bodyW(), 111, 18};
             case RETRO -> new float[]{12, 12, 82, 60, 24};
+            case UPHONE18 -> new float[]{7, 7, bodyW() - 7, 99, 28};
+            case DUO -> new float[]{12, 14, 166, 82, 34};
+            case FLIP -> new float[]{11, 11, bodyW() - 11, bodyH() / 2f - 9, 18};
         };
     }
 
@@ -184,6 +261,25 @@ public enum PhoneModel {
             case RETRO -> {
                 lens(g, 36, 36, 18, color);
                 Draw.circle(g, 70, 36, 6, FLASH);
+            }
+            case UPHONE18 -> {
+                Draw.roundRect(g, 8, 8, bodyW() - 16, 90, 26, Draw.mix(color, 0xFF000000, 0.12f));
+                lens(g, 34, 33, 19, color);
+                lens(g, 34, 74, 19, color);
+                lens(g, 74, 53, 19, color);
+                Draw.circle(g, bodyW() - 30, 30, 6, FLASH);
+            }
+            case DUO -> { // a pill across: two lenses side by side and the flash
+                Draw.roundRect(g, 14, 16, 150, 64, 32, Draw.mix(color, 0xFF000000, 0.12f));
+                lens(g, 48, 48, 23, color);
+                lens(g, 104, 48, 23, color);
+                Draw.circle(g, 145, 48, 6, FLASH);
+            }
+            case FLIP -> {
+                Draw.roundRect(g, 14, 14, bodyW() - 28, bodyH() / 2f - 26, 16, LENS);
+                lens(g, bodyW() - 44, 44, 17, color);
+                lens(g, bodyW() - 44, 86, 17, color);
+                Draw.rect(g, 0, bodyH() / 2f - 1.5f, bodyW(), 3, Draw.mix(color, 0xFF000000, 0.35f));
             }
         }
     }
@@ -374,10 +470,14 @@ public enum PhoneModel {
     /** Camera cut-out, drawn over the display in display units. */
     public void drawCutout(GuiGraphicsExtractor g) {
         switch (cutout) {
-            case ISLAND -> Draw.roundRect(g, W / 2f - 32, 7, 64, 16, 8, 0xFF000000);
+            case ISLAND -> Draw.roundRect(g, screenW() / 2f - 32, 7, 64, 16, 8, 0xFF000000);
             case PUNCH -> {
-                Draw.circle(g, W / 2f, 15, 6, 0xFF000000);
-                Draw.circle(g, W / 2f + 1.5f, 13.5f, 1.5f, 0xFF1B2A44);
+                Draw.circle(g, screenW() / 2f, 15, 6, 0xFF000000);
+                Draw.circle(g, screenW() / 2f + 1.5f, 13.5f, 1.5f, 0xFF1B2A44);
+            }
+            case CORNER -> { // a small upright pill in the corner of the cover screen
+                Draw.roundRect(g, screenW() - 23, 8, 12, 24, 6, 0xFF000000);
+                Draw.circle(g, screenW() - 17, 14, 1.8f, 0xFF1B2A44);
             }
             case NONE -> {
             }

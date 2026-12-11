@@ -97,7 +97,142 @@ def g_stack(d, n):
             box(d, n, .18 + x * .16, .18 + y * .16, .33 + x * .16, .33 + y * .16, colors[k], .03)
 
 
+def g_chess(d, n):
+    # A knight's head and its base, on a board's corner.
+    d.polygon([(n * x, n * y) for x, y in ((.33, .74), (.36, .55), (.49, .45), (.33, .50), (.27, .43), (.42, .24),
+                                            (.48, .15), (.53, .24), (.68, .32), (.72, .52), (.66, .74))], fill=W)
+    box(d, n, .27, .74, .73, .83, W, .03)
+    dot(d, n, .47, .33, .035, DARK)
+
+
+def g_tictactoe(d, n):
+    for v in (.39, .61):
+        box(d, n, v - .015, .18, v + .015, .82, DARK, .015)
+        box(d, n, .18, v - .015, .82, v + .015, DARK, .015)
+    for x, y in ((.27, .27), (.50, .50), (.73, .73)):
+        for dx in (-1, 1):
+            d.line((n * (x - .065), n * (y - .065 * dx), n * (x + .065), n * (y + .065 * dx)), fill=RED, width=int(n * .04))
+    for x, y in ((.73, .27), (.27, .73)):
+        d.ellipse((n * (x - .07), n * (y - .07), n * (x + .07), n * (y + .07)), outline=(10, 132, 255, 255), width=int(n * .035))
+
+
+def g_wallet(d, n):
+    box(d, n, .24, .24, .72, .40, GOLD, .04)
+    box(d, n, .18, .31, .82, .76, W, .08)
+    box(d, n, .58, .45, .82, .62, (230, 230, 236, 255), .04)
+    dot(d, n, .66, .535, .035, DARK)
+
+
+def g_feed(d, n):
+    box(d, n, .20, .18, .80, .64, W, .08)
+    d.polygon([(n * .25, n * .58), (n * .42, n * .38), (n * .60, n * .58)], fill=(94, 92, 230, 255))
+    d.polygon([(n * .48, n * .58), (n * .63, n * .44), (n * .75, n * .58)], fill=(130, 128, 245, 255))
+    dot(d, n, .66, .30, .055, GOLD)
+    # a heart under the picture
+    dot(d, n, .435, .745, .07, W)
+    dot(d, n, .565, .745, .07, W)
+    d.polygon([(n * .372, n * .775), (n * .628, n * .775), (n * .50, n * .90)], fill=W)
+
+
+def g_market(d, n):
+    # A stall: striped awning over a counter with a coin.
+    for i in range(4):
+        x = .18 + i * .16
+        c = RED if i % 2 == 0 else W
+        box(d, n, x, .22, x + .16, .38, c, .01)
+        dot(d, n, x + .08, .38, .08, c)
+    for x in (.22, .74):
+        box(d, n, x, .40, x + .04, .72, W, .01)
+    box(d, n, .18, .68, .82, .82, W, .03)
+    dot(d, n, .50, .56, .10, GOLD)
+
+
+def card(img_d, n, x, y, fill, w=.30, h=.46):
+    box(img_d, n, x, y, x + w, y + h, fill, .05)
+
+
+def spade(d, n, x, y, r, fill):
+    d.polygon([(n * x, n * (y - 1.6 * r)), (n * (x - 1.5 * r), n * y), (n * (x + 1.5 * r), n * y)], fill=fill)
+    for s in (-1, 1):
+        dot(d, n, x + s * .75 * r, y, .78 * r, fill)
+    d.polygon([(n * x, n * y), (n * (x - .7 * r), n * (y + 1.7 * r)), (n * (x + .7 * r), n * (y + 1.7 * r))], fill=fill)
+
+
+def g_durak(d, n):
+    card(d, n, .20, .22, (225, 228, 236, 255))
+    card(d, n, .44, .30, W, .34, .50)
+    spade(d, n, .61, .54, .065, DARK)
+    dot(d, n, .30, .32, .035, RED)
+
+
+def g_uno(d, n):
+    for x, y, c in ((.16, .24, (48, 209, 88, 255)), (.31, .21, (255, 214, 10, 255)), (.46, .24, (10, 132, 255, 255))):
+        card(d, n, x, y, c, .26, .42)
+    card(d, n, .34, .38, W, .34, .46)
+    box(d, n, .38, .42, .64, .80, RED, .05)
+    dot(d, n, .51, .61, .09, W)
+
+
+def g_tama(d, n):
+    # A round creature with a leaf on its head.
+    dot(d, n, .50, .58, .27, W)
+    d.ellipse((n * .50, n * .16, n * .72, n * .32), fill=(48, 209, 88, 255))
+    box(d, n, .485, .24, .515, .36, (48, 209, 88, 255), .01)
+    for x in (.40, .60):
+        dot(d, n, x, .54, .035, DARK)
+    d.arc((n * .42, n * .56, n * .58, n * .70), 20, 160, fill=DARK, width=int(n * .03))
+    for x in (.33, .67):
+        dot(d, n, x, .64, .04, (255, 140, 170, 255))
+
+
+def g_remind(d, n):
+    # A map pin with a bell in it.
+    d.polygon([(n * .27, n * .50), (n * .73, n * .50), (n * .50, n * .86)], fill=W)
+    dot(d, n, .50, .40, .26, W)
+    d.pieslice((n * .36, n * .26, n * .64, n * .58), 180, 360, fill=(255, 159, 10, 255))
+    box(d, n, .36, .41, .64, .48, (255, 159, 10, 255), .01)
+    box(d, n, .32, .46, .68, .50, (255, 159, 10, 255), .02)
+    dot(d, n, .50, .53, .035, (255, 159, 10, 255))
+
+
+def g_sos(d, n):
+    for r, w in ((.34, .035), (.25, .035)):
+        d.ellipse((n * (.5 - r), n * (.5 - r), n * (.5 + r), n * (.5 + r)), outline=W, width=int(n * w))
+    dot(d, n, .50, .50, .16, W)
+    box(d, n, .478, .40, .522, .53, RED, .015)
+    dot(d, n, .50, .585, .027, RED)
+
+
+def g_list(d, n):
+    box(d, n, .20, .16, .80, .84, W, .08)
+    for k, y in enumerate((.30, .50, .70)):
+        box(d, n, .28, y - .06, .40, y + .06, (48, 209, 88, 255) if k < 2 else (214, 216, 224, 255), .03)
+        if k < 2:
+            d.line((n * .30, n * y, n * .33, n * (y + .03), n * .38, n * (y - .035)), fill=W, width=int(n * .025))
+        box(d, n, .46, y - .022, .72, y + .022, DARK, .02)
+
+
+def g_dice(d, n):
+    box(d, n, .17, .30, .60, .73, W, .09)
+    for x, y in ((.27, .40), (.385, .515), (.50, .63)):
+        dot(d, n, x, y, .042, DARK)
+    dot(d, n, .69, .34, .16, GOLD)
+    d.ellipse((n * .59, n * .24, n * .79, n * .44), outline=(214, 160, 30, 255), width=int(n * .025))
+
+
 def main():
+    icon("market", (255, 170, 60), (220, 100, 30), g_market)
+    icon("durak", (40, 150, 90), (14, 80, 52), g_durak)
+    icon("uno", (90, 70, 190), (44, 32, 110), g_uno)
+    icon("tamagotchi", (255, 190, 215), (230, 110, 160), g_tama)
+    icon("remind", (255, 190, 70), (240, 120, 20), g_remind)
+    icon("sos", (255, 90, 80), (190, 20, 30), g_sos)
+    icon("list", (110, 200, 250), (40, 120, 220), g_list)
+    icon("dice", (170, 110, 230), (100, 60, 180), g_dice)
+    icon("chess", (150, 112, 80), (92, 64, 44), g_chess)
+    icon("tictactoe", (245, 245, 248), (220, 222, 230), g_tictactoe)
+    icon("wallet", (46, 190, 150), (14, 120, 100), g_wallet)
+    icon("feed", (255, 120, 140), (140, 90, 230), g_feed)
     icon("g2048", (250, 200, 60), (232, 140, 30), g_merge)
     icon("snake", (80, 200, 100), (20, 120, 70), g_snake)
     icon("mines", (190, 198, 214), (120, 130, 150), g_mines)

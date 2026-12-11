@@ -10,7 +10,10 @@ import net.minecraft.core.Holder;
 import net.minecraft.util.Util;
 import net.minecraft.world.level.biome.Biome;
 
-/** The weather where the player stands: biome, a temperature made from it, rain and the in-game time. */
+/**
+ * The weather where the player stands: biome, a temperature made from it, rain and the in-game time. On the open Duo
+ * the weather now stands on the left and what comes next on the right.
+ */
 public class WeatherApp extends App {
     enum Sky {CLEAR, NIGHT, RAIN, SNOW, STORM}
 
@@ -51,9 +54,22 @@ public class WeatherApp extends App {
         return level == null ? 6000 : level.getOverworldClockTime();
     }
 
-    static boolean night() {
+    public static boolean night() {
         long t = Math.floorMod(gameTime(), 24000L);
         return t >= 13000 && t < 23000;
+    }
+
+    /** The time of the game's day as a clock shows it. */
+    public static String gameClock() {
+        long day = Math.floorMod(gameTime(), 24000L);
+        return String.format("%d:%02d", (day / 1000 + 6) % 24, day % 1000 * 60 / 1000);
+    }
+
+    /** For the home screen's widget: draws the little picture of the sky now and gives its name. */
+    public static String widget(GuiGraphicsExtractor g, float cx, float cy) {
+        Sky s = sky();
+        drawSmallSymbol(g, s, cx, cy);
+        return tr("uphone.weather." + s.name().toLowerCase());
     }
 
     static Sky sky() {
@@ -80,13 +96,34 @@ public class WeatherApp extends App {
         BlockPos pos = mc.player.blockPosition();
         Holder<Biome> biome = mc.level.getBiome(pos);
         String place = biome.unwrapKey().map(k -> tr(Util.makeDescriptionId("biome", k.identifier()))).orElse("?");
-        int temp = Math.round(biome.value().getBaseTemperature() * 25 - 5 - Math.max(0, pos.getY() - 80) / 12f);
-        if (night()) temp -= 4;
+        int temp = Math.round(biome.value().getBaseTemperature() * 25 - 5 - Math.max(0, pos.getY() - 80) / 12f)
+                - (night() ? 4 : 0);
 
+        if (Ui.broad()) {
+            Ui.column(g, 0, w / 2, () -> {
+                g.pose().translate(0, 90);
+                now(g, sky, place, temp);
+            });
+            Ui.column(g, w / 2f, w / 2, () -> {
+                g.pose().translate(0, -76);
+                later(g, sky, temp);
+            });
+        } else {
+            now(g, sky, place, temp);
+            later(g, sky, temp);
+        }
+    }
+
+    private void now(GuiGraphicsExtractor g, Sky sky, String place, int temp) {
+        int w = Phone.W;
         Draw.centered(g, Draw.fit(place, w - 30), w / 2f, 56, 2, 0xFFFFFFFF);
         Draw.centered(g, temp + "°", w / 2f + 4, 80, 6, 0xFFFFFFFF);
         Draw.centered(g, tr("uphone.weather." + sky.name().toLowerCase()), w / 2f, 134, 0xFFFFFFFF);
         drawSymbol(g, sky, w / 2f, 170);
+    }
+
+    private void later(GuiGraphicsExtractor g, Sky sky, int temp) {
+        int w = Phone.W;
 
         long t = gameTime();
         long day = Math.floorMod(t, 24000L);

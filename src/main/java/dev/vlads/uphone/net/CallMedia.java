@@ -84,6 +84,7 @@ public final class CallMedia {
         boolean now = Calls.state == Calls.State.ACTIVE && !Calls.testing;
         if (now && !active) start();
         else if (!now && active) stop();
+        SvcCall.tick(mc);
         float volume = speakerMuted ? 0 : mc.options.getFinalSoundSourceVolume(SoundSource.VOICE) * PhoneConfig.get().callVolume / 100f;
         Speaker s = speaker;
         if (s != null) s.volume(volume);
@@ -120,7 +121,7 @@ public final class CallMedia {
 
     /** Microphone thread. */
     private static void heard(short[] frame) {
-        if (!active || micMuted) return;
+        if (!active || micMuted || SvcCall.carries()) return;
         long sum = 0;
         for (short s : frame) sum += (long) s * s;
         quiet = Math.sqrt(sum / (double) frame.length) < QUIET ? quiet + 1 : 0;
@@ -136,6 +137,10 @@ public final class CallMedia {
     static void receive(byte[] data) {
         if (data.length > 0 && data[0] == MUSIC) {
             Broadcast.receive(data); // a phone playing nearby, in a call or not
+            return;
+        }
+        if (data.length > 0 && data[0] == SvcCall.OFFER) {
+            SvcCall.offered(data);
             return;
         }
         if (!active || data.length < 2) return;
@@ -208,14 +213,14 @@ public final class CallMedia {
         videoAt = now;
         videoBusy = true;
         Frames.grab(true, img -> Frames.WORKER.execute(() -> {
-            try (img; NativeImage cut = Frames.cut(img, Phone.W / (float) Phone.H, 1, VIDEO_HEIGHT)) {
+            try (img; NativeImage cut = Frames.cut(img, Phone.COL / (float) Phone.H, 1, VIDEO_HEIGHT)) {
                 byte[] jpeg = Frames.jpeg(cut, 0.55f);
                 if (jpeg.length <= MAX_VIDEO_BYTES && active && !cameraOff) {
                     byte[] out = new byte[jpeg.length + 1];
                     out[0] = VIDEO;
                     System.arraycopy(jpeg, 0, out, 1, jpeg.length);
                     Relay.sendMedia(out);
-                    OWN.offer(Frames.cut(cut, Phone.W / (float) Phone.H, 1, VIDEO_HEIGHT));
+                    OWN.offer(Frames.cut(cut, Phone.COL / (float) Phone.H, 1, VIDEO_HEIGHT));
                 }
             } catch (IOException | RuntimeException e) {
                 UPhone.LOG.debug("Could not send a call picture", e);

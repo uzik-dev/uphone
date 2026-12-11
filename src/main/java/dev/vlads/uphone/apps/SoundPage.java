@@ -13,7 +13,7 @@ import java.util.List;
 /** Settings → sound: which microphone and speaker, and how loud everything is. */
 public final class SoundPage {
     private static final float DEVICE_Y = 76, DEVICE_ROW = 34, SLIDER_Y = DEVICE_Y + 2 * DEVICE_ROW + 20, SLIDER_ROW = 40;
-    private static final float LEFT = 24, WIDTH = Phone.W - 48;
+    private static final float LEFT = 24;
     private static final String[] SLIDERS = {"calls", "mic", "ring", "music", "others", "web"};
     /** The devices as last listed; {@code listing} while that is being done. */
     private static volatile List<String> inputs = List.of(), outputs = List.of();
@@ -67,6 +67,11 @@ public final class SoundPage {
         });
     }
 
+    /** The sliders' length: follows the screen's width. */
+    private static float width() {
+        return Phone.W - 48;
+    }
+
     static void render(GuiGraphicsExtractor g, double mx, double my) {
         PhoneConfig cfg = PhoneConfig.get();
         list();
@@ -84,8 +89,8 @@ public final class SoundPage {
             int v = value(cfg, i);
             Draw.text(g, I18n.get("uphone.sound." + SLIDERS[i]), LEFT, y + 8, Ui.LABEL);
             Draw.right(g, v + "%", w - LEFT, y + 8, Ui.SECONDARY);
-            float knob = LEFT + WIDTH * v / max(i);
-            Draw.roundRect(g, LEFT, y + 26, WIDTH, 4, 2, 0xFFD1D1D6);
+            float knob = LEFT + width() * v / max(i);
+            Draw.roundRect(g, LEFT, y + 26, width(), 4, 2, 0xFFD1D1D6);
             Draw.roundRect(g, LEFT, y + 26, knob - LEFT, 4, 2, Ui.BLUE);
             Draw.circle(g, knob, y + 28, 7.5f, 0x33000000);
             Draw.circle(g, knob, y + 28, 6.5f, 0xFFFFFFFF);
@@ -95,7 +100,7 @@ public final class SoundPage {
     private static void device(GuiGraphicsExtractor g, float y, String label, String chosen) {
         Draw.text(g, I18n.get(label), LEFT, y + 6, Ui.LABEL);
         String name = chosen.isEmpty() ? I18n.get("uphone.sound.system") : chosen;
-        Draw.text(g, Draw.fit(name, WIDTH), LEFT, y + 20, Ui.BLUE);
+        Draw.text(g, Draw.fit(name, width()), LEFT, y + 20, Ui.BLUE);
     }
 
     /** The next device in the list; after the last, the system's own again. */
@@ -130,7 +135,7 @@ public final class SoundPage {
 
     static void drag(double mx, double my) {
         if (dragging < 0) return;
-        float at = (float) Math.max(0, Math.min(1, (mx - LEFT) / WIDTH));
+        float at = (float) Math.max(0, Math.min(1, (mx - LEFT) / width()));
         set(PhoneConfig.get(), dragging, Math.round(at * max(dragging) / 5) * 5);
     }
 

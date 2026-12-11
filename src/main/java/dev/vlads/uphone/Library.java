@@ -28,6 +28,14 @@ public final class Library {
         return FabricLoader.getInstance().getConfigDir().resolve("uphone").resolve("music");
     }
 
+    public static Path ringtones() {
+        return FabricLoader.getInstance().getConfigDir().resolve("uphone").resolve("ringtones");
+    }
+
+    public static List<Path> ringtoneFiles() {
+        return files(ringtones(), TRACKS);
+    }
+
     public static List<Path> wallpaperFiles() {
         return files(wallpapers(), PICTURES);
     }

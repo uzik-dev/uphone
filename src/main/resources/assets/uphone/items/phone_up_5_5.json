@@ -1,0 +1,12 @@
+{
+ "model": {
+  "type": "minecraft:special",
+  "base": "uphone:item/phone_up_base",
+  "model": {
+   "type": "uphone:phone",
+   "make": 5,
+   "color": 5,
+   "open": true
+  }
+ }
+}

@@ -2,6 +2,7 @@ package dev.vlads.uphone.apps;
 
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.ui.Phone;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
@@ -25,8 +26,16 @@ public abstract class App {
     }
 
     public Identifier icon() {
+        if (Phone.INSTANCE.model().android()) {
+            Identifier round = UPhone.id("textures/gui/icons/android/" + id + ".png");
+            // an app another mod brought has only the one icon
+            if (hasRound == null) hasRound = Minecraft.getInstance().getResourceManager().getResource(round).isPresent();
+            if (hasRound) return round;
+        }
         return UPhone.id("textures/gui/icons/" + id + ".png");
     }
+
+    private Boolean hasRound;
 
     /** For an icon that is not one picture: draw it here and return true. */
     public boolean drawIcon(GuiGraphicsExtractor g, float x, float y, float size, int tint) {

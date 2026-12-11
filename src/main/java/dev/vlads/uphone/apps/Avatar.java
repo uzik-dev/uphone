@@ -24,15 +24,22 @@ final class Avatar {
 
     /** bg is the colour behind the avatar; it rounds off the square face. */
     static void player(GuiGraphicsExtractor g, String nick, float x, float y, float size, int bg) {
+        // A pixel inside the round mask: rounded apart, the two would leave a line of the picture sticking out.
+        float e = 1 / Draw.k;
         Avatars.Picture own = Avatars.CHAT.get(nick); // the picture that player chose, if any
         if (own != null) {
-            Draw.image(g, own.tex(), Math.round(x), Math.round(y), Math.round(size), Math.round(size), own.w(), own.h());
+            Draw.image(g, own.tex(), Math.round(x) + e, Math.round(y) + e, Math.round(size) - 2 * e, Math.round(size) - 2 * e,
+                    own.w(), own.h());
             Draw.cornerMask(g, Math.round(x), Math.round(y), Math.round(size), Math.round(size), Math.round(size) / 2f, bg);
             return;
         }
         PlayerInfo p = info(nick);
         if (p != null) {
-            PlayerFaceExtractor.extractRenderState(g, p.getSkin(), Math.round(x), Math.round(y), Math.round(size));
+            g.pose().pushMatrix();
+            g.pose().translate(Math.round(x) + e, Math.round(y) + e);
+            g.pose().scale((Math.round(size) - 2 * e) / Math.round(size));
+            PlayerFaceExtractor.extractRenderState(g, p.getSkin(), 0, 0, Math.round(size));
+            g.pose().popMatrix();
             Draw.cornerMask(g, Math.round(x), Math.round(y), Math.round(size), Math.round(size), Math.round(size) / 2f, bg);
             return;
         }

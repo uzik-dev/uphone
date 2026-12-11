@@ -3,6 +3,7 @@ package dev.vlads.uphone.apps;
 import dev.vlads.uphone.net.CallMedia;
 import dev.vlads.uphone.net.Calls;
 import dev.vlads.uphone.net.Messenger;
+import dev.vlads.uphone.net.SvcCall;
 import dev.vlads.uphone.net.Numbers;
 import dev.vlads.uphone.net.Relay;
 import dev.vlads.uphone.PhoneConfig;
@@ -25,14 +26,15 @@ import java.util.Locale;
  * The Phone list starts with the group chats, whose calls take everyone who joins. It also has a keypad: the relay
  * says whose number was typed, and that player is called as usual or saved in Contacts.
  * A video call shows what the other player's game shows, live, with your own picture in a small window. Until the
- * first picture arrives (or while their phone is in the pocket) their face is shown instead.
+ * first picture arrives (or while their phone is in the pocket) their face is shown instead. On the open Duo the
+ * two pictures take a half each, and the lists stand in two columns.
  */
 public class CallApp extends App {
     private static final float LIST_Y = 76, ROW = 38;
     private static final int GREEN = 0xFF34C759, RED = 0xFFFF3B30, SOFT = 0xFFB5BDD6;
     /** How a face fills a video box: model scale per box width, and the shift of the model (blocks). */
     public static float frameScale = 1.7f, frameY = 0.63f;
-    private static final float SELF_W = 58, SELF_H = 82, SELF_X = Phone.W - 8 - SELF_W, SELF_Y = 34;
+    private static final float SELF_W = 58, SELF_H = 82, SELF_Y = 34;
     private static final float BUTTON_Y = Phone.H - 52, R = 20, VR = 17;
     /** A picture older than this is stale: the other side put the phone away. */
     private static final long PICTURE_MS = 4000;
@@ -212,29 +214,41 @@ public class CallApp extends App {
         List<Messenger.Chat> groups = groups();
         boolean fresh = System.currentTimeMillis() - Calls.noticeAt < 5000 && !Calls.notice.isEmpty();
         Draw.text(g, fresh ? Calls.notice : tr("uphone.call.online", list.size()), 16, LIST_Y - 12, fresh ? RED : Ui.SECONDARY);
+        int cols = cols();
+        float cw = w / (float) cols; // of one column
+        scroll = Math.min(scroll, maxScroll()); // the list is shorter in two columns
         g.enableScissor(0, (int) LIST_Y, w, Phone.H - 14);
         for (int i = 0; i < groups.size() + list.size(); i++) {
-            float y = LIST_Y + i * ROW - scroll;
+            float x = i % cols * cw, y = LIST_Y + i / cols * ROW - scroll;
             if (y < LIST_Y - ROW || y > Phone.H) continue;
-            int bg = Draw.inside(mx, my, 0, y, w, ROW) && my >= LIST_Y ? 0xFFE5E5EA : 0xFFFFFFFF;
-            if (bg != 0xFFFFFFFF) Draw.rect(g, 0, y, w, ROW, bg);
+            int bg = Draw.inside(mx, my, x, y, cw, ROW) && my >= LIST_Y ? 0xFFE5E5EA : 0xFFFFFFFF;
+            if (bg != 0xFFFFFFFF) Draw.rect(g, x, y, cw, ROW, bg);
             if (i < groups.size()) {
                 Messenger.Chat c = groups.get(i);
                 int in = Calls.inRoom(c.id).size();
-                Avatar.group(g, 16, y + 5, 28);
-                Draw.text(g, Draw.fit(c.shown(), w - 100), 54, y + (in > 0 ? 9 : 15), Ui.LABEL);
-                if (in > 0) Draw.text(g, tr("uphone.call.ongoing", in), 54, y + 21, GREEN);
+                Avatar.group(g, x + 16, y + 5, 28);
+                Draw.text(g, Draw.fit(c.shown(), cw - 100), x + 54, y + (in > 0 ? 9 : 15), Ui.LABEL);
+                if (in > 0) Draw.text(g, tr("uphone.call.ongoing", in), x + 54, y + 21, GREEN);
             } else {
                 String nick = list.get(i - groups.size());
-                Avatar.player(g, nick, 16, y + 5, 28, bg);
-                Draw.text(g, Draw.fit(PhoneConfig.nameOf(nick), w - 100), 54, y + 15, Ui.LABEL);
+                Avatar.player(g, nick, x + 16, y + 5, 28, bg);
+                Draw.text(g, Draw.fit(PhoneConfig.nameOf(nick), cw - 100), x + 54, y + 15, Ui.LABEL);
             }
-            Draw.circle(g, w - 28, y + ROW / 2f, 12, GREEN);
-            glyph(g, w - 28, y + ROW / 2f, video, 0.6f);
-            Draw.rect(g, 54, y + ROW - 0.5f, w - 54, 0.5f, Ui.SEPARATOR);
+            Draw.circle(g, x + cw - 28, y + ROW / 2f, 12, GREEN);
+            glyph(g, x + cw - 28, y + ROW / 2f, video, 0.6f);
+            Draw.rect(g, x + 54, y + ROW - 0.5f, cw - 54, 0.5f, Ui.SEPARATOR);
         }
         g.disableScissor();
         if (list.isEmpty() && groups.isEmpty()) Draw.centered(g, tr("uphone.call.empty"), w / 2f, 200, Ui.SECONDARY);
+    }
+
+    private static int cols() {
+        return Ui.broad() ? 2 : 1;
+    }
+
+    private float maxScroll() {
+        int rows = (groups().size() + people().size() + cols() - 1) / cols();
+        return Math.max(0, rows * ROW - (Phone.H - 14 - LIST_Y));
     }
 
     private void renderCall(GuiGraphicsExtractor g, double mx, double my) {
@@ -261,6 +275,8 @@ public class CallApp extends App {
             default -> time((System.currentTimeMillis() - Calls.since) / 1000);
         };
         Draw.centered(g, status, w / 2f, 68, SOFT);
+        String via = st == Calls.State.ACTIVE ? voiceChat() : null;
+        if (via != null) Draw.centered(g, Draw.fit(via, w - 16), w / 2f, 82, SOFT);
         if (CallMedia.microphoneMissing()) Draw.centered(g, tr("uphone.call.no_mic"), w / 2f, group ? h - 160 : 232, 0xFFFFB340);
 
         if (st == Calls.State.INCOMING) {
@@ -282,12 +298,20 @@ public class CallApp extends App {
         }
     }
 
-    /** Everyone in the group call, three in a row; a green name and dot mark who is talking. */
+    /** The line saying the voice goes through Simple Voice Chat, with the key to hold if it needs one; else null. */
+    private static String voiceChat() {
+        if (!SvcCall.carries()) return null;
+        String key = SvcCall.talkKey();
+        return key == null ? tr("uphone.call.svc") : tr("uphone.call.svc_ptt", key);
+    }
+
+    /** Everyone in the group call, three in a row (six on the open Duo); a green name and dot mark who is talking. */
     private static void people(GuiGraphicsExtractor g) {
         List<String> in = Calls.inRoom(Calls.room);
-        float cell = (Phone.W - 16) / 3f;
+        int row = Ui.broad() ? 6 : 3;
+        float cell = (Phone.W - 16) / (float) row;
         for (int i = 0; i < in.size(); i++) {
-            float cx = 8 + cell * (i % 3) + cell / 2, y = 92 + i / 3 * 60;
+            float cx = 8 + cell * (i % row) + cell / 2, y = 92 + i / row * 60;
             String nick = in.get(i);
             boolean talking = CallMedia.speaking(nick);
             Avatar.player(g, nick, cx - 18, y, 36, 0xFF1B2540);
@@ -302,26 +326,42 @@ public class CallApp extends App {
         return System.currentTimeMillis() - CallMedia.peerPictureAt < PICTURE_MS && CallMedia.PEER.ready();
     }
 
-    /** A connected video call: the other side's view fills the screen, yours is in the corner. */
+    /** Your picture in a video call: x, y, w, h. A small window in the corner, or the right half of the open Duo. */
+    private static float[] selfBox() {
+        return Ui.broad() ? new float[]{Phone.W / 2f, 0, Phone.W / 2f, Phone.H}
+                : new float[]{Phone.W - 8 - SELF_W, SELF_Y, SELF_W, SELF_H};
+    }
+
+    /** A connected video call: the other side's view fills the screen, yours is in the corner (or beside it). */
     private void renderVideo(GuiGraphicsExtractor g, double mx, double my) {
         int w = Phone.W, h = Phone.H;
+        boolean broad = Ui.broad();
+        float[] self = selfBox();
+        float sx = self[0], sy = self[1], sw = self[2], sh = self[3];
+        float main = broad ? sx : w; // how wide the other picture is
         Draw.rect(g, 0, 0, w, h, 0xFF26335A);
-        if (swapped) own(g, 0, 0, w, h);
-        else peer(g, 0, 0, w, h);
+        if (swapped) own(g, 0, 0, main, h);
+        else peer(g, 0, 0, main, h);
         // top shade for the labels
         Draw.rect(g, 0, 0, w, 62, 0x55000000);
-        Draw.text(g, Draw.fit(PhoneConfig.nameOf(Calls.peer), SELF_X - 20), 14, 36, 0xFFFFFFFF);
+        Draw.text(g, Draw.fit(PhoneConfig.nameOf(Calls.peer), sx - 20), 14, 36, 0xFFFFFFFF);
         Draw.text(g, time((System.currentTimeMillis() - Calls.since) / 1000), 14, 48, 0xFFDDE3F5);
-        if (CallMedia.microphoneMissing()) Draw.text(g, tr("uphone.call.no_mic"), 14, 66, 0xFFFFB340);
+        String via = voiceChat();
+        if (via != null) Draw.text(g, Draw.fit(via, sx - 20), 14, 66, 0xFFDDE3F5);
+        if (CallMedia.microphoneMissing()) Draw.text(g, tr("uphone.call.no_mic"), 14, via == null ? 66 : 76, 0xFFFFB340);
 
-        Draw.roundRect(g, SELF_X - 1, SELF_Y - 1, SELF_W + 2, SELF_H + 2, 9, 0x88FFFFFF);
-        Draw.roundRect(g, SELF_X, SELF_Y, SELF_W, SELF_H, 8, 0xFF3A4A7A);
-        if (swapped) peer(g, SELF_X, SELF_Y, SELF_W, SELF_H);
-        else own(g, SELF_X, SELF_Y, SELF_W, SELF_H);
-        Draw.cornerMask(g, SELF_X, SELF_Y, SELF_W, SELF_H, 8, 0xFF26335A);
+        if (broad) {
+            Draw.rect(g, sx, sy, sw, sh, 0xFF3A4A7A);
+        } else {
+            Draw.roundRect(g, sx - 1, sy - 1, sw + 2, sh + 2, 9, 0x88FFFFFF);
+            Draw.roundRect(g, sx, sy, sw, sh, 8, 0xFF3A4A7A);
+        }
+        if (swapped) peer(g, sx, sy, sw, sh);
+        else own(g, sx, sy, sw, sh);
+        if (!broad) Draw.cornerMask(g, sx, sy, sw, sh, 8, 0xFF26335A);
 
         // microphone, speaker, camera off, flip, hang up
-        Draw.roundRect(g, 4, BUTTON_Y - R - 6, w - 8, R * 2 + 12, R + 6, 0x66000000);
+        Draw.roundRect(g, (w - bar()) / 2, BUTTON_Y - R - 6, bar(), R * 2 + 12, R + 6, 0x66000000);
         button(g, x(0), BUTTON_Y, VR, CallMedia.micMuted ? 0xFFFFFFFF : 0x44FFFFFF, "mic", mx, my);
         button(g, x(1), BUTTON_Y, VR, CallMedia.speakerMuted ? 0xFFFFFFFF : 0x44FFFFFF, "speaker", mx, my);
         button(g, x(2), BUTTON_Y, VR, CallMedia.cameraOff ? 0xFFFFFFFF : 0x44FFFFFF, "camera", mx, my);
@@ -329,8 +369,13 @@ public class CallApp extends App {
         button(g, x(4), BUTTON_Y, VR, RED, "end", mx, my);
     }
 
+    /** The strip of buttons of a video call: the whole width of a phone, the middle of the open Duo. */
+    private static float bar() {
+        return Ui.broad() ? 300 : Phone.W - 8;
+    }
+
     private static float x(int i) {
-        return 4 + (Phone.W - 8) * (i + 0.5f) / 5f;
+        return (Phone.W - bar()) / 2 + bar() * (i + 0.5f) / 5f;
     }
 
     private void peer(GuiGraphicsExtractor g, float x, float y, float w, float h) {
@@ -474,8 +519,11 @@ public class CallApp extends App {
             else if (hit(mx, my, x(2), BUTTON_Y, VR)) CallMedia.cameraOff = !CallMedia.cameraOff;
             else if (hit(mx, my, x(3), BUTTON_Y, VR)) Selfie.flip(this);
             else if (hit(mx, my, x(4), BUTTON_Y, VR)) Calls.end();
-            else if (Draw.inside(mx, my, SELF_X, SELF_Y, SELF_W, SELF_H)) swapped = !swapped;
-            else return true;
+            else {
+                float[] self = selfBox();
+                if (!Draw.inside(mx, my, self[0], self[1], self[2], self[3])) return true;
+                swapped = !swapped;
+            }
             phone.click();
             return true;
         }
@@ -502,7 +550,8 @@ public class CallApp extends App {
             return true;
         }
         if (my < LIST_Y) return false;
-        int i = (int) ((my - LIST_Y + scroll) / ROW);
+        int cols = cols();
+        int i = (int) ((my - LIST_Y + scroll) / ROW) * cols + Math.min(cols - 1, (int) (mx * cols / w));
         List<Messenger.Chat> groups = groups();
         List<String> list = people();
         if (i < 0 || i >= groups.size() + list.size()) return false;
@@ -522,8 +571,7 @@ public class CallApp extends App {
     @Override
     public boolean scroll(double mx, double my, double amount) {
         if (dialing && !Calls.busy()) return true;
-        float max = Math.max(0, (groups().size() + people().size()) * ROW - (Phone.H - 14 - LIST_Y));
-        scroll = Math.max(0, Math.min(max, scroll - (float) amount * 20));
+        scroll = Math.max(0, Math.min(maxScroll(), scroll - (float) amount * 20));
         return true;
     }
 }

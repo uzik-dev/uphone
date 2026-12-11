@@ -42,7 +42,7 @@ final class Glass {
         made = null;
 
         int[] home = home(wallpaper, pieces);
-        int[] sharp = blur(home, Phone.W, Phone.H, 2), soft = blur(home, Phone.W, Phone.H, 7);
+        int[] sharp = blur(home, Phone.COL, Phone.H, 2), soft = blur(home, Phone.COL, Phone.H, 7);
 
         int w = Math.round(pw * SCALE), h = Math.round(ph * SCALE);
         NativeImage out = new NativeImage(w, h, false);
@@ -105,17 +105,17 @@ final class Glass {
 
     /** The home screen as far as the glass cares: one pixel to a display unit. */
     private static int[] home(Identifier wallpaper, List<Piece> pieces) {
-        int[] canvas = new int[Phone.W * Phone.H];
+        int[] canvas = new int[Phone.COL * Phone.H];
         java.util.Arrays.fill(canvas, 0xFF2B3442); // should the wallpaper not be readable
-        paint(canvas, wallpaper, 0, 0, Phone.W, Phone.H);
+        paint(canvas, wallpaper, 0, 0, Phone.COL, Phone.H);
         for (Piece p : pieces) {
             if (p.tex() != null) {
                 paint(canvas, p.tex(), p.x(), p.y(), p.size(), p.size());
                 continue;
             }
             for (int y = Math.max(0, (int) p.y()); y < Math.min(Phone.H, (int) (p.y() + p.size())); y++) {
-                for (int x = Math.max(0, (int) p.x()); x < Math.min(Phone.W, (int) (p.x() + p.size())); x++) {
-                    canvas[y * Phone.W + x] = Draw.mix(canvas[y * Phone.W + x], 0xFFFFFFFF, 0.4f);
+                for (int x = Math.max(0, (int) p.x()); x < Math.min(Phone.COL, (int) (p.x() + p.size())); x++) {
+                    canvas[y * Phone.COL + x] = Draw.mix(canvas[y * Phone.COL + x], 0xFFFFFFFF, 0.4f);
                 }
             }
         }
@@ -140,11 +140,11 @@ final class Glass {
 
     private static void paint(int[] canvas, NativeImage image, float x, float y, float w, float h) {
         for (int cy = Math.max(0, (int) y); cy < Math.min(Phone.H, (int) (y + h)); cy++) {
-            for (int cx = Math.max(0, (int) x); cx < Math.min(Phone.W, (int) (x + w)); cx++) {
+            for (int cx = Math.max(0, (int) x); cx < Math.min(Phone.COL, (int) (x + w)); cx++) {
                 int ix = Math.min(image.getWidth() - 1, Math.max(0, (int) ((cx + 0.5f - x) / w * image.getWidth())));
                 int iy = Math.min(image.getHeight() - 1, Math.max(0, (int) ((cy + 0.5f - y) / h * image.getHeight())));
                 int p = image.getPixel(ix, iy);
-                int i = cy * Phone.W + cx;
+                int i = cy * Phone.COL + cx;
                 canvas[i] = Draw.mix(canvas[i], p | 0xFF000000, (p >>> 24) / 255f);
             }
         }
@@ -183,9 +183,9 @@ final class Glass {
 
     /** The colour at a point of the canvas, blended between its pixels; outside it, the nearest. */
     private static int sample(int[] canvas, float x, float y) {
-        float fx = Math.max(0, Math.min(Phone.W - 1.001f, x - 0.5f)), fy = Math.max(0, Math.min(Phone.H - 1.001f, y - 0.5f));
-        int ix = (int) fx, iy = (int) fy, i = iy * Phone.W + ix;
-        int top = Draw.mix(canvas[i], canvas[i + 1], fx - ix), bottom = Draw.mix(canvas[i + Phone.W], canvas[i + Phone.W + 1], fx - ix);
+        float fx = Math.max(0, Math.min(Phone.COL - 1.001f, x - 0.5f)), fy = Math.max(0, Math.min(Phone.H - 1.001f, y - 0.5f));
+        int ix = (int) fx, iy = (int) fy, i = iy * Phone.COL + ix;
+        int top = Draw.mix(canvas[i], canvas[i + 1], fx - ix), bottom = Draw.mix(canvas[i + Phone.COL], canvas[i + Phone.COL + 1], fx - ix);
         return Draw.mix(top, bottom, fy - iy);
     }
 }

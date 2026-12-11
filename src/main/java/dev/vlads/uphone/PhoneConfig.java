@@ -50,9 +50,31 @@ public final class PhoneConfig {
     }
 
     public java.util.List<Alarm> alarms = new java.util.ArrayList<>();
+    /** A spot where the player died: the server (or own world), the dimension, the block and the moment. */
+    public static final class Death {
+        public String server = "", dim = "";
+        public int x, y, z;
+        public long at;
+    }
+
+    /** The last few deaths, newest first, for the Maps and Places apps. */
+    public java.util.List<Death> deaths = new java.util.ArrayList<>();
     public boolean clock24h = true;
     public boolean sounds = true;
     public boolean notifications = true;
+    /** Whether notifications and ringing wait while the player is in a fight. */
+    public boolean combatQuiet = true;
+    /** Whether the phone warns that an item in a hand or a piece of armour is about to break. */
+    public boolean breakWarning = true;
+    /** The tones of calls and of messages, as {@code audio.Ringtones} names them; empty is the first built-in one. */
+    public String callTone = "", messageTone = "";
+    /** Whether the battery runs down; off, the phone is always full. */
+    public boolean battery = true;
+    /** The charge in percent, and whether it ran out and has not had enough since to switch on again. */
+    public float charge = 100;
+    public boolean flat;
+    /** A smart watch on screen while the phone is put away. */
+    public boolean watch = true;
     /** Make of the phone: an index into {@code PhoneModel.values()}. A new phone is a Slate. */
     public int model = 3;
     /** Body colour: an index into {@code PhoneModel.COLORS}. */
@@ -119,15 +141,20 @@ public final class PhoneConfig {
                 PhoneConfig c = GSON.fromJson(Files.readString(FILE), PhoneConfig.class);
                 if (c != null) {
                     c.wallpaper = Math.floorMod(c.wallpaper, WALLPAPERS.length);
+                    if (!(c.charge >= 0 && c.charge <= 100)) c.charge = 100;
                     if (c.server == null || c.server.isBlank()) c.server = DEFAULT_SERVER;
                     if (c.shareWith == null) c.shareWith = new java.util.ArrayList<>();
                     if (c.customWallpaper == null) c.customWallpaper = "";
                     if (c.lockCustomWallpaper == null) c.lockCustomWallpaper = "";
+                    if (c.callTone == null) c.callTone = "";
+                    if (c.messageTone == null) c.messageTone = "";
                     if (c.muted == null) c.muted = new java.util.HashSet<>();
                     if (c.blocked == null) c.blocked = new java.util.HashSet<>();
                     if (c.contacts == null) c.contacts = new java.util.ArrayList<>();
                     c.contacts.removeIf(p -> p == null || p.nick == null || p.nick.isBlank());
                     if (c.alarms == null) c.alarms = new java.util.ArrayList<>();
+                    if (c.deaths == null) c.deaths = new java.util.ArrayList<>();
+                    c.deaths.removeIf(d -> d == null || d.server == null || d.dim == null);
                     if (c.best == null) c.best = new java.util.HashMap<>();
                     c.best.values().removeIf(java.util.Objects::isNull);
                     c.alarms.removeIf(a -> a == null || a.minute < 0 || a.minute >= 24 * 60);

@@ -37,6 +37,10 @@ public class CameraApp extends App {
     private static final float MODE_Y = Phone.H - 27;
     private static final int FILTERS = 5;
     private static final int FPS = 20, MAX_SECONDS = 60, VIDEO_HEIGHT = 720, LIVE_HEIGHT = 432;
+    /** A video on its side is wider than tall: fewer lines keep its frames quick to compress. */
+    private static final int WIDE_VIDEO_HEIGHT = 540;
+    // The open Duo: the picture lies on its side and the controls stand in a rail by the right edge.
+    private static final float RAIL = 80, RAIL_ZOOM_Y = 88, RAIL_SHUTTER_Y = Phone.H / 2f, RAIL_MODE_Y = 300;
 
     private static CameraApp instance;
     private static final LiveTexture LIVE = new LiveTexture(UPhone.id("camera_live"));
@@ -61,8 +65,55 @@ public class CameraApp extends App {
         instance = this;
     }
 
+    /** Width over height of the picture; on the open Duo the shapes lie on their side, like its screen. */
+    private static float aspect() {
+        return Ui.broad() ? 1 / SHAPES[shape] : SHAPES[shape];
+    }
+
+    // Where the controls stand, for drawing and for taps.
+
+    private static float shutterX() {
+        return Ui.broad() ? Phone.W - RAIL / 2 : Phone.W / 2f;
+    }
+
+    private static float shutterY() {
+        return Ui.broad() ? RAIL_SHUTTER_Y : SHUTTER_Y;
+    }
+
+    private static float shapeX() {
+        return Ui.broad() ? shutterX() - 28 : Phone.W / 2f - 62;
+    }
+
+    private static float filterX() {
+        return Ui.broad() ? shutterX() - 28 : Phone.W / 2f + 6;
+    }
+
+    private static float filterY() {
+        return Ui.broad() ? TOP_Y + 20 : TOP_Y;
+    }
+
     private static float zoomX(int i) {
-        return Phone.W / 2f + (i - 1.5f) * 28;
+        return Ui.broad() ? shutterX() : Phone.W / 2f + (i - 1.5f) * 28;
+    }
+
+    private static float zoomY(int i) {
+        return Ui.broad() ? RAIL_ZOOM_Y + i * 26 : ZOOM_Y;
+    }
+
+    private static float flipX() {
+        return Ui.broad() ? shutterX() : Phone.W - 25;
+    }
+
+    private static float flipY() {
+        return Ui.broad() ? RAIL_SHUTTER_Y + 56 : MODE_Y;
+    }
+
+    private static float thumbX() {
+        return Ui.broad() ? shutterX() - 15 : 10;
+    }
+
+    private static float thumbY() {
+        return Ui.broad() ? Phone.H - 56 : MODE_Y - 15;
     }
 
     /** How much the picture is cut down; 0.5x cuts nothing, it widens the view instead ({@link #wide}). */
@@ -104,7 +155,7 @@ public class CameraApp extends App {
         if (c == null || Minecraft.getInstance().level == null) return;
         if (c.photoWanted) {
             c.photoWanted = false;
-            float aspect = SHAPES[shape], z = crop();
+            float aspect = aspect(), z = crop();
             int f = filter;
             Frames.grab(false, img -> Frames.WORKER.execute(() -> c.develop(img, aspect, z, f)));
             return;
@@ -115,10 +166,10 @@ public class CameraApp extends App {
             return;
         }
         Phone p = Phone.INSTANCE;
-        if (!p.isOut() || p.app() != c || !p.onScreen() || livePending || now - liveAt < 45_000_000) return;
+        if (!p.isOut() || !p.shows(c) || !p.onScreen() || livePending || now - liveAt < 45_000_000) return;
         liveAt = now;
         livePending = true;
-        float aspect = SHAPES[shape], z = crop();
+        float aspect = aspect(), z = crop();
         int f = filter;
         Frames.grab(true, img -> Frames.WORKER.execute(() -> {
             try (img) {
@@ -189,7 +240,7 @@ public class CameraApp extends App {
     private static final class Recording {
         final long start = System.nanoTime();
         final Path part = Gallery.folder().resolve("uphone_recording_" + System.currentTimeMillis() + ".avi.part");
-        final float aspect = SHAPES[shape];
+        final float aspect = aspect();
         private final AtomicInteger waiting = new AtomicInteger();
         private long nextSlot;
         private volatile boolean stopped;
@@ -214,7 +265,7 @@ public class CameraApp extends App {
                 if (stopped) return;
                 NativeImage frame;
                 if (writer == null) {
-                    frame = Frames.cut(img, aspect, 1, VIDEO_HEIGHT);
+                    frame = Frames.cut(img, aspect, 1, aspect > 1 ? WIDE_VIDEO_HEIGHT : VIDEO_HEIGHT);
                     width = frame.getWidth();
                     height = frame.getHeight();
                     if (z != 1) {
@@ -267,70 +318,91 @@ public class CameraApp extends App {
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
         int w = Phone.W;
+        boolean broad = Ui.broad();
         // Viewfinder: the live picture, in the chosen shape.
-        float aspect = recording != null ? recording.aspect : SHAPES[shape];
-        float bw = w, bh = w / aspect, by = SHAPE_Y[shape];
-        Draw.rect(g, 0, by, bw, bh, 0xFF101012);
-        if (LIVE.ready()) Draw.image(g, LIVE.id, 0, by, bw, bh, LIVE.width(), LIVE.height());
+        float aspect = recording != null ? recording.aspect : aspect();
+        float bw = w, bh = w / aspect, bx = 0, by = SHAPE_Y[shape];
+        float mid = w / 2f; // of the picture
+        if (broad) { // as large as fits beside the rail, across both halves
+            float across = w - RAIL, down = Phone.H - Phone.STATUS - 14;
+            bw = Math.min(across, down * aspect);
+            bh = bw / aspect;
+            bx = (across - bw) / 2;
+            by = Phone.STATUS + (down - bh) / 2;
+            mid = across / 2;
+        }
+        Draw.rect(g, bx, by, bw, bh, 0xFF101012);
+        if (LIVE.ready()) Draw.image(g, LIVE.id, bx, by, bw, bh, LIVE.width(), LIVE.height());
         for (int i = 1; i < 3; i++) {
-            Draw.rect(g, bw * i / 3f, by, 0.5f, bh, 0x33FFFFFF);
-            Draw.rect(g, 0, by + bh * i / 3f, bw, 0.5f, 0x33FFFFFF);
+            Draw.rect(g, bx + bw * i / 3f, by, 0.5f, bh, 0x33FFFFFF);
+            Draw.rect(g, bx, by + bh * i / 3f, bw, 0.5f, 0x33FFFFFF);
         }
 
         if (recording != null) {
             long s = (System.nanoTime() - recording.start) / 1_000_000_000L;
             String time = String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60);
-            Draw.roundRect(g, w / 2f - 28, TOP_Y, 56, 14, 7, 0xCC000000);
-            if (System.currentTimeMillis() % 1000 < 600) Draw.circle(g, w / 2f - 18, TOP_Y + 7, 3.5f, 0xFFFF3B30);
-            Draw.centered(g, time, w / 2f + 5, TOP_Y + 3, 0xFFFFFFFF);
+            Draw.roundRect(g, mid - 28, TOP_Y, 56, 14, 7, 0xCC000000);
+            if (System.currentTimeMillis() % 1000 < 600) Draw.circle(g, mid - 18, TOP_Y + 7, 3.5f, 0xFFFF3B30);
+            Draw.centered(g, time, mid + 5, TOP_Y + 3, 0xFFFFFFFF);
             if (!phone.touching()) {
                 String hint = tr("uphone.camera.stop_hint", UPhone.openKey.getTranslatedKeyMessage().getString());
-                Draw.roundRect(g, w / 2f - 60, TOP_Y + 18, 120, 14, 7, 0x99000000);
-                Draw.centered(g, hint, w / 2f, TOP_Y + 21, 0xFFFFFFFF);
+                Draw.roundRect(g, mid - 60, TOP_Y + 18, 120, 14, 7, 0x99000000);
+                Draw.centered(g, hint, mid, TOP_Y + 21, 0xFFFFFFFF);
             }
         } else {
             // Top tools: picture shape and filter.
-            Draw.roundRect(g, w / 2f - 62, TOP_Y, 56, 14, 7, 0x99000000);
-            Draw.centered(g, SHAPE_NAMES[shape], w / 2f - 34, TOP_Y + 3, 0xFFFFFFFF);
-            Draw.roundRect(g, w / 2f + 6, TOP_Y, 56, 14, 7, filter == 0 ? 0x99000000 : 0xFFFFD60A);
-            Draw.centered(g, tr("uphone.camera.filter." + filter), w / 2f + 34, TOP_Y + 3, filter == 0 ? 0xFFFFFFFF : 0xFF000000);
+            Draw.roundRect(g, shapeX(), TOP_Y, 56, 14, 7, 0x99000000);
+            Draw.centered(g, SHAPE_NAMES[shape], shapeX() + 28, TOP_Y + 3, 0xFFFFFFFF);
+            Draw.roundRect(g, filterX(), filterY(), 56, 14, 7, filter == 0 ? 0x99000000 : 0xFFFFD60A);
+            Draw.centered(g, tr("uphone.camera.filter." + filter), filterX() + 28, filterY() + 3, filter == 0 ? 0xFFFFFFFF : 0xFF000000);
         }
 
         // Zoom, over the picture: the chosen one sits in a dark disc.
         for (int i = 0; i < ZOOMS.length; i++) {
-            float cx = zoomX(i);
+            float cx = zoomX(i), cy = zoomY(i);
             boolean on = zoom == ZOOMS[i];
-            if (on) Draw.circle(g, cx, ZOOM_Y + 9, 12, 0xAA2A2A2C);
+            if (on) Draw.circle(g, cx, cy + 9, 12, 0xAA2A2A2C);
             String name = ZOOMS[i] < 1 ? (on ? "0.5" : ".5") : (int) ZOOMS[i] + (on ? "x" : "");
-            Draw.centered(g, name, cx, ZOOM_Y + 5, on ? 0xFFFFD60A : 0xFFFFFFFF);
+            Draw.centered(g, name, cx, cy + 5, on ? 0xFFFFD60A : 0xFFFFFFFF);
         }
 
         // Shutter.
-        boolean hover = Math.hypot(mx - w / 2f, my - SHUTTER_Y) < 26;
-        Draw.circle(g, w / 2f, SHUTTER_Y, 26, 0xFFB8B8BC);
-        Draw.circle(g, w / 2f, SHUTTER_Y, 24, 0xFF000000);
+        float cx = shutterX(), cy = shutterY();
+        boolean hover = Math.hypot(mx - cx, my - cy) < 26;
+        Draw.circle(g, cx, cy, 26, 0xFFB8B8BC);
+        Draw.circle(g, cx, cy, 24, 0xFF000000);
         int inner = videoMode ? 0xFFFF3B30 : 0xFFFFFFFF;
-        if (recording != null) Draw.roundRect(g, w / 2f - 10, SHUTTER_Y - 10, 20, 20, 5, inner);
-        else Draw.circle(g, w / 2f, SHUTTER_Y, 21, saving ? 0xFF8A8A8E : hover ? Draw.mix(inner, 0xFF888888, 0.15f) : inner);
+        if (recording != null) Draw.roundRect(g, cx - 10, cy - 10, 20, 20, 5, inner);
+        else Draw.circle(g, cx, cy, 21, saving ? 0xFF8A8A8E : hover ? Draw.mix(inner, 0xFF888888, 0.15f) : inner);
 
         // Mode row: the last picture, the mode switch, the selfie switch.
-        float tx = 10, ty = MODE_Y - 15;
+        float tx = thumbX(), ty = thumbY();
         Draw.roundRect(g, tx - 0.5f, ty - 0.5f, 31, 31, 8, 0xFF3A3A3C);
         if (last != null && last.tex != null) {
             float s = Math.min(last.w, last.h);
             Draw.region(g, last.tex, tx, ty, 30, 30, (int) ((last.w - s) / 2), (int) ((last.h - s) / 2), (int) s, (int) s, last.w, last.h, 0xFFFFFFFF);
             Draw.cornerMask(g, tx, ty, 30, 30, 7, 0xFF000000);
         }
-        Draw.roundRect(g, 48, MODE_Y - 14, 104, 28, 14, 0xFF1C1C1E);
-        Draw.roundRect(g, videoMode ? 50 : 100, MODE_Y - 12, 50, 24, 12, 0xFF3A3A3C);
-        Draw.centered(g, tr("uphone.camera.video").toUpperCase(Phone.locale()), 75, MODE_Y - 4, videoMode ? 0xFFFFD60A : 0xFFBBBBBF);
-        Draw.centered(g, tr("uphone.camera.photo").toUpperCase(Phone.locale()), 125, MODE_Y - 4, videoMode ? 0xFFBBBBBF : 0xFFFFD60A);
-        float sx = w - 25;
+        String video = tr("uphone.camera.video").toUpperCase(Phone.locale());
+        String photo = tr("uphone.camera.photo").toUpperCase(Phone.locale());
+        int videoInk = videoMode ? 0xFFFFD60A : 0xFFBBBBBF, photoInk = videoMode ? 0xFFBBBBBF : 0xFFFFD60A;
+        if (broad) { // one over the other in the rail
+            Draw.roundRect(g, cx - 32, RAIL_MODE_Y, 64, 48, 14, 0xFF1C1C1E);
+            Draw.roundRect(g, cx - 30, videoMode ? RAIL_MODE_Y + 2 : RAIL_MODE_Y + 24, 60, 22, 11, 0xFF3A3A3C);
+            Draw.centered(g, video, cx, RAIL_MODE_Y + 9, videoInk);
+            Draw.centered(g, photo, cx, RAIL_MODE_Y + 31, photoInk);
+        } else {
+            Draw.roundRect(g, 48, MODE_Y - 14, 104, 28, 14, 0xFF1C1C1E);
+            Draw.roundRect(g, videoMode ? 50 : 100, MODE_Y - 12, 50, 24, 12, 0xFF3A3A3C);
+            Draw.centered(g, video, 75, MODE_Y - 4, videoInk);
+            Draw.centered(g, photo, 125, MODE_Y - 4, photoInk);
+        }
+        float sx = flipX(), sy = flipY();
         boolean front = Selfie.local();
-        Draw.circle(g, sx, MODE_Y, 15, front ? 0xFFFFD60A : 0xFF2A2A2C);
+        Draw.circle(g, sx, sy, 15, front ? 0xFFFFD60A : 0xFF2A2A2C);
         int ink = front ? 0xFF000000 : 0xFFFFFFFF;
-        Draw.circle(g, sx, MODE_Y - 4, 4.2f, ink);
-        Draw.roundRect(g, sx - 7.5f, MODE_Y + 2, 15, 7.5f, 3.7f, ink);
+        Draw.circle(g, sx, sy - 4, 4.2f, ink);
+        Draw.roundRect(g, sx - 7.5f, sy + 2, 15, 7.5f, 3.7f, ink);
 
         long age = System.currentTimeMillis() - flashAt;
         if (age < 350) Draw.rect(g, 0, 0, w, Phone.H, Draw.withAlpha(0xFFFFFF, 1 - age / 350f));
@@ -338,43 +410,45 @@ public class CameraApp extends App {
 
     @Override
     public boolean click(double mx, double my) {
-        int w = Phone.W;
         for (int i = 0; i < ZOOMS.length; i++) {
-            if (Draw.inside(mx, my, zoomX(i) - 13, ZOOM_Y - 3, 26, 24)) {
+            if (Draw.inside(mx, my, zoomX(i) - 13, zoomY(i) - 3, 26, 24)) {
                 zoom = ZOOMS[i];
                 phone.click();
                 return true;
             }
         }
-        if (recording == null && Draw.inside(mx, my, w / 2f - 62, TOP_Y, 56, 14)) {
+        if (recording == null && Draw.inside(mx, my, shapeX(), TOP_Y, 56, 14)) {
             shape = (shape + 1) % SHAPES.length;
             phone.click();
             return true;
         }
-        if (recording == null && Draw.inside(mx, my, w / 2f + 6, TOP_Y, 56, 14)) {
+        if (recording == null && Draw.inside(mx, my, filterX(), filterY(), 56, 14)) {
             filter = (filter + 1) % FILTERS;
             phone.click();
             return true;
         }
-        if (Math.hypot(mx - (w - 25), my - MODE_Y) < 17) {
+        if (Math.hypot(mx - flipX(), my - flipY()) < 17) {
             flip();
             phone.click();
             return true;
         }
-        if (Math.hypot(mx - w / 2f, my - SHUTTER_Y) < 28) {
+        if (Math.hypot(mx - shutterX(), my - shutterY()) < 28) {
             if (recording != null) stop();
             else if (videoMode) record();
             else shoot();
             return true;
         }
-        if (recording == null && Draw.inside(mx, my, 48, MODE_Y - 14, 104, 28)) {
-            videoMode = mx < 100;
+        boolean broad = Ui.broad();
+        if (recording == null && (broad ? Draw.inside(mx, my, shutterX() - 32, RAIL_MODE_Y, 64, 48)
+                : Draw.inside(mx, my, 48, MODE_Y - 14, 104, 28))) {
+            videoMode = broad ? my < RAIL_MODE_Y + 24 : mx < 100;
             phone.click();
             return true;
         }
-        if (recording == null && last != null && Draw.inside(mx, my, 10, MODE_Y - 15, 30, 30)) {
+        if (recording == null && last != null && Draw.inside(mx, my, thumbX(), thumbY(), 30, 30)) {
             ((PhotosApp) Apps.PHOTOS).show(last);
-            phone.openApp(Apps.PHOTOS, new float[]{10, MODE_Y - 15, 30, 30});
+            // The phone's own units start elsewhere than the wide screen's: there it grows from the middle.
+            phone.openApp(Apps.PHOTOS, broad ? null : new float[]{10, MODE_Y - 15, 30, 30});
             return true;
         }
         return false;

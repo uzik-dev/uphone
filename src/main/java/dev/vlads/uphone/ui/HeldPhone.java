@@ -5,6 +5,7 @@ import dev.vlads.uphone.PhoneConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.util.Mth;
+import org.joml.Quaternionf;
 
 /**
  * The body of the phone in first person while it is only held, not used. It faces the player squarely, so the
@@ -43,9 +44,17 @@ final class HeldPhone {
         pose.pushPose();
         pose.translate(x, y, -depth - (PhoneMesh.THICK / 2 + 0.6f) * unit); // the glass itself at that depth
         pose.scale(unit, unit, unit);
-        PhoneMesh.submit(pose, collector, model, PhoneModel.COLORS[Math.floorMod(PhoneConfig.get().color, PhoneModel.COLORS.length)],
-                PhoneMesh.Picture.whole(Wallpapers.current(false)), PhoneStyle.own(), rightHand ? 1 : -1,
-                (float) Math.atan2(-x, depth), swing(), light);
+        float ear = Phone.INSTANCE.earAmount() * 1.25f * (rightHand ? -1 : 1);
+        if (ear != 0) pose.rotate(new Quaternionf().rotationY(ear)); // the glass turns in towards the head
+        float roll = Phone.INSTANCE.turnAmount() * Mth.HALF_PI; // on its side, with the display on the HUD
+        if (roll != 0) pose.rotate(new Quaternionf().rotationZ(roll));
+        int color = PhoneModel.COLORS[Math.floorMod(PhoneConfig.get().color, PhoneModel.COLORS.length)];
+        int widen = Phone.INSTANCE.wide() ? model.screenW() : 0; // the unfolded Duo reaches out to the left
+        PhoneMesh.Picture picture = PhoneMesh.Picture.cover(Wallpapers.current(false), Wallpapers.W, Wallpapers.H,
+                (float) (model.screenW() + widen) / Phone.H);
+        if (widen != 0) pose.translate(-widen / 2f, 0, 0);
+        PhoneMesh.submit(pose, collector, model, color, picture, PhoneStyle.own(), rightHand ? 1 : -1,
+                (float) Math.atan2(-x, depth), swing() - roll, light, widen);
         pose.popPose();
     }
 }

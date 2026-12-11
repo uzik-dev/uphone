@@ -10,15 +10,14 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * A selfie is taken at arm's length: the camera in front of the player is close, not four blocks away, yet far
- * enough to have the hand with the phone in the picture. And the phone camera's 0.5x sees twice as wide as the game
- * does.
+ * A selfie is seen by the phone: the camera in front of the player is where the phone is, not four blocks away as
+ * with F5. And the phone camera's 0.5x sees twice as wide as the game does.
  */
 @Mixin(Camera.class)
 public class CameraMixin {
     @ModifyArg(method = "alignWithEntity", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;getMaxZoom(F)F"), index = 0)
     private float uphone$selfieDistance(float distance) {
-        return Selfie.local() ? Math.min(distance, Selfie.DISTANCE) : distance;
+        return Selfie.local() ? Math.min(distance, Selfie.CAMERA) : distance;
     }
 
     @Inject(method = "calculateFov", at = @At("RETURN"), cancellable = true)

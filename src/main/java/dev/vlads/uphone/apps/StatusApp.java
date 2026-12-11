@@ -8,7 +8,10 @@ import net.minecraft.client.resources.language.I18n;
 
 import java.util.Locale;
 
-/** The state of the player and the world in a few lines: health, food, place, biome, day, time, frame rate and ping. */
+/**
+ * The state of the player and the world in a few lines: health, food, place, biome, day, time, frame rate and ping. In
+ * two columns on the open Duo.
+ */
 public class StatusApp extends App {
     private static final long STARTED = System.currentTimeMillis();
     private static final float TOP = 76, ROW = 24;
@@ -49,11 +52,21 @@ public class StatusApp extends App {
                 {tr("uphone.status.fps"), String.valueOf(mc.getFps())},
                 {tr("uphone.status.ping"), ping(mc)},
                 {tr("uphone.status.session"), String.format(Locale.ROOT, "%d:%02d", (System.currentTimeMillis() - STARTED) / 3600000, (System.currentTimeMillis() - STARTED) / 60000 % 60)}};
-        Ui.group(g, TOP, rows.length, ROW);
-        for (int i = 0; i < rows.length; i++) {
-            float y = TOP + i * ROW + 8;
+        if (Ui.broad()) { // the player on the left, the world and the game on the right
+            int half = Phone.W / 2, split = rows.length / 2;
+            Ui.column(g, 0, half, () -> list(g, rows, 0, split));
+            Ui.column(g, half, half, () -> list(g, rows, split, rows.length));
+        } else {
+            list(g, rows, 0, rows.length);
+        }
+    }
+
+    private static void list(GuiGraphicsExtractor g, String[][] rows, int from, int to) {
+        Ui.group(g, TOP, to - from, ROW);
+        for (int i = from; i < to; i++) {
+            float y = TOP + (i - from) * ROW + 8;
             Draw.text(g, rows[i][0], 24, y, Ui.LABEL);
-            String v = Draw.fit(rows[i][1], 90);
+            String v = Draw.fit(rows[i][1], Phone.W - 110);
             Draw.text(g, v, Phone.W - 24 - Draw.font().width(v), y, Ui.SECONDARY);
         }
     }

@@ -42,9 +42,9 @@ public final class PhoneItems {
 
     private static final String[][] NAMES = {
             {"uphone", "iphone", "айфон", "телефон", "phone"},
-            {"samsung", "nova", "самсунг", "galaxy", "pixel"},
+            {"samsung", "samsuzh", "nova", "самсунг", "galaxy"},
             {"retro", "nokia", "нокиа", "кнопочный"},
-            {"slate", "слейт"}};
+            {"slate", "слейт", "goozle", "pixel"}};
 
     /**
      * Rename any item in an anvil to a phone's name ("iPhone", "Samsung", "Nokia") and it looks like that phone, for

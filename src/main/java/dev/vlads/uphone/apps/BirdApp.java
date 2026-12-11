@@ -12,7 +12,7 @@ public class BirdApp extends GameApp {
     private static final float P = 2; // one pixel of the art, in display units
     private static final float GROUND = Phone.H - 68, X = 56, R = 8, GRAVITY = 520, FLAP = -170, SPEED = 68;
     private static final float PIPE = 32, CAP = 14, GAP = 92, SPACING = 112;
-    private static final int PIPES = 3, INK = 0xFF533846;
+    private static final int PIPES = 7, INK = 0xFF533846; // pipes enough in a row for the open Duo
 
     // The bird: o outline, y body, l light, w white, k pupil, r beak, d shade.
     private static final String[] BIRD = {
@@ -51,7 +51,7 @@ public class BirdApp extends GameApp {
         speed = 0;
         score = 0;
         started = over = record = false;
-        for (int i = 0; i < PIPES; i++) place(i, Phone.W + 40 + i * SPACING);
+        for (int i = 0; i < PIPES; i++) place(i, Phone.COL + 40 + i * SPACING);
     }
 
     private void place(int i, float x) {
@@ -152,21 +152,21 @@ public class BirdApp extends GameApp {
     /** Clouds, a far town and bushes, repeating, moving slower than the pipes. */
     private void skyline(GuiGraphicsExtractor g) {
         float base = GROUND - 22, cloud = scroll * 0.1f % 52, town = scroll * 0.2f % 60, bush = scroll * 0.35f % 22;
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < Phone.W / 52 + 3; i++) {
             float x = i * 52 - cloud;
             Draw.circle(g, x + 10, base - 26, 13, 0xFFEAF9E0);
             Draw.circle(g, x + 28, base - 32, 17, 0xFFEAF9E0);
             Draw.circle(g, x + 44, base - 24, 12, 0xFFEAF9E0);
         }
         Draw.rect(g, 0, base - 22, Phone.W, 22, 0xFFEAF9E0);
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < Phone.W / 60 + 2; i++) {
             float x = i * 60 - town;
             building(g, x, base - 30, 14, 30);
             building(g, x + 18, base - 20, 12, 20);
             building(g, x + 34, base - 36, 10, 36);
             building(g, x + 47, base - 24, 11, 24);
         }
-        for (int i = 0; i < 11; i++) {
+        for (int i = 0; i < Phone.W / 22 + 2; i++) {
             float x = i * 22 - bush;
             Draw.circle(g, x + 11, base + 2, 13, 0xFF6AC77A);
             Draw.circle(g, x + 11, base + 2, 11, 0xFF80D98C);
@@ -260,19 +260,20 @@ public class BirdApp extends GameApp {
     /** The result: a card with a medal for 10, 20, 30 and 40, and the button under it. */
     private void board(GuiGraphicsExtractor g, double mx, double my) {
         outlined(g, tr("uphone.game.over"), Phone.W / 2f, 112, 2, 0xFFFFA23A);
-        Draw.roundRect(g, 16, 146, Phone.W - 32, 82, 8, INK);
-        Draw.roundRect(g, 18, 148, Phone.W - 36, 78, 7, 0xFFDED895);
-        Draw.text(g, tr("uphone.game.medal"), 30, 158, 0xFFE06A3A);
+        float width = Math.min(Phone.W, 300), left = (Phone.W - width) / 2, right = left + width;
+        Draw.roundRect(g, left + 16, 146, width - 32, 82, 8, INK);
+        Draw.roundRect(g, left + 18, 148, width - 36, 78, 7, 0xFFDED895);
+        Draw.text(g, tr("uphone.game.medal"), left + 30, 158, 0xFFE06A3A);
         int medal = score >= 40 ? 0xFFE6F2FF : score >= 30 ? 0xFFFFD23F : score >= 20 ? 0xFFC8CCD4 : score >= 10 ? 0xFFD08A4E : 0;
-        Draw.circle(g, 48, 192, 17, medal == 0 ? 0xFFCBBF7C : INK);
-        Draw.circle(g, 48, 192, 15, medal == 0 ? 0xFFD3C888 : medal);
-        if (medal != 0) Draw.circle(g, 48, 192, 9, Draw.mix(medal, 0xFF000000, 0.15f));
-        Draw.right(g, tr("uphone.game.score_label"), Phone.W - 30, 156, 0xFFE06A3A);
-        outlined(g, String.valueOf(score), Phone.W - 44, 168, 2, 0xFFFFFFFF);
-        Draw.right(g, tr(record ? "uphone.game.record" : "uphone.game.best_label"), Phone.W - 30, 192, record ? 0xFFE0303A : 0xFFE06A3A);
-        outlined(g, String.valueOf(best()), Phone.W - 44, 204, 2, 0xFFFFFFFF);
-        Draw.roundRect(g, 45, 250, Phone.W - 90, 32, 8, INK);
-        Draw.roundRect(g, 47, 252, Phone.W - 94, 28, 7, onAgain(mx, my) ? 0xFFFFB04A : 0xFFE8821E);
+        Draw.circle(g, left + 48, 192, 17, medal == 0 ? 0xFFCBBF7C : INK);
+        Draw.circle(g, left + 48, 192, 15, medal == 0 ? 0xFFD3C888 : medal);
+        if (medal != 0) Draw.circle(g, left + 48, 192, 9, Draw.mix(medal, 0xFF000000, 0.15f));
+        Draw.right(g, tr("uphone.game.score_label"), right - 30, 156, 0xFFE06A3A);
+        outlined(g, String.valueOf(score), right - 44, 168, 2, 0xFFFFFFFF);
+        Draw.right(g, tr(record ? "uphone.game.record" : "uphone.game.best_label"), right - 30, 192, record ? 0xFFE0303A : 0xFFE06A3A);
+        outlined(g, String.valueOf(best()), right - 44, 204, 2, 0xFFFFFFFF);
+        Draw.roundRect(g, againX(), 250, againW(), 32, 8, INK);
+        Draw.roundRect(g, againX() + 2, 252, againW() - 4, 28, 7, onAgain(mx, my) ? 0xFFFFB04A : 0xFFE8821E);
         outlined(g, tr("uphone.game.again"), Phone.W / 2f, 262, 1, 0xFFFFFFFF);
     }
 }

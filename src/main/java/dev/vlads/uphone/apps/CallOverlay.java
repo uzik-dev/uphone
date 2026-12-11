@@ -15,7 +15,7 @@ import java.util.Locale;
  */
 public final class CallOverlay {
     private static final float TOP = 29, HEIGHT = 50, BUTTON = 15;
-    private static final float DECLINE_X = Phone.W - 60, ACCEPT_X = Phone.W - 25, BUTTON_Y = TOP + HEIGHT / 2;
+    private static final float DECLINE_X = Phone.COL - 60, ACCEPT_X = Phone.COL - 25, BUTTON_Y = TOP + HEIGHT / 2;
     private static final float ISLAND_W = 72, ISLAND_Y = 7, ISLAND_H = 17;
 
     private CallOverlay() {
@@ -27,10 +27,10 @@ public final class CallOverlay {
     }
 
     public static void draw(GuiGraphicsExtractor g, Phone phone) {
-        if (!Calls.busy() || onCallScreen(phone)) return;
+        if (!Calls.busy() || onCallScreen(phone) || Calls.state == Calls.State.INCOMING && !Calls.ringing()) return;
         if (Calls.state != Calls.State.INCOMING) {
             long s = (System.currentTimeMillis() - Calls.since) / 1000;
-            float x = (Phone.W - ISLAND_W) / 2;
+            float x = (Phone.COL - ISLAND_W) / 2;
             Draw.roundRect(g, x, ISLAND_Y, ISLAND_W, ISLAND_H, ISLAND_H / 2, 0xFF000000);
             Draw.circle(g, x + 10, ISLAND_Y + ISLAND_H / 2, 3, 0xFF34C759);
             String text = Calls.state == Calls.State.OUTGOING
@@ -39,7 +39,7 @@ public final class CallOverlay {
             Draw.centered(g, text, x + ISLAND_W / 2 + 5, ISLAND_Y + 5, 0xFF34C759);
             return;
         }
-        Draw.roundRect(g, 6, TOP, Phone.W - 12, HEIGHT, 18, 0xF21C1C1E);
+        Draw.roundRect(g, 6, TOP, Phone.COL - 12, HEIGHT, 18, 0xF21C1C1E);
         boolean group = !Calls.room.isEmpty();
         if (group) Avatar.group(g, 13, TOP + 9, 32);
         else Avatar.player(g, Calls.peer, 13, TOP + 9, 32, 0xFF1C1C1E);
@@ -57,13 +57,13 @@ public final class CallOverlay {
 
     /** A tap in display units; true when the overlay took it. */
     public static boolean click(Phone phone, double mx, double my) {
-        if (!Calls.busy() || onCallScreen(phone)) return false;
+        if (!Calls.busy() || onCallScreen(phone) || Calls.state == Calls.State.INCOMING && !Calls.ringing()) return false;
         if (Calls.state != Calls.State.INCOMING) {
-            if (!Draw.inside(mx, my, (Phone.W - ISLAND_W) / 2, 0, ISLAND_W, ISLAND_Y + ISLAND_H + 4)) return false;
+            if (!Draw.inside(mx, my, (Phone.COL - ISLAND_W) / 2, 0, ISLAND_W, ISLAND_Y + ISLAND_H + 4)) return false;
             open(phone);
             return true;
         }
-        if (!Draw.inside(mx, my, 6, TOP, Phone.W - 12, HEIGHT)) return false;
+        if (!Draw.inside(mx, my, 6, TOP, Phone.COL - 12, HEIGHT)) return false;
         if (Math.hypot(mx - DECLINE_X, my - BUTTON_Y) <= BUTTON + 2) {
             Calls.end();
         } else if (Math.hypot(mx - ACCEPT_X, my - BUTTON_Y) <= BUTTON + 2) {

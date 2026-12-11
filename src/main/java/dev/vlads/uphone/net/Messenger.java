@@ -89,6 +89,8 @@ public final class Messenger {
     public static String viewing;
     /** Chat the relay just created or opened for us and the UI should switch to. */
     public static String openRequest;
+    /** Players (lower case) whose chat was asked for by {@link #openDmQuietly} and has not come yet. */
+    private static final Set<String> QUIET = new HashSet<>();
     public static String lastError;
 
     private Messenger() {
@@ -164,7 +166,7 @@ public final class Messenger {
         return ONLINE.contains(nick.toLowerCase());
     }
 
-    /** Make * 10 + colour of that player's phone when it is out (and they use the mod), else -1; plus 100 while they are on a selfie or video call. */
+    /** Make * 10 + colour of that player's phone when it is out (and they use the mod), else -1; plus 100 while they are on a selfie or video call, plus 200 with it at the ear. */
     public static int phoneStyle(String nick) {
         return STYLES.getOrDefault(nick.toLowerCase(), 0);
     }
@@ -174,14 +176,15 @@ public final class Messenger {
     }
 
     /** Tell the relay whether our own phone is out and which one it is; only changes are sent. */
-    public static void setPhoneOut(boolean on, int make, int color, boolean selfie, int style) {
-        int look = on ? 1 + make * 10 + color + (selfie ? 100 : 0) + style * 1000 : 0;
+    public static void setPhoneOut(boolean on, int make, int color, boolean selfie, boolean ear, int style) {
+        int look = on ? 1 + make * 10 + color + (selfie ? 100 : 0) + (ear ? 200 : 0) + style * 1000 : 0;
         if (look == sentPhone) return;
         JsonObject o = Relay.json("phone");
         o.addProperty("on", on);
         o.addProperty("m", make);
         o.addProperty("c", color);
         o.addProperty("s", selfie);
+        o.addProperty("e", ear);
         o.addProperty("k", style / 100);
         o.addProperty("h", style % 100);
         if (Relay.send(o)) sentPhone = look;
@@ -192,6 +195,7 @@ public final class Messenger {
         STYLES.clear();
         if (o == null || !o.has("looks")) return;
         for (var e : o.getAsJsonObject("looks").entrySet()) PHONES.put(e.getKey().toLowerCase(), e.getValue().getAsInt());
+        if (o.has("ears")) for (var e : o.getAsJsonArray("ears")) PHONES.computeIfPresent(e.getAsString(), (nick, look) -> look + 200);
         if (!o.has("styles")) return; // an older relay
         for (var e : o.getAsJsonObject("styles").entrySet()) STYLES.put(e.getKey().toLowerCase(), e.getValue().getAsInt());
     }
@@ -249,6 +253,17 @@ public final class Messenger {
     }
 
     public static void openDm(String nick) {
+        QUIET.remove(key(nick));
+        askDm(nick);
+    }
+
+    /** Opens that chat only to send something into it: the Messages app is not asked to show it. */
+    public static void openDmQuietly(String nick) {
+        QUIET.add(key(nick));
+        askDm(nick);
+    }
+
+    private static void askDm(String nick) {
         JsonObject o = Relay.json("open_dm");
         o.addProperty("nick", nick);
         Relay.send(o);
@@ -309,6 +324,7 @@ public final class Messenger {
         ONLINE.clear();
         ONLINE_NAMES.clear();
         HIDDEN.clear();
+        QUIET.clear();
         PHONES.clear();
         STYLES.clear();
         Calls.forgetRooms();
@@ -321,7 +337,10 @@ public final class Messenger {
         switch (str(m, "t")) {
             case "welcome" -> {
                 me = str(m, "nick");
-                Relay.onWelcome();
+                Relay.onWelcome(m.has("games"));
+                Relay.onFeed(m.has("feed"));
+                Relay.onMarket(m.has("market"));
+                Relay.onTable(m.has("table"));
                 CHATS.clear();
                 readChats(m.getAsJsonArray("chats"));
                 readOnline(m.getAsJsonArray("online"));
@@ -340,7 +359,9 @@ public final class Messenger {
             case "chats" -> readChats(m.getAsJsonArray("chats"));
             case "chat" -> {
                 Chat c = readChat(m.getAsJsonObject("chat"));
-                if (m.has("open") && m.get("open").getAsBoolean()) openRequest = c.id;
+                if (m.has("open") && m.get("open").getAsBoolean() && (c.group() || !QUIET.remove(key(c.title())))) {
+                    openRequest = c.id;
+                }
             }
             case "left" -> {
                 CHATS.remove(str(m, "chat"));

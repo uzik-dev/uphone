@@ -17,7 +17,8 @@ import java.util.Map;
  * (or per 2, 4, 8 when zoomed out). Places once seen stay on it after their chunks unload.
  */
 final class Terrain {
-    static final int TW = 112, TH = 232;
+    /** Texels of the picture, enough for the open Duo; a narrower screen fills only the middle columns. */
+    static final int TW = 312, TH = 232;
     static final Identifier TEXTURE = UPhone.id("map");
     private static final int UNKNOWN = 0xFFE4E1D8, UNKNOWN_2 = 0xFFDBD8CE, MAX_SEEN = 300_000;
 
@@ -27,9 +28,10 @@ final class Terrain {
     private long builtAt;
     /** World position of the middle of the picture, and blocks per texel. */
     int centerX, centerZ, step = 1;
+    private int columns;
 
-    /** Redraws when the view moved or the picture is a second old. */
-    void update(double x, double z, int zoom) {
+    /** Redraws when the view moved or the picture is a second old. {@code wide}: the columns that are in sight. */
+    void update(double x, double z, int zoom, int wide) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) return;
         long now = System.currentTimeMillis();
@@ -38,10 +40,11 @@ final class Terrain {
             seen.clear();
             builtAt = 0;
         }
-        boolean moved = zoom != step || Math.abs(x - centerX) > 4 * zoom || Math.abs(z - centerZ) > 4 * zoom;
-        if (now - builtAt < (moved ? 80 : 1000)) return;
+        boolean moved = zoom != step || wide > columns || Math.abs(x - centerX) > 4 * zoom || Math.abs(z - centerZ) > 4 * zoom;
+        if (now - builtAt < (moved ? 80 : columns > TW / 2 ? 3000 : 1000)) return;
         builtAt = now;
         step = zoom;
+        columns = Math.min(wide, TW);
         centerX = (int) Math.floor(x);
         centerZ = (int) Math.floor(z);
         if (texture == null) {
@@ -53,13 +56,18 @@ final class Terrain {
         boolean roofed = level.dimensionType().hasCeiling();
         int playerY = mc.player.getBlockY();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        int first = (TW - columns) / 2;
         for (int i = 0; i < TW; i++) {
+            if (i < first || i >= first + columns) {
+                for (int j = 0; j < TH; j++) img.setPixel(i, j, UNKNOWN);
+                continue;
+            }
             int northHeight = Integer.MIN_VALUE;
             for (int j = 0; j < TH; j++) {
                 int wx = centerX + (i - TW / 2) * step, wz = centerZ + (j - TH / 2) * step;
                 int[] column = column(pos, wx, wz, roofed, playerY);
                 if (column == null) {
-                    img.setPixel(i, j, (i / 4 + j / 4) % 2 == 0 ? UNKNOWN : UNKNOWN_2);
+                    img.setPixel(i, j, ((i - first) / 4 + j / 4) % 2 == 0 ? UNKNOWN : UNKNOWN_2);
                     northHeight = Integer.MIN_VALUE;
                     continue;
                 }

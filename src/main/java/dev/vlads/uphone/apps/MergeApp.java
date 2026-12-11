@@ -9,7 +9,6 @@ import java.util.Random;
 
 /** 2048: swipe the tiles together, equal ones add up. */
 public class MergeApp extends GameApp {
-    private static final float TILE = 42, GAP = 3, BOARD = 4 * TILE + 5 * GAP, BX = (Phone.W - BOARD) / 2f, BY = 90;
     private static final int[] COLORS = {0xFFEEE4DA, 0xFFEDE0C8, 0xFFF2B179, 0xFFF59563, 0xFFF67C5F, 0xFFF65E3B,
             0xFFEDCF72, 0xFFEDCC61, 0xFFEDC850, 0xFFEDC53F, 0xFFEDC22E};
 
@@ -21,6 +20,15 @@ public class MergeApp extends GameApp {
     public MergeApp() {
         super("g2048");
         restart();
+    }
+
+    // The open Duo has the same board, as big as the height lets it be.
+    private static float tile() {
+        return Ui.broad() ? 82 : 42;
+    }
+
+    private static float gap() {
+        return Ui.broad() ? 5 : 3;
     }
 
     private void restart() {
@@ -113,17 +121,21 @@ public class MergeApp extends GameApp {
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
         header(g, tr("uphone.game.score", score), tr("uphone.game.best", Math.max(best(), score)));
-        Draw.roundRect(g, BX, BY, BOARD, BOARD, 8, 0xFF4A443D);
+        float tile = tile(), gap = gap(), board = 4 * tile + 5 * gap;
+        float bx = (Phone.W - board) / 2f, by = Ui.broad() ? 64 : 90;
+        Draw.roundRect(g, bx, by, board, board, 8, 0xFF4A443D);
         for (int i = 0; i < 16; i++) {
-            float x = BX + GAP + (i % 4) * (TILE + GAP), y = BY + GAP + (i / 4) * (TILE + GAP);
+            float x = bx + gap + (i % 4) * (tile + gap), y = by + gap + (i / 4) * (tile + gap);
             int v = cells[i];
             int color = v == 0 ? 0xFF5E574E : COLORS[Math.min(COLORS.length - 1, Integer.numberOfTrailingZeros(v) - 1)];
-            Draw.roundRect(g, x, y, TILE, TILE, 5, color);
+            Draw.roundRect(g, x, y, tile, tile, 5, color);
             if (v == 0) continue;
-            float scale = v < 1000 ? 2 : 1;
-            Draw.centered(g, String.valueOf(v), x + TILE / 2, y + TILE / 2 - 4 * scale, scale, v < 8 ? 0xFF5A5048 : 0xFFFFFFFF);
+            float scale = (v < 1000 ? 2 : 1) * (Ui.broad() ? 2 : 1);
+            Draw.centered(g, String.valueOf(v), x + tile / 2, y + tile / 2 - 4 * scale, scale, v < 8 ? 0xFF5A5048 : 0xFFFFFFFF);
         }
-        Draw.centered(g, tr("uphone.game.swipe"), Phone.W / 2f, BY + BOARD + 16, 0xFF9A9288);
+        // Under the board, or beside it where the board takes the whole height.
+        Draw.centered(g, tr("uphone.game.swipe"), Ui.broad() ? bx / 2 : Phone.W / 2f, Ui.broad() ? 210 : by + board + 16,
+                0xFF9A9288);
         if (over) over(g, mx, my, tr("uphone.game.over"), String.valueOf(score), record);
     }
 }

@@ -4,7 +4,11 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.apps.Apps;
+import dev.vlads.uphone.audio.Ringtones;
+import dev.vlads.uphone.ui.Banner;
+import dev.vlads.uphone.ui.Battery;
 import dev.vlads.uphone.ui.Phone;
+import dev.vlads.uphone.ui.Quiet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.sounds.SoundEvents;
@@ -40,6 +44,8 @@ public final class Calls {
     /** Game tests set this: no relay is running there, and the call must not drop for that. */
     public static boolean testing;
     private static long lastRing;
+    /** What shows an incoming call that came during a fight and has not been shown yet; null otherwise. */
+    private static Runnable unannounced;
 
     private Calls() {
     }
@@ -54,8 +60,28 @@ public final class Calls {
         return state == State.ACTIVE && video;
     }
 
+    /** True while a voice call is connected. */
+    public static boolean inVoice() {
+        return state == State.ACTIVE && !video;
+    }
+
     public static boolean busy() {
         return state != State.IDLE;
+    }
+
+    /** An incoming call that shows and sounds: not one that waits for a fight to end. */
+    public static boolean ringing() {
+        return state == State.INCOMING && !Quiet.fighting();
+    }
+
+    /** Shows an incoming call, at once or when the fight is over. */
+    private static void announce(Runnable show) {
+        if (Quiet.fighting()) {
+            unannounced = show;
+        } else {
+            unannounced = null;
+            show.run();
+        }
     }
 
     public static void start(String nick, boolean withVideo) {
@@ -123,8 +149,9 @@ public final class Calls {
             }
             case "ring" -> {
                 String from = m.get("from").getAsString();
-                // A muted group does not pull the phone out: its chat shows the call, to join when wanted.
-                if (busy() || Minecraft.getInstance().player == null || Messenger.muted(chat)
+                // A muted group does not pull the phone out: its chat shows the call, to join when wanted. Nor does a
+                // flat one, which could not show the card.
+                if (busy() || Minecraft.getInstance().player == null || Battery.dead() || Messenger.muted(chat)
                         || Messenger.blocked(chat) || Messenger.blocked(from)) return;
                 Messenger.Chat c = Messenger.chat(chat);
                 room = chat;
@@ -132,9 +159,10 @@ public final class Calls {
                 video = false;
                 state = State.INCOMING;
                 since = System.currentTimeMillis();
-                lastRing = 0;
-                Phone.INSTANCE.takeOut(); // the call drops down as a card over whatever is on screen
-                dev.vlads.uphone.ui.Banner.notify(Apps.PHONE, peer, I18n.get("uphone.call.group_from", PhoneConfig.nameOf(from)));
+                announce(() -> {
+                    Phone.INSTANCE.takeOut(); // the call drops down as a card over whatever is on screen
+                    Banner.notify(Apps.PHONE, peer, I18n.get("uphone.call.group_from", PhoneConfig.nameOf(from)));
+                });
             }
             case "full" -> {
                 if (chat.equals(room)) finish(I18n.get("uphone.call.full"));
@@ -146,6 +174,7 @@ public final class Calls {
 
     public static void accept() {
         if (state != State.INCOMING) return;
+        unannounced = null;
         if (room.isEmpty()) signal("accept");
         else groupSignal("join");
         state = State.ACTIVE;
@@ -169,6 +198,12 @@ public final class Calls {
     }
 
     private static void finish(String why) {
+        // An incoming call that gave up while it was held back is a missed one, and says so after the fight.
+        if (why != null && state == State.INCOMING && (unannounced != null || Quiet.fighting())) {
+            why = I18n.get("uphone.call.missed", peer);
+            if (!Messenger.muted(room.isEmpty() ? peer : room)) Banner.missedCall(peer);
+        }
+        unannounced = null;
         if (why != null) {
             notice = why;
             noticeAt = System.currentTimeMillis();
@@ -189,7 +224,7 @@ public final class Calls {
                     since = System.currentTimeMillis();
                     return;
                 }
-                if (busy() || Minecraft.getInstance().player == null || Messenger.blocked(from)) {
+                if (busy() || Minecraft.getInstance().player == null || Battery.dead() || Messenger.blocked(from)) {
                     JsonObject o = Relay.json("call");
                     o.addProperty("to", from);
                     o.addProperty("op", "decline");
@@ -201,9 +236,10 @@ public final class Calls {
                 video = vid;
                 state = State.INCOMING;
                 since = System.currentTimeMillis();
-                lastRing = 0;
-                Phone.INSTANCE.takeOut();
-                if (!Messenger.muted(from)) dev.vlads.uphone.ui.Banner.notify(Apps.PHONE, from, I18n.get(vid ? "uphone.call.incoming_video" : "uphone.call.incoming"));
+                announce(() -> {
+                    Phone.INSTANCE.takeOut();
+                    if (!Messenger.muted(from)) Banner.notify(Apps.PHONE, from, I18n.get(vid ? "uphone.call.incoming_video" : "uphone.call.incoming"));
+                });
             }
             case "accept" -> {
                 if (state == State.OUTGOING && from.equalsIgnoreCase(peer)) {
@@ -227,8 +263,12 @@ public final class Calls {
 
     public static void tick(Minecraft mc) {
         CallMedia.tick(mc);
+        // Decided from the state every tick, so that it stops however the ringing ended.
+        Ringtones.ring(!testing && mc.player != null && ringing() && !Messenger.muted(room.isEmpty() ? peer : room));
         if (!busy()) return;
         if (mc.player == null) { // left the world: the microphone must not stay open behind the menu
+            // A call still held back by a fight was never seen: it is a missed one.
+            if (unannounced != null && !Messenger.muted(room.isEmpty() ? peer : room)) Banner.missedCall(peer);
             end();
             return;
         }
@@ -253,11 +293,8 @@ public final class Calls {
             finish(I18n.get("uphone.call.ended", peer));
             return;
         }
-        if (state == State.INCOMING && now - lastRing > 1600 && !Messenger.muted(room.isEmpty() ? peer : room)) {
-            lastRing = now;
-            Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 1.5f, 0.7f);
-            Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 1.9f, 0.5f);
-        } else if (state == State.OUTGOING && now - lastRing > 2800) {
+        if (unannounced != null && !Quiet.fighting()) announce(unannounced);
+        if (state == State.OUTGOING && now - lastRing > 2800) {
             lastRing = now;
             Phone.sound(SoundEvents.NOTE_BLOCK_FLUTE.value(), 1.2f, 0.4f);
         }

@@ -207,6 +207,18 @@ public final class FilePlayer implements AutoCloseable {
         return closed || failed || s != null && s.done();
     }
 
+    /** Sound from the file has reached the sound card. */
+    public boolean sounded() {
+        Speaker s = speaker;
+        return s != null && s.played() > 0;
+    }
+
+    /** The file could not be read, or it ended without a sample of it being played. */
+    public boolean failed() {
+        Speaker s = speaker;
+        return failed || !closed && s != null && s.done() && s.played() == 0;
+    }
+
     @Override
     public void close() {
         closed = true;
