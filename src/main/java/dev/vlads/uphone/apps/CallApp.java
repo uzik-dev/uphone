@@ -486,6 +486,7 @@ public class CallApp extends App {
         if (info == null) return null;
         if (fake == null || !fakeFor.equalsIgnoreCase(Calls.peer)) {
             fake = new RemotePlayer(mc.level, info.getProfile());
+            fake.setId(-1); // never added to the level, and the game refuses to give out an id that was not set
             fakeFor = Calls.peer;
         }
         return fake;
