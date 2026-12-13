@@ -51,6 +51,9 @@ public final class Ringtones {
                     new Note(3, SoundEvents.NOTE_BLOCK_PLING.value(), 1.782f, 0.5f));
             case "flute" -> new Tune(18, new Note(0, SoundEvents.NOTE_BLOCK_FLUTE.value(), 1.335f, 0.6f),
                     new Note(4, SoundEvents.NOTE_BLOCK_FLUTE.value(), 1.782f, 0.6f));
+            // One's own name in a group: three quick notes going up, unlike any tone a message can be given.
+            case "mention" -> new Tune(14, new Note(0, bit, 1.189f, 0.6f), new Note(3, bit, 1.498f, 0.6f),
+                    new Note(6, bit, 2f, 0.7f));
             default -> new Tune(32, new Note(0, bell, 1.5f, 0.7f), new Note(0, bell, 1.9f, 0.5f)); // "bell"
         };
     }
@@ -134,7 +137,7 @@ public final class Ringtones {
     private static float volume() {
         PhoneConfig cfg = PhoneConfig.get();
         if (cfg.silent || !cfg.sounds) return 0;
-        return Minecraft.getInstance().options.getFinalSoundSourceVolume(SoundSource.UI) * cfg.ringVolume / 100f;
+        return Levels.phone() * cfg.ringVolume / 100f;
     }
 
     /** The file a choice names, if it can be used: one directly in the ringtones folder and not too big. Else null. */
@@ -165,6 +168,12 @@ public final class Ringtones {
     public static void message() {
         stopOnce();
         once = new Play(MESSAGES, PhoneConfig.get().messageTone, false, MESSAGE_MS);
+    }
+
+    /** The sound of being named with an @. */
+    public static void mention() {
+        stopOnce();
+        once = new Play(new String[]{"mention"}, "mention", false, MESSAGE_MS);
     }
 
     /** Plays a choice once, to be heard before it is kept. */

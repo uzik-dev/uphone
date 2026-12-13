@@ -220,8 +220,47 @@ def g_dice(d, n):
     d.ellipse((n * .59, n * .24, n * .79, n * .44), outline=(214, 160, 30, 255), width=int(n * .025))
 
 
+def g_solitaire(d, n):
+    for i, x in enumerate((.20, .32, .44)):
+        box(d, n, x, .20 + i * .09, x + .34, .66 + i * .09, (248, 246, 240, 255) if i == 2 else (205, 210, 220, 255), .05)
+    spade(d, n, .61, .60, .07, DARK)
+
+
+def g_nim(d, n):
+    for y, count in ((.30, 1), (.50, 2), (.70, 3)):
+        for i in range(count):
+            x = .50 + (i - (count - 1) / 2) * .22
+            dot(d, n, x, y, .09, (236, 226, 210, 255))
+            dot(d, n, x - .025, y - .025, .025, (255, 255, 255, 255))
+
+
+def g_bracket(d, n):
+    white = (255, 255, 255, 255)
+    for y in (.22, .40, .60, .78):
+        box(d, n, .18, y - .03, .38, y + .03, white, .02)
+    for a, b in ((.22, .40), (.60, .78)):
+        box(d, n, .36, a - .03, .40, b + .03, white, .01)
+        box(d, n, .38, (a + b) / 2 - .03, .58, (a + b) / 2 + .03, white, .02)
+    box(d, n, .56, .28, .60, .72, white, .01)
+    box(d, n, .58, .47, .68, .53, white, .02)
+    dot(d, n, .76, .50, .09, GOLD)
+
+
+def g_guide(d, n):
+    paper = (248, 244, 232, 255)
+    box(d, n, .18, .24, .48, .76, paper, .04)
+    box(d, n, .52, .24, .82, .76, paper, .04)
+    for y in (.36, .48, .60):
+        box(d, n, .24, y - .02, .42, y + .02, DARK, .01)
+        box(d, n, .58, y - .02, .76, y + .02, DARK, .01)
+
+
 def main():
     icon("market", (255, 170, 60), (220, 100, 30), g_market)
+    icon("solitaire", (40, 140, 110), (14, 70, 62), g_solitaire)
+    icon("nim", (190, 140, 100), (110, 70, 48), g_nim)
+    icon("bracket", (90, 120, 220), (40, 50, 130), g_bracket)
+    icon("guide", (200, 120, 70), (110, 56, 30), g_guide)
     icon("durak", (40, 150, 90), (14, 80, 52), g_durak)
     icon("uno", (90, 70, 190), (44, 32, 110), g_uno)
     icon("tamagotchi", (255, 190, 215), (230, 110, 160), g_tama)

@@ -390,7 +390,7 @@ public class MarketApp extends App implements Market.Events {
         float bottom = Phone.H - 10;
         listMax = Math.max(0, list.size() * ROW - (bottom - LIST_Y));
         listScroll = Math.min(listScroll, listMax);
-        g.enableScissor(0, (int) LIST_Y, w, (int) bottom);
+        Draw.clip(g, 0, (int) LIST_Y, w, (int) bottom);
         for (int i = 0; i < list.size(); i++) {
             float y = LIST_Y + i * ROW - listScroll;
             if (y + ROW < LIST_Y || y > bottom) continue;
@@ -406,7 +406,7 @@ public class MarketApp extends App implements Market.Events {
 
     private void row(GuiGraphicsExtractor g, Market.Listing l, float y) {
         int w = Phone.W;
-        Draw.roundRect(g, 10, y, w - 20, ROW - 4, 10, Ui.CELL);
+        Draw.roundRect(g, 10, y, w - 20, ROW - 4, Ui.RADIUS, Ui.CELL);
         picture(g, l.item(), l.from(), 17, y + 7, 28);
         String sum = tr("uphone.market.sum", l.sum());
         Draw.right(g, sum, w - 18, y + 9, Ui.LABEL);
@@ -442,12 +442,12 @@ public class MarketApp extends App implements Market.Events {
             hit(w - 70, Phone.STATUS, 70, VIEW - Phone.STATUS, () -> confirm(what, () -> Market.delete(l.id())));
         }
 
-        g.enableScissor(0, (int) VIEW, w, Phone.H - 10);
+        Draw.clip(g, 0, (int) VIEW, w, Phone.H - 10);
         float y = VIEW + 4 - scroll;
 
         List<FormattedCharSequence> name = wrap(l.title(), w - 78);
         float card = Math.max(48, name.size() * LINE + 32);
-        Draw.roundRect(g, 10, y, w - 20, card, 10, Ui.CELL);
+        Draw.roundRect(g, 10, y, w - 20, card, Ui.RADIUS, Ui.CELL);
         picture(g, l.item(), l.from(), 18, y + 8, 32);
         lines(g, name, 58, y + 8, Ui.LABEL);
         Draw.text(g, tr("uphone.market.sum", l.sum()), 58, y + 11 + name.size() * LINE, 1.5f, Ui.LABEL);
@@ -464,12 +464,12 @@ public class MarketApp extends App implements Market.Events {
         }
         List<FormattedCharSequence> text = wrap(l.text(), w - 36);
         if (!text.isEmpty()) {
-            Draw.roundRect(g, 10, y, w - 20, text.size() * LINE + 12, 10, Ui.CELL);
+            Draw.roundRect(g, 10, y, w - 20, text.size() * LINE + 12, Ui.RADIUS, Ui.CELL);
             lines(g, text, 18, y + 7, Ui.LABEL);
             y += text.size() * LINE + 18;
         }
 
-        Draw.roundRect(g, 10, y, w - 20, 30, 10, Ui.CELL);
+        Draw.roundRect(g, 10, y, w - 20, 30, Ui.RADIUS, Ui.CELL);
         Avatar.player(g, l.from(), 17, y + 5, 20, Ui.CELL);
         String score = l.reviews() > 0 ? "★ " + average(l.rating()) + " (" + l.reviews() + ")" : tr("uphone.market.no_reviews");
         Draw.right(g, score, w - 28, y + 11, l.reviews() > 0 ? ORANGE : Ui.SECONDARY);
@@ -542,7 +542,7 @@ public class MarketApp extends App implements Market.Events {
         int w = Phone.W;
         List<FormattedCharSequence> text = wrap(r.text(), w - 36);
         float h = 28 + text.size() * LINE + (text.isEmpty() ? 0 : 3);
-        Draw.roundRect(g, 10, y, w - 20, h, 10, Ui.CELL);
+        Draw.roundRect(g, 10, y, w - 20, h, Ui.RADIUS, Ui.CELL);
         for (int i = 0; i < 5; i++) Draw.text(g, "★", 18 + i * 9, y + 5, i < r.stars() ? ORANGE : FAINT);
         String date = DateTimeFormatter.ofPattern("d MMM", Phone.locale())
                 .format(Instant.ofEpochMilli(r.ts()).atZone(ZoneId.systemDefault()));
@@ -561,7 +561,7 @@ public class MarketApp extends App implements Market.Events {
         int w = Phone.W;
         header(g, tr("uphone.market.new"));
         field(g, title, 40);
-        Draw.roundRect(g, 14, 70, w - 28, 58, 9, Ui.CELL);
+        Draw.roundRect(g, 14, 70, w - 28, 58, Ui.RADIUS, Ui.CELL);
         about.render(g, 24, 77, w - 48, 46, Ui.LABEL, 0xFF9A9AA0);
         segments(g, 136, auction ? 1 : 0, i -> auction = i == 1, tr("uphone.market.sale"), tr("uphone.market.auction"));
         price.placeholder = tr(auction ? "uphone.market.start_hint" : "uphone.market.price_hint");
@@ -572,7 +572,7 @@ public class MarketApp extends App implements Market.Events {
         }
 
         ItemStack item = held();
-        Draw.roundRect(g, 14, 224, w - 28, 28, 9, Ui.CELL);
+        Draw.roundRect(g, 14, 224, w - 28, 28, Ui.RADIUS, Ui.CELL);
         if (item.isEmpty()) {
             Draw.text(g, Draw.fit(tr("uphone.market.no_item"), w - 44), 22, 234, Ui.SECONDARY);
         } else {
@@ -590,7 +590,7 @@ public class MarketApp extends App implements Market.Events {
         int w = Phone.W;
         String nick = Market.seller();
         header(g, PhoneConfig.nameOf(nick));
-        g.enableScissor(0, (int) VIEW, w, Phone.H - 10);
+        Draw.clip(g, 0, (int) VIEW, w, Phone.H - 10);
         float y = VIEW + 4 - scroll;
         Avatar.player(g, nick, w / 2f - 20, y, 40, Ui.GROUP_BG);
         y += 46;
@@ -631,7 +631,7 @@ public class MarketApp extends App implements Market.Events {
     }
 
     private float field(GuiGraphicsExtractor g, TextField field, float y) {
-        Draw.roundRect(g, 14, y, Phone.W - 28, 24, 9, Ui.CELL);
+        Draw.roundRect(g, 14, y, Phone.W - 28, 24, Ui.RADIUS, Ui.CELL);
         field.render(g, 24, y + 8, Phone.W - 48, Ui.LABEL, 0xFF9A9AA0);
         seen(14, y, Phone.W - 28, 24, VIEW, () -> field.focus(true));
         return y + 30;
@@ -656,7 +656,7 @@ public class MarketApp extends App implements Market.Events {
 
     private static void lines(GuiGraphicsExtractor g, List<FormattedCharSequence> lines, float x, float y, int color) {
         for (FormattedCharSequence line : lines) {
-            g.text(Draw.font(), line, Math.round(x), Math.round(y), color, false);
+            g.text(Draw.font(), line, Math.round(x), Math.round(y), Draw.ink(color), false);
             y += LINE;
         }
     }

@@ -82,6 +82,10 @@ public class RemindApp extends App {
         }
     }
 
+    boolean hasData() {
+        return !reminders().isEmpty();
+    }
+
     // ---- watching ----
 
     @Override
@@ -265,8 +269,8 @@ public class RemindApp extends App {
         }
         var player = Minecraft.getInstance().player;
         String world = Deaths.world(), dim = Pocket.dimension();
-        g.enableScissor(0, (int) LIST_Y, w, Phone.H - 14);
-        Draw.roundRect(g, 12, LIST_Y - scroll, w - 24, list.size() * ROW, 11, Ui.CELL);
+        Draw.clip(g, 0, (int) LIST_Y, w, Phone.H - 14);
+        Draw.roundRect(g, 12, LIST_Y - scroll, w - 24, list.size() * ROW, Ui.RADIUS, Ui.CELL);
         for (int i = 0; i < list.size(); i++) {
             Reminder r = list.get(i);
             float y = LIST_Y + i * ROW - scroll;
@@ -287,7 +291,7 @@ public class RemindApp extends App {
         int w = Phone.W;
         Draw.text(g, "< " + tr("uphone.remind.back"), 12, Phone.STATUS + 8, Ui.BLUE);
         Draw.right(g, tr("uphone.remind.save"), w - 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.roundRect(g, 12, TEXT_Y, w - 24, 26, 9, Ui.CELL);
+        Draw.roundRect(g, 12, TEXT_Y, w - 24, 26, Ui.RADIUS, Ui.CELL);
         text.render(g, 20, TEXT_Y + 9, w - 40, Ui.LABEL, 0xFF9A9AA0);
         float fw = (w - 36) / 3f;
         String[] names = {"X", "Y", "Z"};
@@ -306,7 +310,7 @@ public class RemindApp extends App {
         for (int i = 0; i < RADII.length; i++) {
             chip(g, 12 + i * (rw + 4), RADIUS_Y, rw, String.valueOf(RADII[i]), draft.radius == RADII[i]);
         }
-        Draw.roundRect(g, 12, ON_Y, w - 24, 28, 10, Ui.CELL);
+        Draw.roundRect(g, 12, ON_Y, w - 24, 28, Ui.RADIUS, Ui.CELL);
         Draw.text(g, tr("uphone.remind.on"), 22, ON_Y + 10, Ui.LABEL);
         Ui.toggle(g, w - 54, ON_Y + 4, draft.on);
         if (old != null) {

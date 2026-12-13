@@ -7,6 +7,7 @@ import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import dev.vlads.uphone.UPhone;
+import dev.vlads.uphone.net.Personal;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -72,10 +73,10 @@ public enum PhoneModel {
     /** The hinge of a folding one, peeking out round the body. */
     private void hinge(GuiGraphicsExtractor g, int color, boolean behind) {
         int dark = Draw.mix(color, 0xFF000000, 0.35f), bw = bodyW(), bh = bodyH();
-        if (this == DUO) Draw.roundRect(g, behind ? bw - 3 : -4, 16, 7, bh - 32, 3, dark);
+        if (this == DUO) Draw.roundRect(g, behind ? bw - 3 : -2, 16, 5, bh - 32, 2, dark);
         if (this == FLIP) {
-            Draw.roundRect(g, -3, bh / 2f - 11, 6, 22, 2.5f, dark);
-            Draw.roundRect(g, bw - 3, bh / 2f - 11, 6, 22, 2.5f, dark);
+            Draw.roundRect(g, -1.5f, bh / 2f - 11, 4, 22, 1.5f, dark);
+            Draw.roundRect(g, bw - 2.5f, bh / 2f - 11, 4, 22, 1.5f, dark);
         }
     }
 
@@ -119,6 +120,13 @@ public enum PhoneModel {
     }
 
     private void drawBody(GuiGraphicsExtractor g, int color, PhoneStyle style, boolean spine, int bw) {
+        boolean night = Draw.night; // a white phone stays white in a dark theme
+        Draw.night = false;
+        drawShell(g, color, style, spine, bw);
+        Draw.night = night;
+    }
+
+    private void drawShell(GuiGraphicsExtractor g, int color, PhoneStyle style, boolean spine, int bw) {
         int bh = bodyH();
         PhoneStyle.Case cover = style.cover();
         float e = cover == PhoneStyle.Case.NONE ? 0 : RIM; // buttons show through the case
@@ -178,16 +186,26 @@ public enum PhoneModel {
             Draw.circle(g, bw / 2f, bh / 2f, 13, color);
             Draw.circle(g, bw / 2f, bh / 2f, 5, Draw.mix(color, 0xFFFFFFFF, 0.3f));
         }
+        for (int sticker : style.stickers()) sticker(g, sticker, style.owner(), bw, bh);
         camera(g, color, cover);
     }
 
-    /** The case round the flat phone: a dark edge and its picture. */
+    /** A sticker on a back drawn at (0, 0). */
+    public static void sticker(GuiGraphicsExtractor g, int sticker, String owner, int bw, int bh) {
+        Identifier picture = Stickers.texture(Stickers.picture(sticker), owner);
+        if (picture == null) return;
+        float size = bw * Stickers.SIZE;
+        g.pose().pushMatrix();
+        g.pose().translate(Stickers.x(sticker) * bw, Stickers.y(sticker) * bh);
+        g.pose().rotate(Stickers.angle(sticker));
+        Draw.image(g, smooth(picture), -size / 2, -size / 2, size, size, Stickers.PIXELS, Stickers.PIXELS);
+        g.pose().popMatrix();
+    }
+
+    /** The case round the flat phone: its picture, out to the very edge. */
     private void shell(GuiGraphicsExtractor g, PhoneStyle style, int bw) {
         PhoneStyle.Case cover = style.cover();
-        float x = -RIM, y = -RIM, w = bw + 2 * RIM, h = bodyH() + 2 * RIM, r = frameR + RIM;
-        float in = cover.seeThrough() || cover.cutout ? 0 : 1; // through a see-through or cut case a dark fill would show
-        if (in > 0) Draw.roundRect(g, x, y, w, h, r, Draw.mix(cover.color, 0xFF000000, 0.35f));
-        picture(g, style.texture(), x + in, y + in, w - 2 * in, h - 2 * in, r - in, 0, 0, 1, 1);
+        picture(g, style.texture(), -RIM, -RIM, bw + 2 * RIM, bodyH() + 2 * RIM, frameR + RIM, 0, 0, 1, 1);
     }
 
     private static int buttonColor(int color, PhoneStyle.Case cover) {
@@ -201,14 +219,16 @@ public enum PhoneModel {
         float left = -1.5f - e, right = bw - 0.5f + e;
         if (this == UPHONE || this == RETRO || this == UPHONE18) { // as on the 3D one
             float volume = behind ? right : left, power = behind ? left : right;
+            float in = behind ? -1.2f : 1.2f; // a pressed button goes into the body
             Draw.roundRect(g, volume, bh * 0.14f, 2, bh * 0.05f, 1, color);
-            Draw.roundRect(g, volume, bh * 0.23f, 2, bh * 0.08f, 1, color);
-            Draw.roundRect(g, volume, bh * 0.33f, 2, bh * 0.08f, 1, color);
-            Draw.roundRect(g, power, bh * 0.25f, 2, bh * 0.13f, 1, color);
+            Draw.roundRect(g, volume + in * Fx.depth(Fx.VOLUME_UP), bh * 0.23f, 2, bh * 0.08f, 1, color);
+            Draw.roundRect(g, volume + in * Fx.depth(Fx.VOLUME_DOWN), bh * 0.33f, 2, bh * 0.08f, 1, color);
+            Draw.roundRect(g, power - in * Fx.depth(Fx.POWER), bh * 0.25f, 2, bh * 0.13f, 1, color);
         } else {
-            float x = behind ? left : right;
-            Draw.roundRect(g, x, bh * 0.15f, 2, bh * 0.12f, 1, color);
-            Draw.roundRect(g, x, bh * 0.30f, 2, bh * 0.07f, 1, color);
+            float x = behind ? left : right, in = behind ? 1.2f : -1.2f;
+            Draw.roundRect(g, x + in * Fx.depth(Fx.VOLUME_UP), bh * 0.15f, 2, bh * 0.06f, 1, color);
+            Draw.roundRect(g, x + in * Fx.depth(Fx.VOLUME_DOWN), bh * 0.21f, 2, bh * 0.06f, 1, color);
+            Draw.roundRect(g, x + in * Fx.depth(Fx.POWER), bh * 0.30f, 2, bh * 0.07f, 1, color);
         }
     }
 
@@ -368,14 +388,26 @@ public enum PhoneModel {
         return register(out, FilterMode.LINEAR);
     }
 
-    /** A charm's picture as a texture of its own, one texture pixel to a pixel of the art. */
-    private static Identifier art(PhoneStyle.Charm charm) {
-        return PICTURES.computeIfAbsent("charm " + charm.ordinal(), key -> {
-            NativeImage out = new NativeImage(charm.rows[0].length(), charm.rows.length, false);
-            for (int y = 0; y < out.getHeight(); y++) {
-                for (int x = 0; x < out.getWidth(); x++) out.setPixel(x, y, Draw.safe(charm.colorAt(x, y)));
+    /** A charm's picture as a texture that is smoothed when drawn; the small one is for small drawings. */
+    private static Identifier art(PhoneStyle.Charm charm, boolean small) {
+        return smooth(UPhone.id("textures/charm/" + charm.file() + (small ? "_small" : "") + ".png"));
+    }
+
+    /** One of our pictures, smoothed when drawn. */
+    public static Identifier smooth(Identifier from) {
+        return PICTURES.computeIfAbsent(from.toString(), key -> {
+            var resource = Minecraft.getInstance().getResourceManager().getResource(from);
+            if (resource.isEmpty()) return from;
+            try (InputStream in = resource.get().open()) {
+                NativeImage all = NativeImage.read(in);
+                for (int y = 0; y < all.getHeight(); y++) {
+                    for (int x = 0; x < all.getWidth(); x++) all.setPixel(x, y, Draw.safe(all.getPixel(x, y)));
+                }
+                return register(all, FilterMode.LINEAR);
+            } catch (IOException e) {
+                UPhone.LOG.warn("Could not read the picture {}", from, e);
+                return from;
             }
-            return register(out, FilterMode.NEAREST);
         });
     }
 
@@ -389,21 +421,45 @@ public enum PhoneModel {
         return id;
     }
 
-    /** The charm hanging beside the flat phone, on its left or right edge: a split ring, a chain and the picture. */
-    public void drawCharm(GuiGraphicsExtractor g, PhoneStyle style, boolean right) {
+    /**
+     * The charm hanging beside the flat phone, on its left or right edge: a split ring, a chain and the picture.
+     * {@code live} is the player's own on the phone in hand, which swings; {@code roll} is how far that one is turned.
+     */
+    public void drawCharm(GuiGraphicsExtractor g, PhoneStyle style, boolean right, float roll, boolean live) {
         PhoneStyle.Charm charm = style.charm();
         if (charm == PhoneStyle.Charm.NONE) return;
-        float side = right ? 1 : -1, e = style.cover() == PhoneStyle.Case.NONE ? 0 : RIM;
-        float x = right ? bodyW() + e : -e, y = 40, size = 5.5f;
-        float px = x + side * 40, under = y + 64; // where the chain ends
+        Dangle.Hang hang = Dangle.hang(this, style, false);
+        float side = right ? 1 : -1;
+        float x = right ? bodyW() + hang.off() - hang.inset() : hang.inset() - hang.off(), y = hang.y(), size = 100;
+        float px = x + side * hang.out(), under = y + 64; // where the chain ends
+        float angle = live ? Dangle.swing(hang, bodyH(), side, roll) : 0;
+        boolean beating = style.beats();
+        float beat = beating ? Dangle.beat() : 0;
+        Matrix3x2fStack pose = g.pose();
+        pose.pushMatrix();
+        pose.translate(x, y);
+        pose.rotate(-angle);
+        pose.translate(-x, -y);
         // The loop on the phone's edge and the split ring through it.
         Draw.roundRect(g, x - 3, y - 5, 6, 10, 3, METAL_DARK);
         ring(g, x + side * 6, y + 2, 6.5f);
         chain(g, x + side * 9, y + 7, px, under - 5);
-        float dot = pixel(size), hang = under + 2 - charm.hangRow() * dot;
-        drawPendant(g, charm, px + 2.5f, hang + 3.5f, size, 0x40000000); // its shadow
-        drawPendant(g, charm, px, hang, size);
+        float top = under + 2;
+        pose.pushMatrix();
+        if (beating) { // it swells from the ring it hangs on
+            pose.translate(px, top);
+            pose.scale(1 + 0.18f * beat);
+            pose.translate(-px, -top);
+        }
+        drawPendant(g, charm, px + 2.5f, top + 3.5f, size, 0x40000000, style.owner()); // its shadow
+        if (style.glows()) { // a soft light round it
+            int light = charm == PhoneStyle.Charm.GLOW_SKULL ? 0x007CFF9B : 0x00FF6F9C;
+            for (int ring = 3; ring >= 1; ring--) Draw.circle(g, px, top + size * 0.4f, size * (0.18f + ring * 0.08f), light | 0x24000000);
+        }
+        drawPendant(g, charm, px, top, size, beating ? Draw.mix(0xFFB8B8B8, 0xFFFFFFFF, beat) : 0xFFFFFFFF, style.owner());
+        pose.popMatrix();
         ring(g, px, under - 1, 4.5f);
+        pose.popMatrix();
     }
 
     /** A straight piece of wire, w long and h thick, centred on (cx, cy) and turned by angle. */
@@ -447,33 +503,40 @@ public enum PhoneModel {
         }
     }
 
-    /** One pixel of a charm picture in the current units, a whole number of screen pixels so that all are alike. */
-    public static float pixel(float size) {
-        return Math.max(1, Math.round(size * Draw.k)) / Draw.k;
+    /** A charm's picture, width units square (the charm itself fills about two thirds), hanging from (cx, hang). */
+    public static void drawPendant(GuiGraphicsExtractor g, PhoneStyle.Charm charm, float cx, float hang, float width) {
+        drawPendant(g, charm, cx, hang, width, 0xFFFFFFFF, "");
     }
 
-    /** A charm's picture, centred on cx, about size units to a pixel (see {@link #pixel}). */
-    public static void drawPendant(GuiGraphicsExtractor g, PhoneStyle.Charm charm, float cx, float top, float size) {
-        drawPendant(g, charm, cx, top, size, 0xFFFFFFFF);
-    }
-
-    /** The same, tinted: black and see-through for its shadow. */
-    private static void drawPendant(GuiGraphicsExtractor g, PhoneStyle.Charm charm, float cx, float top, float size, int tint) {
-        if (charm.rows.length == 0) return;
-        float dot = pixel(size);
-        int columns = charm.rows[0].length(), rows = charm.rows.length;
-        float left = Math.round((cx - columns * dot / 2) * Draw.k) / Draw.k;
-        top = Math.round(top * Draw.k) / Draw.k;
-        Draw.image(g, art(charm), left, top, columns * dot, rows * dot, columns, rows, tint);
+    /** The same, tinted: black and see-through for its shadow; {@code owner} is whose picture a custom one has. */
+    private static void drawPendant(GuiGraphicsExtractor g, PhoneStyle.Charm charm, float cx, float hang, float width,
+                                    int tint, String owner) {
+        if (charm == PhoneStyle.Charm.NONE) return;
+        if (charm == PhoneStyle.Charm.CUSTOM) { // a clear plate with the picture in it
+            float w = width * 0.62f, y = hang + width * 0.05f;
+            if (tint != 0xFFFFFFFF) {
+                Draw.roundRect(g, cx - w / 2, y, w, w, w / 6, tint);
+                return;
+            }
+            Draw.roundRect(g, cx - w / 2, y, w, w, w / 6, 0xFFEFF4FF);
+            var mine = Personal.CHARM.picture(owner);
+            if (mine != null) picture(g, mine.tex(), cx - w * 0.43f, y + w * 0.07f, w * 0.86f, w * 0.86f, w / 8, 0, 0, 1, 1);
+            else Draw.centered(g, "?", cx, y + w / 2 - 4, 0xFF8E8E93);
+            return;
+        }
+        boolean small = width * Draw.k <= 96;
+        int pixels = small ? 64 : 192;
+        // The picture's frame is 112 units of the model, and the point it hangs by is 8 under its top.
+        Draw.image(g, art(charm, small), cx - width / 2, hang - width * 8 / 112, width, width, pixels, pixels, tint);
     }
 
     /** Camera cut-out, drawn over the display in display units. */
     public void drawCutout(GuiGraphicsExtractor g) {
         switch (cutout) {
-            case ISLAND -> Draw.roundRect(g, screenW() / 2f - 32, 7, 64, 16, 8, 0xFF000000);
+            case ISLAND -> Draw.roundRect(g, screenW() / 2f - 32, 9, 64, 16, 8, 0xFF000000);
             case PUNCH -> {
-                Draw.circle(g, screenW() / 2f, 15, 6, 0xFF000000);
-                Draw.circle(g, screenW() / 2f + 1.5f, 13.5f, 1.5f, 0xFF1B2A44);
+                Draw.circle(g, screenW() / 2f, 17, 6, 0xFF000000);
+                Draw.circle(g, screenW() / 2f + 1.5f, 15.5f, 1.5f, 0xFF1B2A44);
             }
             case CORNER -> { // a small upright pill in the corner of the cover screen
                 Draw.roundRect(g, screenW() - 23, 8, 12, 24, 6, 0xFF000000);

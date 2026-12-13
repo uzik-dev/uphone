@@ -18,14 +18,18 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.FormattedText;
+import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.item.ItemStack;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -45,6 +49,8 @@ public class ListApp extends App {
     private static final int OUTBOX = 300, LEFT = 100;
     private static final float TOP = 62, INVITE_H = 68, ROW = 44, PEOPLE_Y = 118, PERSON = 34;
     private static final float ITEMS_Y = 86, BOTTOM_Y = Phone.H - 52;
+    /** The button under the items that takes materials from a schematic. */
+    private static final float TAKE_Y = BOTTOM_Y - 24, ITEMS_END = TAKE_Y - 4;
 
     private static final class Invite {
         String id = "", name = "", from = "";
@@ -72,8 +78,14 @@ public class ListApp extends App {
     private final List<String> chosen = new ArrayList<>();
     private ListData.Shared open;
     private boolean creating;
+    /** The files to take materials from; null while the list itself is shown. */
+    private List<Path> schematics;
+    private String notice = "";
+    private long noticeAt;
     private float scroll;
     private long askedAt;
+    /** The height of a row, by the width and what it says. */
+    private final Map<String, Float> heights = new HashMap<>();
 
     public ListApp() {
         super("list");
@@ -90,7 +102,8 @@ public class ListApp extends App {
                     saved.lists.removeIf(l -> l == null || l.id == null || l.name == null || l.members == null
                             || l.pending == null || l.items == null);
                     for (ListData.Shared l : saved.lists) {
-                        l.items.values().removeIf(it -> it == null || it.i == null || it.x == null || it.b == null || it.e == null);
+                        l.items.values().removeIf(it -> it == null || it.i == null || it.x == null || it.b == null || it.e == null
+                                || it.k == null || it.m == null);
                     }
                     saved.invites.removeIf(i -> i == null || i.id == null || i.name == null || i.from == null || i.members == null);
                     saved.left.removeIf(java.util.Objects::isNull);
@@ -150,8 +163,12 @@ public class ListApp extends App {
         return o;
     }
 
-    private void queueAll(ListData.Shared list, String to, boolean ask) {
-        for (String data : ListData.sync(list.items.values(), ask)) queue(to, list.id, data);
+    /** The whole copy, all of it or nothing: false when the outbox has no room for every frame. */
+    private boolean queueAll(ListData.Shared list, String to, boolean ask) {
+        List<String> frames = ListData.sync(list.items.values(), ask);
+        if (outbox.size() + frames.size() > OUTBOX) return false;
+        for (String data : frames) queue(to, list.id, data);
+        return true;
     }
 
     /** A change made here goes at once to those who can hear it; the rest get it with the next full copy. */
@@ -198,8 +215,7 @@ public class ListApp extends App {
                     queue(m, list.id, o);
                     next.put(key, now + INVITE_MS);
                 } else {
-                    queueAll(list, m, true);
-                    next.put(key, now + RESYNC_MS);
+                    if (queueAll(list, m, true)) next.put(key, now + RESYNC_MS);
                 }
             }
         }
@@ -251,7 +267,7 @@ public class ListApp extends App {
                 String key = key(id, from);
                 if (d.get("ask").getAsBoolean() && now - answered.getOrDefault(key, 0L) > ANSWER_MS) {
                     answered.put(key, now);
-                    queueAll(list, from, false);
+                    if (!queueAll(list, from, false)) next.remove(key); // due: it goes when there is room
                 }
             }
             case "decline", "left" -> {
@@ -351,6 +367,8 @@ public class ListApp extends App {
         open = list;
         input.set("");
         askedAt = 0;
+        schematics = null;
+        noticeAt = 0;
         scroll = 0;
     }
 
@@ -363,11 +381,62 @@ public class ListApp extends App {
         phone.click();
     }
 
+    /** Puts the materials of a schematic on the open list, each once; an unfinished row grows to the bigger number. */
+    private void take(Path file) {
+        schematics = null;
+        scroll = 0;
+        noticeAt = System.currentTimeMillis();
+        Schematic.Materials found;
+        try {
+            found = Schematic.read(file);
+        } catch (IOException | RuntimeException | OutOfMemoryError | StackOverflowError e) {
+            UPhone.LOG.warn("Could not read {}", file, e);
+            notice = tr("uphone.list.schematic_bad");
+            return;
+        }
+        List<ListData.Item> have = open.live();
+        int added = 0, raised = 0, missed = 0;
+        for (Schematic.Count c : found.items()) {
+            String id = BuiltInRegistries.ITEM.getKey(c.item()).toString();
+            // The words are for a phone that does not know materials.
+            String text = new ItemStack(c.item()).getHoverName().getString() + " ×" + c.n();
+            ListData.Item row = have.stream().filter(it -> it.m.equals(id))
+                    .min(Comparator.comparing((ListData.Item it) -> it.d)).orElse(null); // an unfinished one first
+            if (row != null) {
+                if (!row.d && c.n() > row.n) {
+                    ListData.raise(open, row, text, c.n(), Pocket.me(), noticeAt);
+                    raised++;
+                }
+                continue;
+            }
+            // Each a moment later, to keep the order.
+            ListData.Item item = ListData.add(open, text, Pocket.me(), noticeAt + added);
+            if (item == null) {
+                missed++;
+                continue;
+            }
+            item.m = id;
+            item.n = c.n();
+            added++;
+        }
+        notice = tr("uphone.list.schematic_added", added);
+        if (raised > 0) notice += " " + tr("uphone.list.schematic_raised", raised);
+        if (missed > 0) notice += " " + tr("uphone.list.schematic_missed", missed);
+        if (found.unknown() > 0) notice += " " + tr("uphone.list.schematic_unknown", found.unknown());
+        save();
+        if (added + raised == 0 || !Relay.tables()) return;
+        for (String m : others(open)) {
+            if (Pocket.has(open.pending, m) || !Messenger.online(m) || Messenger.blocked(m)) continue;
+            if (!queueAll(open, m, false)) next.remove(key(open.id, m));
+        }
+    }
+
     // ---- the screen ----
 
     @Override
     public void open(Phone phone) {
         super.open(phone);
+        heights.clear(); // the language may have changed
         name.placeholder = tr("uphone.list.name");
         input.placeholder = tr("uphone.list.item");
     }
@@ -377,6 +446,7 @@ public class ListApp extends App {
         unfocus();
         creating = false;
         open = null;
+        schematics = null;
         scroll = 0;
         if (dirty) save();
     }
@@ -385,8 +455,9 @@ public class ListApp extends App {
     public boolean back() {
         if (!creating && open == null) return false;
         unfocus();
+        if (schematics != null) schematics = null;
+        else open = null;
         creating = false;
-        open = null;
         scroll = 0;
         return true;
     }
@@ -414,7 +485,8 @@ public class ListApp extends App {
 
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
-        Pocket.page(g, mx, my, creating ? this::renderNew : open != null ? this::renderList : this::renderHome);
+        Pocket.page(g, mx, my, creating ? this::renderNew : open == null ? this::renderHome
+                : schematics != null ? this::renderFiles : this::renderList);
     }
 
     private float homeHeight() {
@@ -428,7 +500,7 @@ public class ListApp extends App {
             Pocket.wrap(g, tr("uphone.list.empty"), w / 2f, 170, w - 40, Ui.SECONDARY, true);
         }
         scroll = Math.max(0, Math.min(scroll, homeHeight() - (BOTTOM_Y - 14 - TOP)));
-        g.enableScissor(0, (int) TOP, w, (int) BOTTOM_Y - 14);
+        Draw.clip(g, 0, (int) TOP, w, (int) BOTTOM_Y - 14);
         float y = TOP - scroll;
         for (Invite i : saved().invites) {
             Draw.roundRect(g, 12, y, w - 24, INVITE_H - 6, 11, 0xFFFFF3C4);
@@ -440,7 +512,7 @@ public class ListApp extends App {
             y += INVITE_H;
         }
         for (ListData.Shared l : saved().lists) {
-            Draw.roundRect(g, 12, y, w - 24, ROW - 4, 11, Ui.CELL);
+            Draw.roundRect(g, 12, y, w - 24, ROW - 4, Ui.RADIUS, Ui.CELL);
             Draw.text(g, Draw.fit(l.name, w - 70), 22, y + 8, Ui.LABEL);
             Draw.text(g, Draw.fit(names(others(l)), w - 70), 22, y + 23, Ui.SECONDARY);
             Draw.right(g, String.valueOf(l.live().stream().filter(it -> !it.d).count()), w - 26, y + 15, Ui.BLUE);
@@ -462,7 +534,7 @@ public class ListApp extends App {
     private void renderNew(GuiGraphicsExtractor g, double mx, double my) {
         int w = Phone.W;
         Draw.text(g, "< " + tr("uphone.list.back"), 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.roundRect(g, 12, 56, w - 24, 26, 9, Ui.CELL);
+        Draw.roundRect(g, 12, 56, w - 24, 26, Ui.RADIUS, Ui.CELL);
         name.render(g, 20, 65, w - 40, Ui.LABEL, 0xFF9A9AA0);
         Draw.text(g, Draw.fit(tr("uphone.list.with"), w - 32), 16, 100, Ui.SECONDARY);
         List<String> friends = Pocket.friends();
@@ -470,8 +542,8 @@ public class ListApp extends App {
             Pocket.wrap(g, tr("uphone.list.no_friends"), w / 2f, 180, w - 40, Ui.SECONDARY, true);
         } else {
             scroll = Math.max(0, Math.min(scroll, friends.size() * PERSON - (BOTTOM_Y - 8 - PEOPLE_Y)));
-            g.enableScissor(0, (int) PEOPLE_Y, w, (int) BOTTOM_Y - 8);
-            Draw.roundRect(g, 12, PEOPLE_Y - scroll, w - 24, friends.size() * PERSON, 11, Ui.CELL);
+            Draw.clip(g, 0, (int) PEOPLE_Y, w, (int) BOTTOM_Y - 8);
+            Draw.roundRect(g, 12, PEOPLE_Y - scroll, w - 24, friends.size() * PERSON, Ui.RADIUS, Ui.CELL);
             for (int i = 0; i < friends.size(); i++) {
                 float y = PEOPLE_Y + i * PERSON - scroll;
                 if (y < PEOPLE_Y - PERSON || y > BOTTOM_Y) continue;
@@ -492,14 +564,52 @@ public class ListApp extends App {
         return Math.max(1, Draw.font().split(FormattedText.of(text), Math.max(20, (int) width)).size());
     }
 
-    private static float height(ListData.Item it) {
-        return Math.max(30, lines(it.x, Phone.W - 80) * 10 + (it.d ? 26 : 16));
+    /** The item a material row asks for, or empty for a row written by hand. */
+    private static ItemStack material(ListData.Item it) {
+        Identifier id = it.m.isEmpty() ? null : Identifier.tryParse(it.m);
+        return id == null ? ItemStack.EMPTY : new ItemStack(BuiltInRegistries.ITEM.getValue(id));
     }
 
-    private static float height(List<ListData.Item> items) {
+    private static String label(ListData.Item it, ItemStack stack) {
+        if (stack.isEmpty()) return it.x;
+        int max = stack.getMaxStackSize();
+        String many = max == 1 || it.n <= max ? "×" + it.n
+                : it.n % max == 0 ? tr("uphone.list.stacks_even", it.n, it.n / max)
+                : tr("uphone.list.stacks", it.n, it.n / max, it.n % max);
+        return stack.getHoverName().getString() + " " + many;
+    }
+
+    private static float textX(ItemStack stack) {
+        return stack.isEmpty() ? 38 : 57;
+    }
+
+    /** The text, and under it the line saying who took it or who did it. Measured once: there may be 400 rows. */
+    private float height(ListData.Item it) {
+        return heights.computeIfAbsent(Phone.W + " " + it.n + " " + it.m + " " + it.x, key -> {
+            ItemStack stack = material(it);
+            return Math.max(34f, lines(label(it, stack), Phone.W - textX(stack) - 42) * 10 + 29);
+        });
+    }
+
+    private float height(List<ListData.Item> items) {
         float sum = 0;
         for (ListData.Item it : items) sum += height(it);
         return sum;
+    }
+
+    /** Who of the list is gathering it, or empty: a claim of someone who left no longer holds. */
+    private String taker(ListData.Item it) {
+        return Pocket.has(open.members, it.k) ? it.k : "";
+    }
+
+    private String claimText(ListData.Item it) {
+        String who = taker(it);
+        return who.isEmpty() ? tr("uphone.list.claim") : who.equalsIgnoreCase(Pocket.me()) ? tr("uphone.list.claim_mine")
+                : tr("uphone.list.claim_by", PhoneConfig.nameOf(who));
+    }
+
+    private float noticeHeight() {
+        return lines(notice, Phone.W - 40) * 10 + 8;
     }
 
     private void renderList(GuiGraphicsExtractor g, double mx, double my) {
@@ -518,21 +628,37 @@ public class ListApp extends App {
 
         List<ListData.Item> items = open.live();
         float total = height(items);
-        scroll = Math.max(0, Math.min(scroll, total - (BOTTOM_Y - 6 - ITEMS_Y)));
+        scroll = Math.max(0, Math.min(scroll, total - (ITEMS_END - ITEMS_Y)));
         if (items.isEmpty()) {
             Pocket.wrap(g, tr("uphone.list.no_items"), w / 2f, 180, w - 40, Ui.SECONDARY, true);
         } else {
-            g.enableScissor(0, (int) ITEMS_Y, w, (int) BOTTOM_Y - 6);
-            Draw.roundRect(g, 12, ITEMS_Y - scroll, w - 24, total, 11, Ui.CELL);
+            Draw.clip(g, 0, (int) ITEMS_Y, w, (int) ITEMS_END);
+            Draw.roundRect(g, 12, ITEMS_Y - scroll, w - 24, total, Ui.RADIUS, Ui.CELL);
             float y = ITEMS_Y - scroll;
             for (ListData.Item it : items) {
                 float h = height(it);
-                if (y + h > ITEMS_Y && y < BOTTOM_Y) {
+                if (y + h > ITEMS_Y && y < ITEMS_END) {
                     Draw.circle(g, 25, y + 13, 7, it.d ? 0xFF34C759 : 0xFFC7C7CC);
                     if (!it.d) Draw.circle(g, 25, y + 13, 5.5f, Ui.CELL);
                     else for (int i = 0; i < 6; i++) Draw.rect(g, 22 + i, y + (i < 2 ? 13 + i : 16 - i), 1.5f, 1.5f, 0xFFFFFFFF);
-                    float under = Pocket.wrap(g, it.x, 38, y + 9, w - 80, it.d ? Ui.SECONDARY : Ui.LABEL, false);
-                    if (it.d) Draw.text(g, Draw.fit(tr("uphone.list.took", PhoneConfig.nameOf(it.b)), w - 80), 38, under, 0xFF248A3D);
+                    ItemStack stack = material(it);
+                    if (!stack.isEmpty()) {
+                        g.pose().pushMatrix();
+                        g.pose().translate(37, y + 5);
+                        g.fakeItem(stack, 0, 0);
+                        g.pose().popMatrix();
+                    }
+                    float x = textX(stack);
+                    float under = Pocket.wrap(g, label(it, stack), x, y + 9, w - x - 42, it.d ? Ui.SECONDARY : Ui.LABEL, false) + 1;
+                    if (it.d) {
+                        Draw.text(g, Draw.fit(tr("uphone.list.took", PhoneConfig.nameOf(it.b)), w - x - 16), x, under + 2, 0xFF248A3D);
+                    } else {
+                        String claim = Draw.fit(claimText(it), w - x - 24);
+                        boolean mine = taker(it).equalsIgnoreCase(Pocket.me());
+                        Draw.roundRect(g, x - 2, under, Draw.font().width(claim) + 10, 13, 6,
+                                mine ? Ui.BLUE : Ui.TINT);
+                        Draw.text(g, claim, x + 3, under + 2.5f, mine ? 0xFFFFFFFF : taker(it).isEmpty() ? Ui.BLUE : Ui.LABEL);
+                    }
                     Draw.text(g, "x", w - 28, y + 9, Ui.SECONDARY);
                     Draw.rect(g, 38, y + h - 0.5f, w - 50, 0.5f, Ui.SEPARATOR);
                 }
@@ -540,16 +666,43 @@ public class ListApp extends App {
             }
             g.disableScissor();
         }
-        Draw.roundRect(g, 12, BOTTOM_Y, w - 62, 28, 10, Ui.CELL);
+        if (System.currentTimeMillis() - noticeAt < 6000) {
+            float high = noticeHeight();
+            Draw.roundRect(g, 12, ITEMS_END - high, w - 24, high, 9, 0xF0303034);
+            Pocket.wrap(g, notice, w / 2f, ITEMS_END - high + 4, w - 40, 0xFFFFFFFF, true);
+        }
+        Pocket.button(g, mx, my, 12, TAKE_Y, w - 24, 18, tr("uphone.list.schematic"), Ui.CELL, Ui.BLUE);
+        Draw.roundRect(g, 12, BOTTOM_Y, w - 62, 28, Ui.RADIUS, Ui.CELL);
         input.render(g, 20, BOTTOM_Y + 10, w - 80, Ui.LABEL, 0xFF9A9AA0);
         Pocket.button(g, mx, my, w - 44, BOTTOM_Y, 32, 28, "+", Ui.BLUE, 0xFFFFFFFF);
+    }
+
+    private void renderFiles(GuiGraphicsExtractor g, double mx, double my) {
+        int w = Phone.W;
+        Draw.text(g, "< " + tr("uphone.list.back"), 12, Phone.STATUS + 8, Ui.BLUE);
+        Draw.text(g, Draw.fit(tr("uphone.list.schematics"), (w - 28) / 1.5f), 14, 50, 1.5f, Ui.LABEL);
+        if (schematics.isEmpty()) {
+            Pocket.wrap(g, tr("uphone.list.no_schematics"), w / 2f, 150, w - 40, Ui.SECONDARY, true);
+            return;
+        }
+        scroll = Math.max(0, Math.min(scroll, schematics.size() * PERSON - (Phone.H - 20 - ITEMS_Y)));
+        Draw.clip(g, 0, (int) ITEMS_Y, w, Phone.H - 20);
+        for (int i = 0; i < schematics.size(); i++) {
+            float y = ITEMS_Y + i * PERSON - scroll;
+            if (y < ITEMS_Y - PERSON || y > Phone.H) continue;
+            Draw.roundRect(g, 12, y, w - 24, PERSON - 4, Ui.RADIUS, Ui.CELL);
+            String name = schematics.get(i).getFileName().toString();
+            Draw.text(g, Draw.fit(name.substring(0, name.lastIndexOf('.')), w - 44), 22, y + 11, Ui.LABEL);
+        }
+        g.disableScissor();
     }
 
     // ---- input ----
 
     @Override
     public boolean click(double mx, double my) {
-        return Pocket.tap(mx, my, creating ? this::clickNew : open != null ? this::clickList : this::clickHome);
+        return Pocket.tap(mx, my, creating ? this::clickNew : open == null ? this::clickHome
+                : schematics != null ? this::clickFiles : this::clickList);
     }
 
     private boolean clickHome(double mx, double my) {
@@ -629,13 +782,32 @@ public class ListApp extends App {
             return true;
         }
         input.focus(false);
-        if (my < ITEMS_Y || my >= BOTTOM_Y - 6) return false;
+        // The notice lies over the rows: a tap on it must not reach them.
+        if (System.currentTimeMillis() - noticeAt < 6000 && my >= ITEMS_END - noticeHeight() && my < ITEMS_END) return true;
+        if (my >= TAKE_Y && my < TAKE_Y + 18) {
+            schematics = Schematic.files();
+            scroll = 0;
+            phone.click();
+            return true;
+        }
+        if (my < ITEMS_Y || my >= ITEMS_END) return false;
         float y = ITEMS_Y - scroll;
         for (ListData.Item it : open.live()) {
             float h = height(it);
             if (my >= y && my < y + h) {
-                if (mx >= w - 38) ListData.delete(open, it, Pocket.me(), System.currentTimeMillis());
-                else ListData.tick(open, it, Pocket.me(), System.currentTimeMillis());
+                ItemStack stack = material(it);
+                float x = textX(stack), under = y + 10 + lines(label(it, stack), w - x - 42) * 10;
+                String who = taker(it);
+                boolean chip = !it.d && my >= under - 1 && mx >= x - 2 && mx < x + 8 + Draw.font().width(claimText(it));
+                if (mx >= w - 38) {
+                    ListData.delete(open, it, Pocket.me(), System.currentTimeMillis());
+                } else if (!chip) {
+                    ListData.tick(open, it, Pocket.me(), System.currentTimeMillis());
+                } else if (who.isEmpty() || who.equalsIgnoreCase(Pocket.me())) {
+                    ListData.claim(open, it, Pocket.me(), System.currentTimeMillis());
+                } else {
+                    return true; // someone else's: theirs to drop, and not a tick
+                }
                 push(open, it);
                 phone.click();
                 return true;
@@ -643,6 +815,18 @@ public class ListApp extends App {
             y += h;
         }
         return false;
+    }
+
+    private boolean clickFiles(double mx, double my) {
+        if (my < Phone.STATUS + 24) {
+            back();
+        } else {
+            int i = (int) ((my - ITEMS_Y + scroll) / PERSON);
+            if (my < ITEMS_Y || my >= Phone.H - 20 || i >= schematics.size()) return false;
+            take(schematics.get(i));
+        }
+        phone.click();
+        return true;
     }
 
     @Override

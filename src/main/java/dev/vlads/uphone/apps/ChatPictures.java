@@ -1,6 +1,8 @@
 package dev.vlads.uphone.apps;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.textures.FilterMode;
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.net.Attachments;
 import dev.vlads.uphone.video.Frames;
@@ -61,7 +63,11 @@ final class ChatPictures {
                 made.w = done.getWidth();
                 made.h = done.getHeight();
                 made.tex = UPhone.id("chat_photo/" + (counter++));
-                Minecraft.getInstance().getTextureManager().register(made.tex, new DynamicTexture(() -> "UPhone chat photo", done));
+                Minecraft.getInstance().getTextureManager().register(made.tex, new DynamicTexture(() -> "UPhone chat photo", done) {
+                    { // smoothed: a photo is shown far smaller than it is
+                        sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
+                    }
+                });
             });
         });
         return p;

@@ -92,8 +92,8 @@ public final class Locations {
         if (now - checkedAt < CHECK_MS || Relay.status() != Relay.Status.ONLINE) return;
         checkedAt = now;
         List<String> online = PhoneConfig.get().shareWith.stream().filter(Messenger::online).limit(50).toList();
-        if (mc.player == null || mc.level == null) {
-            // Left the world: the friends should not keep seeing the last place.
+        if (mc.player == null || mc.level == null || PhoneConfig.get().darknet) {
+            // Left the world, or gone into the darknet: the friends should not keep seeing the last place.
             if (sharing && !online.isEmpty()) {
                 JsonObject o = to(online);
                 o.addProperty("off", true);

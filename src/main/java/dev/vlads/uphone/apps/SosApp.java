@@ -261,8 +261,8 @@ public class SosApp extends App {
             Pocket.wrap(g, tr("uphone.sos.no_friends"), w / 2f, 180, w - 40, Ui.SECONDARY, true);
             return;
         }
-        g.enableScissor(0, (int) LIST_Y, w, Phone.H - 14);
-        Draw.roundRect(g, 12, LIST_Y - scroll, w - 24, people.size() * ROW, 11, Ui.CELL);
+        Draw.clip(g, 0, (int) LIST_Y, w, Phone.H - 14);
+        Draw.roundRect(g, 12, LIST_Y - scroll, w - 24, people.size() * ROW, Ui.RADIUS, Ui.CELL);
         for (int i = 0; i < people.size(); i++) {
             float y = LIST_Y + i * ROW - scroll;
             if (y < LIST_Y - ROW || y > Phone.H) continue;

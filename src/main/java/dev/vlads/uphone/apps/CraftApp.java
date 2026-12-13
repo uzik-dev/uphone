@@ -44,7 +44,7 @@ public class CraftApp extends App {
     private static final int V_RECIPES = 0, V_PICK = 1, V_ITEM = 2, V_CALC = 3, V_FILES = 4, V_PARTS = 5, NONE = -1;
     /** Nothing to tap lies under BOTTOM: that strip belongs to the home swipe. */
     private static final float TOP = 54, BOTTOM = Phone.H - 22, PANEL = 328, ROW = 22;
-    private static final int FIELD_HINT = 0xFFC7C7CC, PRESSED = 0xFFE5E5EA, GREEN = 0xFF34C759, RED = 0xFFFF3B30;
+    private static final int FIELD_HINT = 0xFFC7C7CC, PRESSED = Ui.TINT, GREEN = 0xFF34C759, RED = 0xFFFF3B30;
     private static final int MAX_COUNT = 9_999_999;
 
     private record Hit(float x, float y, float w, float h, Runnable action) {
@@ -419,8 +419,8 @@ public class CraftApp extends App {
             return;
         }
         float s = scrolled(view, list.size() * ROW, room);
-        g.enableScissor(0, (int) top, w, (int) BOTTOM);
-        Draw.roundRect(g, 8, top - s, w - 16, list.size() * ROW, 9, Ui.CELL);
+        Draw.clip(g, 0, (int) top, w, (int) BOTTOM);
+        Draw.roundRect(g, 8, top - s, w - 16, list.size() * ROW, Ui.RADIUS, Ui.CELL);
         for (int i = (int) (s / ROW); i < list.size() && top + i * ROW - s < BOTTOM; i++) {
             Item item = list.get(i);
             float y = top + i * ROW - s;
@@ -454,7 +454,7 @@ public class CraftApp extends App {
         float top = 88, content = 0;
         for (Recipes.Recipe r : list) content += cardHeight(r) + 6;
         float y = top - scrolled(V_ITEM, content, BOTTOM - top);
-        g.enableScissor(0, (int) top, w, (int) BOTTOM);
+        Draw.clip(g, 0, (int) top, w, (int) BOTTOM);
         for (Recipes.Recipe r : list) {
             float h = cardHeight(r);
             if (y + h > top && y < BOTTOM) card(g, r, y, top, mx, my);
@@ -468,7 +468,7 @@ public class CraftApp extends App {
     }
 
     private void card(GuiGraphicsExtractor g, Recipes.Recipe r, float y, float top, double mx, double my) {
-        Draw.roundRect(g, 8, y, Phone.W - 16, cardHeight(r), 10, Ui.CELL);
+        Draw.roundRect(g, 8, y, Phone.W - 16, cardHeight(r), Ui.RADIUS, Ui.CELL);
         String label = tr("uphone.craft.kind." + r.kind().name().toLowerCase(Locale.ROOT));
         boolean table = r.kind() == Recipes.Kind.CRAFTING;
         if (table && r.shapeless()) label += " · " + tr("uphone.craft.shapeless");
@@ -572,10 +572,10 @@ public class CraftApp extends App {
         List<Materials.Step> steps = breakdown.steps();
         float content = 14 + raw.size() * 24 + 6 + 14 + steps.size() * 24 + 16;
         float y = top - scrolled(V_CALC, content, BOTTOM - top);
-        g.enableScissor(0, (int) top, w, (int) BOTTOM);
+        Draw.clip(g, 0, (int) top, w, (int) BOTTOM);
         Draw.text(g, tr("uphone.craft.raw"), 14, y + 3, Ui.SECONDARY);
         y += 14;
-        Draw.roundRect(g, 8, y, w - 16, raw.size() * 24, 9, Ui.CELL);
+        Draw.roundRect(g, 8, y, w - 16, raw.size() * 24, Ui.RADIUS, Ui.CELL);
         for (Materials.Amount a : raw) {
             if (y > top - 24 && y < BOTTOM) line(g, a.item(), name(a.item()), count(a.count(), a.item()), y, top, mx, my);
             y += 24;
@@ -583,7 +583,7 @@ public class CraftApp extends App {
         y += 6;
         Draw.text(g, tr("uphone.craft.steps"), 14, y + 3, Ui.SECONDARY);
         y += 14;
-        Draw.roundRect(g, 8, y, w - 16, steps.size() * 24, 9, Ui.CELL);
+        Draw.roundRect(g, 8, y, w - 16, steps.size() * 24, Ui.RADIUS, Ui.CELL);
         for (Materials.Step step : steps) {
             if (y > top - 24 && y < BOTTOM) {
                 String how = tr("uphone.craft.kind." + step.kind().name().toLowerCase(Locale.ROOT))
@@ -627,8 +627,8 @@ public class CraftApp extends App {
         }
         float top = TOP + 24;
         float s = scrolled(V_FILES, list.size() * 28, BOTTOM - top);
-        g.enableScissor(0, (int) top, w, (int) BOTTOM);
-        Draw.roundRect(g, 8, top - s, w - 16, list.size() * 28, 9, Ui.CELL);
+        Draw.clip(g, 0, (int) top, w, (int) BOTTOM);
+        Draw.roundRect(g, 8, top - s, w - 16, list.size() * 28, Ui.RADIUS, Ui.CELL);
         for (int i = (int) (s / 28); i < list.size() && top + i * 28 - s < BOTTOM; i++) {
             Schematics.Entry e = list.get(i);
             float y = top + i * 28 - s;
@@ -757,8 +757,8 @@ public class CraftApp extends App {
         if (shown.isEmpty()) {
             Draw.centered(g, tr(parts.isEmpty() ? "uphone.craft.empty_schematic" : "uphone.craft.all_done"), w / 2f, 180, Ui.SECONDARY);
         } else {
-            g.enableScissor(0, (int) top, w, (int) bottom);
-            Draw.roundRect(g, 8, top - s, w - 16, shown.size() * 28, 9, Ui.CELL);
+            Draw.clip(g, 0, (int) top, w, (int) bottom);
+            Draw.roundRect(g, 8, top - s, w - 16, shown.size() * 28, Ui.RADIUS, Ui.CELL);
             for (int i = (int) (s / 28); i < shown.size() && top + i * 28 - s < bottom; i++) {
                 Part p = shown.get(i);
                 float y = top + i * 28 - s;
@@ -790,7 +790,7 @@ public class CraftApp extends App {
     /** The chosen material: how much there is of it, with buttons to change that. */
     private void panel(GuiGraphicsExtractor g, Progress.Plan progress, Part p, double mx, double my) {
         int w = Phone.W;
-        Draw.roundRect(g, 8, PANEL, w - 16, 82, 10, Ui.CELL);
+        Draw.roundRect(g, 8, PANEL, w - 16, 82, Ui.RADIUS, Ui.CELL);
         icon(g, p.item(), 13, PANEL + 3, 16);
         Draw.text(g, Draw.fit(name(p.item()), w - 62), 34, PANEL + 7, Ui.LABEL);
         hit(8, PANEL, w - 40, 20, () -> {

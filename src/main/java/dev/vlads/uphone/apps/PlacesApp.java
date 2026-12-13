@@ -9,6 +9,7 @@ import dev.vlads.uphone.net.Locations;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
 import dev.vlads.uphone.ui.TextField;
+import dev.vlads.uphone.ui.Waypoint;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -156,6 +157,15 @@ public class PlacesApp extends App {
         return out;
     }
 
+    /** The places a chat can be sent or the arrow can lead to. */
+    List<Waypoint.Target> targets() {
+        return rows().stream().map(PlacesApp::target).toList();
+    }
+
+    private static Waypoint.Target target(Row r) {
+        return Waypoint.target(r.name, r.dim, r.x, r.y, r.z, r.yKnown);
+    }
+
     /** The places of the world the player is in, for the map. */
     List<Pin> pins() {
         return rows().stream().filter(r -> r.dim.equals(dimension()) && (r.mark == null || !r.mark.hidden()))
@@ -279,8 +289,8 @@ public class PlacesApp extends App {
             return;
         }
         int bottom = bottom();
-        g.enableScissor(0, (int) TOP - 8, w, bottom);
-        Draw.roundRect(g, 12, TOP - scroll, w - 24, list.size() * ROW, 11, Ui.CELL);
+        Draw.clip(g, 0, (int) TOP - 8, w, bottom);
+        Draw.roundRect(g, 12, TOP - scroll, w - 24, list.size() * ROW, Ui.RADIUS, Ui.CELL);
         Matrix3x2fStack pose = g.pose();
         for (int i = 0; i < list.size(); i++) {
             Row r = list.get(i);
@@ -288,7 +298,7 @@ public class PlacesApp extends App {
             if (y < TOP - ROW || y > bottom) continue;
             boolean here = r.dim.equals(dimension());
             if (r.equals(open)) Draw.roundRect(g, 12, y, w - 24, ROW, 11, 0xFFD7E9FF); // shown on the right
-            else if (Draw.inside(mx, my, 12, y, w - 24, ROW) && my < bottom) Draw.roundRect(g, 12, y, w - 24, ROW, 11, 0xFFE5E5EA);
+            else if (Draw.inside(mx, my, 12, y, w - 24, ROW) && my < bottom) Draw.roundRect(g, 12, y, w - 24, ROW, 11, Ui.TINT);
             Draw.text(g, Draw.fit(r.name, w - 100), 24, y + 8, r.death != null ? DEATH_INK : Ui.LABEL);
             String sub = here && mc.player != null ? distance(r) : r.dim.replace('_', ' ');
             if (r.mark != null) sub += " · Xaero";
@@ -326,18 +336,21 @@ public class PlacesApp extends App {
         int w = Phone.W;
         if (back) Draw.text(g, "< " + title(), 12, Phone.STATUS + 8, Ui.BLUE);
         Draw.right(g, tr("uphone.places.done"), w - 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.roundRect(g, 14, 60, w - 28, 24, 9, Ui.CELL);
+        Draw.roundRect(g, 14, 60, w - 28, 24, Ui.RADIUS, Ui.CELL);
         // A place of death keeps its own name: when it happened.
         if (open.death != null) Draw.text(g, Draw.fit(open.name, w - 48), 24, 68, DEATH_INK);
         else name.render(g, 24, 68, w - 48, Ui.LABEL, 0xFF9A9AA0);
-        Draw.roundRect(g, 14, 96, w - 28, 44, 10, Ui.CELL);
+        Draw.roundRect(g, 14, 96, w - 28, 44, Ui.RADIUS, Ui.CELL);
         Draw.text(g, "X " + open.x + "   Y " + (open.yKnown ? String.valueOf(open.y) : "~") + "   Z " + open.z, 24, 106, Ui.LABEL);
         boolean here = open.dim.equals(dimension()) && Minecraft.getInstance().player != null;
         Draw.text(g, here ? distance(open) : open.dim.replace('_', ' '), 24, 122, Ui.SECONDARY);
-        Draw.roundRect(g, 14, 154, w - 28, 28, 10, Ui.CELL);
+        Draw.roundRect(g, 14, 154, w - 28, 28, Ui.RADIUS, Ui.CELL);
         boolean sure = System.currentTimeMillis() - askedAt < 3000;
         Draw.centered(g, tr(sure ? "uphone.places.delete_sure" : "uphone.places.delete"), w / 2f, 164, 0xFFFF3B30);
-        if (open.mark != null) Draw.centered(g, tr("uphone.places.from_xaero"), w / 2f, 196, Ui.SECONDARY);
+        boolean leads = Waypoint.leadsTo(open.dim, open.x, open.z);
+        Draw.roundRect(g, 14, 190, w - 28, 28, Ui.RADIUS, leads ? Ui.BLUE : Ui.CELL);
+        Draw.centered(g, tr(leads ? "uphone.waypoint.off" : "uphone.waypoint.button"), w / 2f, 200, leads ? 0xFFFFFFFF : Ui.BLUE);
+        if (open.mark != null) Draw.centered(g, tr("uphone.places.from_xaero"), w / 2f, 228, Ui.SECONDARY);
     }
 
     // ---- input ----
@@ -359,6 +372,9 @@ public class PlacesApp extends App {
         } else if (my >= 154 && my < 182) {
             if (System.currentTimeMillis() - askedAt < 3000) delete();
             else askedAt = System.currentTimeMillis();
+        } else if (my >= 190 && my < 218) {
+            if (Waypoint.leadsTo(open.dim, open.x, open.z)) Waypoint.clear();
+            else Waypoint.set(target(open));
         } else {
             return false;
         }

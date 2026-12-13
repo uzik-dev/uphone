@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.vlads.uphone.UPhone;
+import dev.vlads.uphone.ui.Style;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Emoji;
 import dev.vlads.uphone.ui.Phone;
@@ -207,7 +208,8 @@ public class NotesApp extends App {
         } else {
             renderList(g, mx, my, null);
         }
-        composeMark(g, Phone.W - 28, BAR_Y + 4);
+        if (!Style.android()) composeMark(g, Phone.W - 28, BAR_Y + 4);
+        else if (open == null) Style.fab(g, Style.fabX(), Style.fabY());
     }
 
     private void renderList(GuiGraphicsExtractor g, double mx, double my, Note chosen) {
@@ -219,14 +221,14 @@ public class NotesApp extends App {
             Draw.centered(g, tr("uphone.notes.empty"), w / 2f, 180, Ui.SECONDARY);
             return;
         }
-        g.enableScissor(0, (int) LIST_Y, w, (int) BAR_Y);
-        Draw.roundRect(g, 12, LIST_Y - scroll, w - 24, list.size() * ROW, 11, Ui.CELL);
+        Draw.clip(g, 0, (int) LIST_Y, w, (int) BAR_Y);
+        Draw.roundRect(g, 12, LIST_Y - scroll, w - 24, list.size() * ROW, Ui.RADIUS, Ui.CELL);
         for (int i = 0; i < list.size(); i++) {
             Note n = list.get(i);
             float y = LIST_Y + i * ROW - scroll;
             if (y < LIST_Y - ROW || y > BAR_Y) continue;
             if (n == chosen) Draw.roundRect(g, 12, y, w - 24, ROW, 11, 0xFFFFE9A8);
-            else if (Draw.inside(mx, my, 12, y, w - 24, ROW) && my < BAR_Y) Draw.roundRect(g, 12, y, w - 24, ROW, 11, 0xFFE5E5EA);
+            else if (Draw.inside(mx, my, 12, y, w - 24, ROW) && my < BAR_Y) Draw.roundRect(g, 12, y, w - 24, ROW, 11, Ui.TINT);
             String head = n.title.isBlank() ? tr("uphone.notes.untitled") : n.title;
             Emoji.draw(g, Emoji.fit(head, w - 48), 24, y + 8, Ui.LABEL);
             String preview = n.text.strip().replace('\n', ' ');
@@ -246,6 +248,7 @@ public class NotesApp extends App {
         if (typing()) Draw.right(g, tr("uphone.notes.done"), w - 12, hy, YELLOW);
         title.render(g, 16, 58, w - 32, Ui.LABEL, 0xFFC7C7CC);
         Draw.rect(g, 16, 72, w - 32, 0.5f, Ui.SEPARATOR);
+        body.scale = dev.vlads.uphone.PhoneConfig.get().textScale / 100f;
         body.render(g, 16, 82, w - 34, BAR_Y - 90, Ui.LABEL, 0xFFC7C7CC);
         boolean sure = System.currentTimeMillis() - askedAt < 3000;
         Draw.text(g, tr(sure ? "uphone.notes.delete_sure" : "uphone.notes.delete"), 14, BAR_Y + 10, 0xFFFF3B30);
@@ -253,7 +256,7 @@ public class NotesApp extends App {
 
     @Override
     public boolean click(double mx, double my) {
-        if (Draw.inside(mx, my, Phone.W - 34, BAR_Y, 30, 26)) {
+        if (Style.android() ? open == null && Style.onFab(mx, my) : Draw.inside(mx, my, Phone.W - 34, BAR_Y, 30, 26)) {
             compose();
             phone.click();
             return true;

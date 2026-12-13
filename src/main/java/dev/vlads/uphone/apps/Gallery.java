@@ -9,7 +9,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.Util;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -58,6 +57,11 @@ final class Gallery {
 
     static List<Photo> photos() {
         return photos;
+    }
+
+    /** Pictures from outside the camera, such as those in the stickers folder. */
+    static List<Photo> of(List<Path> files) {
+        return files.stream().map(f -> CACHE.computeIfAbsent(f, k -> new Photo(k, 0))).toList();
     }
 
     /** Recorded videos and clips only, however many photos were taken since. */
@@ -118,7 +122,8 @@ final class Gallery {
         p.loading = true;
         Util.ioPool().execute(() -> {
             NativeImage small = null;
-            try (InputStream in = Files.newInputStream(p.file); NativeImage full = NativeImage.read(in)) {
+            // Photos are PNG; a picture the player brought for a sticker may be a JPEG or a GIF.
+            try (NativeImage full = Frames.decode(Files.readAllBytes(p.file), 1024)) {
                 small = shrink(full);
             } catch (IOException | RuntimeException e) {
                 UPhone.LOG.debug("Could not read photo {}", p.file, e);

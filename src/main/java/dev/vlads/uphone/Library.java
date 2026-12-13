@@ -24,6 +24,15 @@ public final class Library {
         return FabricLoader.getInstance().getConfigDir().resolve("uphone").resolve("wallpapers");
     }
 
+    /** Pictures the player wants to offer as stickers of their own. */
+    public static Path stickers() {
+        return FabricLoader.getInstance().getConfigDir().resolve("uphone").resolve("stickers");
+    }
+
+    public static List<Path> stickerFiles() {
+        return files(stickers(), PICTURES);
+    }
+
     public static Path music() {
         return FabricLoader.getInstance().getConfigDir().resolve("uphone").resolve("music");
     }

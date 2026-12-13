@@ -61,6 +61,15 @@ def icon(name, top, bottom, glyph, rotate=0):
     out.save(os.path.join(ICONS, name + ".png"))
 
 
+def g_store(d, n):
+    """A shopping bag with an arrow down into it: things are fetched from here."""
+    d.arc((n * .37, n * .17, n * .63, n * .46), 180, 360, fill=W, width=int(n * .05))
+    d.rounded_rectangle((n * .23, n * .32, n * .77, n * .81), n * .09, fill=W)
+    blue = (30, 110, 235, 255)
+    d.rectangle((n * .465, n * .41, n * .535, n * .59), fill=blue)
+    d.polygon([(n * .37, n * .56), (n * .63, n * .56), (n * .50, n * .71)], fill=blue)
+
+
 def g_messages(d, n):
     d.ellipse((n * .18, n * .22, n * .82, n * .70), fill=W)
     d.polygon([(n * .28, n * .58), (n * .22, n * .80), (n * .42, n * .66)], fill=W)
@@ -927,8 +936,12 @@ def flame_shell(color, name):
             ((W_, H_ * 0.28), (W_ * 0.60, H_ * 0.24), (W_ * 0.78, H_ * 0.05), 16), ((W_ * 0.42, H_ * 0.52), (W_ * 0.80, H_ * 0.42), (W_ * 0.55, H_ * 0.33), 12),
             ((W_ * 0.30, H_ * 0.80), (W_ * 0.02, H_ * 0.66), (W_ * 0.28, H_ * 0.55), 11)):
         tongue(root, bend, tip, w)
+    # The rim is solid out to the picture's very corners: each make cuts them by its own radius.
     rim = 17
-    d.rounded_rectangle((0, 0, CW * CS - 1, CH * CS - 1), 52 * CS, outline=255, width=rim * CS)
+    frame = Image.new("L", mask.size, 255)
+    ImageDraw.Draw(frame).rounded_rectangle((rim * CS, rim * CS, (CW - rim) * CS - 1, (CH - rim) * CS - 1),
+                                            (52 - rim) * CS, fill=0)
+    mask.paste(255, (0, 0), frame)
     # The part round the camera stays whole.
     d.rounded_rectangle((0, 0, int(CW * 0.57) * CS, int(CH * 0.26) * CS), 48 * CS, fill=255)
     m = np.asarray(mask, np.float32) / 255
@@ -982,6 +995,7 @@ def main():
     os.makedirs(ICONS, exist_ok=True)
     os.makedirs(WALLS, exist_ok=True)
     green = ((101, 220, 110), (40, 180, 70))
+    icon("store", (70, 175, 255), (20, 95, 225), g_store)
     icon("blocks", (70, 90, 160), (40, 52, 100), g_blocks)
     icon("maps", (150, 220, 140), (90, 180, 110), g_maps)
     icon("messages", *green, g_messages)

@@ -29,6 +29,8 @@ public final class Relay {
     private static long retryAt;
     private static int failures;
     private static long lastPing;
+    private static volatile long pingAt;
+    private static volatile int pingMs = -1;
     private static boolean games;
     private static boolean feed;
     /** The JDK socket refuses a send while another is pending, so frames go one after another. */
@@ -44,6 +46,15 @@ public final class Relay {
     /** Called every client tick. */
     public static void tick(Minecraft mc) {
         if (mc.player == null) return; // the phone is used in a world; stay connected after leaving it
+        if (PhoneConfig.get().airplane) { // flight mode: off the network
+            if (socket != null) {
+                reconnect();
+                Messenger.onDisconnected();
+                CallMedia.micMuted = CallMedia.speakerMuted = CallMedia.cameraOff = false;
+            }
+            status = Status.OFF;
+            return;
+        }
         String url = PhoneConfig.get().server;
         if (url == null || url.isBlank()) {
             status = Status.NO_SERVER;
@@ -83,6 +94,8 @@ public final class Relay {
                     hello.addProperty("v", 1);
                     hello.addProperty("digits", Numbers.DIGITS); // the relay takes money for long numbers only to a phone that reads them
                     hello.addProperty("phones", true); // reads payments for phone models too
+                    hello.addProperty("wear", true); // and for headphones, stickers and the later charms
+                    hello.addProperty("requests", true); // shows the seller which orders came without money
                     send(hello);
                 }));
     }
@@ -97,6 +110,22 @@ public final class Relay {
         Messenger.onDisconnected();
     }
 
+    /** Times the way to the relay and back; the answer shows in {@link #pingMs}. */
+    public static synchronized void ping() {
+        WebSocket ws = socket;
+        if (ws == null) {
+            pingMs = -1;
+            return;
+        }
+        pingAt = System.nanoTime();
+        ws.sendPing(java.nio.ByteBuffer.allocate(0));
+    }
+
+    /** Milliseconds to the relay and back, as last measured; -1 while not known. */
+    public static int pingMs() {
+        return status == Status.ONLINE ? pingMs : -1;
+    }
+
     /** The relay passes moves of games between two players; one not yet updated does not. */
     public static boolean games() {
         return status == Status.ONLINE && games;
@@ -109,6 +138,17 @@ public final class Relay {
 
     static void onFeed(boolean has) {
         feed = has;
+    }
+
+    private static boolean more;
+
+    /** The relay keeps comments, videos, stories, radios, debts and health; one not yet updated does not. */
+    public static boolean more() {
+        return status == Status.ONLINE && more;
+    }
+
+    static void onMore(boolean has) {
+        more = has;
     }
 
     private static boolean market;
@@ -206,6 +246,17 @@ public final class Relay {
                 byte[] whole = binary.toByteArray();
                 binary.reset();
                 if (ws == socket) CallMedia.receive(whole);
+            }
+            ws.request(1);
+            return null;
+        }
+
+        @Override
+        public CompletionStage<?> onPong(WebSocket ws, java.nio.ByteBuffer message) {
+            long asked = pingAt;
+            if (asked != 0) {
+                pingMs = (int) ((System.nanoTime() - asked) / 1_000_000);
+                pingAt = 0;
             }
             ws.request(1);
             return null;

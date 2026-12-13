@@ -29,7 +29,7 @@ import java.util.regex.Pattern;
  * beside the history.
  */
 public class WalletApp extends App {
-    private static final float SEND_Y = 150, LIST_Y = 188, ROW = 34, OPEN_Y = 170;
+    private static final float SEND_Y = 164, LIST_Y = 202, ROW = 34, OPEN_Y = 170;
     private static final int GREEN = 0xFF29B34A, RED = 0xFFFF3B30, ORANGE = 0xFFFF9500;
     private static final Pattern NICK = Pattern.compile("[A-Za-z0-9_]{1,16}");
     private static final Pattern AMOUNT = Pattern.compile("[0-9]{1,9}([.,][0-9]{1,2})?");
@@ -124,7 +124,7 @@ public class WalletApp extends App {
     private void renderHistory(GuiGraphicsExtractor g, double mx, double my, boolean broad) {
         int w = Phone.W;
         Ui.largeTitle(g, title(), Ui.LABEL);
-        Draw.roundRect(g, 12, 62, w - 24, 48, 11, Ui.CELL);
+        Draw.roundRect(g, 12, 62, w - 24, 48, Ui.RADIUS, Ui.CELL);
         sums(g, 69, tr("uphone.wallet.today"), Wallet.today());
         Draw.rect(g, 22, 86, w - 34, 0.5f, Ui.SEPARATOR);
         sums(g, 93, tr("uphone.wallet.all"), Wallet.allTime());
@@ -140,8 +140,8 @@ public class WalletApp extends App {
         scroll = Math.min(scroll, Math.max(0, list.size() * ROW - (Phone.H - 14 - top)));
         Wallet.Entry pointed = null;
         float pointedY = 0;
-        g.enableScissor(0, (int) top, w, Phone.H - 14);
-        Draw.roundRect(g, 12, top - scroll, w - 24, list.size() * ROW, 11, Ui.CELL);
+        Draw.clip(g, 0, (int) top, w, Phone.H - 14);
+        Draw.roundRect(g, 12, top - scroll, w - 24, list.size() * ROW, Ui.RADIUS, Ui.CELL);
         for (int i = 0; i < list.size(); i++) {
             float y = top + i * ROW - scroll;
             if (y < top - ROW || y > Phone.H) continue;
@@ -192,11 +192,11 @@ public class WalletApp extends App {
         if (y + h > Phone.H - 14) y = Math.max(Phone.STATUS + 2, rowY - h - 2);
         g.nextStratum(); // over the list's pictures and words
         for (int i = 3; i >= 1; i--) Draw.roundRect(g, 12 - i, y - i + 2, w - 24 + i * 2, h + i * 2, 11 + i, 0x16000000);
-        Draw.roundRect(g, 12, y, w - 24, h, 11, Ui.CELL);
+        Draw.roundRect(g, 12, y, w - 24, h, Ui.RADIUS, Ui.CELL);
         float ty = y + 9;
         for (Line l : lines) {
             ty += l.gap;
-            g.text(Draw.font(), l.text, 22, Math.round(ty), l.color, false);
+            g.text(Draw.font(), l.text, 22, Math.round(ty), Draw.ink(l.color), false);
             ty += 10;
         }
     }
@@ -238,7 +238,7 @@ public class WalletApp extends App {
     }
 
     private static void field(GuiGraphicsExtractor g, TextField field, float y) {
-        Draw.roundRect(g, 14, y, Phone.W - 28, 24, 9, Ui.CELL);
+        Draw.roundRect(g, 14, y, Phone.W - 28, 24, Ui.RADIUS, Ui.CELL);
         field.render(g, 24, y + 8, Phone.W - 48, Ui.LABEL, 0xFF9A9AA0);
     }
 
@@ -251,7 +251,7 @@ public class WalletApp extends App {
 
     private static void wrapped(GuiGraphicsExtractor g, String text, int x, int y, int width, int color) {
         for (var line : Draw.font().split(FormattedText.of(text), width)) {
-            g.text(Draw.font(), line, x, y, color, false);
+            g.text(Draw.font(), line, x, y, Draw.ink(color), false);
             y += 10;
         }
     }

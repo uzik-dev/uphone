@@ -4,6 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.vlads.uphone.PhoneConfig;
+import dev.vlads.uphone.ui.PhoneStyle;
+import dev.vlads.uphone.ui.Stickers;
 import dev.vlads.uphone.apps.Apps;
 import dev.vlads.uphone.ui.Banner;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
@@ -23,9 +25,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Cases, charms and phone numbers sold for the game money of NeftGames. The buyer confirms a /pay to the seller; the
+ * Cases, charms, headphones, stickers and phone numbers sold for the game money of NeftGames. The buyer confirms a /pay to the seller; the
  * seller's mod reads the server's line about the money and tells the relay, which unlocks the item. An item is "c"
- * (case) or "h" (charm) and its number in {@code PhoneStyle}, or "n" and the digits of a phone number for sale
+ * (case) or "h" (charm) and its number in {@code PhoneStyle}, "e" and a number in {@code ui.Buds}, "s" and a sticker's
+ * number, or "n" and the digits of a phone number for sale
  * ({@link Numbers}). "m" and digits is another player's number: that money goes to its owner, whose mod
  * reports it the same way. The seller also changes prices, takes cases out of the shop, makes numbers to sell and
  * approves players' own cases ({@link Personal}). Game thread.
@@ -36,12 +39,19 @@ public final class Shop {
     private static final String SERVER = "neft.games";
     /** A case with a picture approved for one player; its price is theirs. */
     public static final String PERSONAL = "c23";
+    /** The same for a charm. */
+    public static final String CUSTOM_CHARM = "h22";
+    /** A sticker with the buyer's own picture: priced when the seller approves it. */
+    public static final String CUSTOM_STICKER = "s99";
     private static final int MAX_PRICE = 1_000_000;
 
-    /** A purchase that is waiting for the seller to see the money; {@code price} is 0 while the relay has not said. */
-    public record Order(String nick, String item, int price) {
+    /**
+     * A purchase that is waiting for the seller to see the money; {@code price} is 0 while the relay has not said.
+     * {@code away} is one asked for from another server: nothing is paid, the seller hands it over or not.
+     */
+    public record Order(String nick, String item, int price, boolean away) {
         public Order(String nick, String item) {
-            this(nick, item, 0);
+            this(nick, item, 0, false);
         }
     }
 
@@ -52,7 +62,7 @@ public final class Shop {
     private static final String MONEY = "(?m)^[\\s◆•\\-]*(?:Игрок )?([A-Za-z0-9_]{1,16}) отправила? вам "
             + "([0-9][0-9 \\u00a0.,]*) нефт[а-яё]*\\.?";
     private static final Pattern PAID = Pattern.compile(MONEY
-            + " *Сообщение: *uphone ([chp][0-9]{1,2}|[nm][0-9]{1,15})\\s*$");
+            + " *Сообщение: *uphone ([chpes][0-9]{1,2}|[nm][0-9]{1,15})\\s*$");
     /** The same line with any message or none, for the {@link Wallet}. */
     static final Pattern RECEIVED = Pattern.compile(MONEY + "(?: *Сообщение: *([^\\n]*?))?\\s*$");
     /** A cool number as it was paid for before numbers grew to eight digits: the relay takes it for the longer one. */
@@ -67,6 +77,8 @@ public final class Shop {
     /** Numbers the seller made, on top of the nine of one digit. */
     private static final Set<String> EXTRA = new HashSet<>();
     private static final List<Order> ORDERS = new ArrayList<>();
+    /** The relay takes orders without money: the seller's phone can tell them from paid ones. */
+    private static boolean takesRequests;
     /** When the money for an item was last sent: a double click must not pay twice. */
     private static final Map<String, Long> SENT = new HashMap<>();
     private static final long AGAIN_MS = 15_000;
@@ -86,6 +98,14 @@ public final class Shop {
         BUILT_IN.put("p5", 1500);
         BUILT_IN.put("p6", 1000);
         for (int i = 3; i <= 14; i++) BUILT_IN.put("h" + i, 150);
+        for (int i : new int[]{15, 16, 17, 20, 21}) BUILT_IN.put("h" + i, 200); // New Year ones, halves of a heart
+        for (int i : new int[]{18, 19}) BUILT_IN.put("h" + i, 300); // the rare ones
+        BUILT_IN.put("e2", 250); // headphones: e1, the wired pair, is free
+        BUILT_IN.put("e6", 150);
+        BUILT_IN.put("e3", 500);
+        BUILT_IN.put("e4", 250);
+        BUILT_IN.put("e5", 200);
+        for (int i = 1; i <= Stickers.COUNT; i++) BUILT_IN.put("s" + i, 50); // stickers
         for (int i = 1; i <= 9; i++) BUILT_IN.put("n" + String.valueOf(i).repeat(Numbers.DIGITS), 750);
         PRICES.putAll(BUILT_IN);
     }
@@ -96,7 +116,8 @@ public final class Shop {
     public static void init() {
         Messenger.HANDLERS.put("owned", Shop::owned);
         Messenger.HANDLERS.put("shop", Shop::readShop);
-        Messenger.HANDLERS.put("shop_error", m -> Banner.notify(Apps.SETTINGS, I18n.get("uphone.admin.title"),
+        Messenger.HANDLERS.put("shop_error", m -> Banner.notify(Apps.SETTINGS,
+                I18n.get(seller() ? "uphone.admin.title" : "uphone.shop.title"),
                 I18n.get("uphone.admin.error." + m.get("code").getAsString())));
         Personal.init();
         Messenger.HANDLERS.put("orders", m -> readOrders(m.getAsJsonArray("orders")));
@@ -154,8 +175,12 @@ public final class Shop {
     }
 
     public static boolean locked(String item) {
-        // Nothing to wear until a picture is approved, not even for the seller.
-        if (item.equals(PERSONAL) && !Personal.approved()) return true;
+        // Nothing to wear until a picture is approved, not even for the seller; then only what the relay unlocked,
+        // whether or not it lists a price (a free approval is unlocked at once).
+        if (item.equals(PERSONAL) && !Personal.CASE.approved()) return true;
+        if (item.equals(CUSTOM_CHARM)) return !Personal.CHARM.approved() || !seller() && !PhoneConfig.get().owned.contains(item);
+        if (item.equals(CUSTOM_STICKER)) return !Personal.STICKER.approved() || !seller() && !PhoneConfig.get().owned.contains(item);
+        for (PhoneStyle.Case c : PhoneStyle.Case.values()) if (c.ownerOnly() && item.equals("c" + c.ordinal())) return !seller();
         if (price(item) <= 0) return false;
         // A number is one player's: even the seller has only their own.
         if (number(item)) return !item.substring(1).equals(Numbers.mine());
@@ -212,12 +237,31 @@ public final class Shop {
 
     /** Money for it means something: it has a price, or it is somebody's own case with a price of its own. */
     private static boolean known(String item) {
-        return item.equals(PERSONAL) || price(item) > 0 || OLD_COOL.matcher(item).matches();
+        return item.equals(PERSONAL) || item.equals(CUSTOM_CHARM) || item.equals(CUSTOM_STICKER) || price(item) > 0 || OLD_COOL.matcher(item).matches();
     }
 
     public static boolean ordered(String item) {
         if (market(item)) return SENT.containsKey(item); // the relay keeps no order of these
-        return ORDERS.stream().anyMatch(o -> o.item().equals(item) && o.nick().equalsIgnoreCase(nick()));
+        // Where money can be sent only an order with money counts as sent, elsewhere only a request.
+        return ORDERS.stream().anyMatch(o -> o.item().equals(item) && o.nick().equalsIgnoreCase(nick())
+                && o.away() != onShopServer());
+    }
+
+    /** On another server, where no money can reach the seller, things are only asked for. */
+    public static boolean requests() {
+        return takesRequests && !onShopServer();
+    }
+
+    /** The player pressed "order" on another server. */
+    public static boolean request(String item) {
+        if (!requests() || number(item) || !locked(item) || !sold(item) || price(item) <= 0 || GONE.contains(item)
+                || ordered(item) || Relay.status() != Relay.Status.ONLINE) return false;
+        JsonObject o = Relay.json("buy");
+        o.addProperty("item", item);
+        o.addProperty("away", true);
+        if (!Relay.send(o)) return false;
+        ORDERS.add(new Order(nick(), item, 0, true));
+        return true;
     }
 
     /** The command that pays for an item, without the slash. */
@@ -330,6 +374,7 @@ public final class Shop {
     /** Logged in. */
     static void welcome(JsonObject m) {
         asked = "";
+        takesRequests = m.has("requests") && m.get("requests").getAsBoolean();
         if (!m.has("shop")) return; // an older relay
         readShop(m);
         keep(m.getAsJsonArray("owned"));
@@ -369,11 +414,17 @@ public final class Shop {
     }
 
     private static void readOrders(JsonArray orders) {
+        List<Order> before = List.copyOf(ORDERS);
         ORDERS.clear();
         for (JsonElement e : orders) {
             JsonObject o = e.getAsJsonObject();
             int price = o.has("price") && !o.get("price").isJsonNull() ? o.get("price").getAsInt() : 0;
-            ORDERS.add(new Order(o.get("nick").getAsString(), o.get("item").getAsString(), price));
+            boolean away = o.has("away") && !o.get("away").isJsonNull() && o.get("away").getAsInt() == 1;
+            ORDERS.add(new Order(o.get("nick").getAsString(), o.get("item").getAsString(), price, away));
         }
+        // Nobody pays for these in chat, so the seller would not notice one otherwise.
+        if (!seller()) return;
+        ORDERS.stream().filter(o -> o.away() && !before.contains(o)).reduce((a, b) -> b).ifPresent(o ->
+                Banner.notify(Apps.SETTINGS, I18n.get("uphone.admin.title"), I18n.get("uphone.shop.new_request", o.nick())));
     }
 }

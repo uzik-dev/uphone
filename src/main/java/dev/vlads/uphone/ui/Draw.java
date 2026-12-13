@@ -9,6 +9,7 @@ import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
 import org.joml.Matrix3x2fStack;
+import org.joml.Vector2f;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -20,6 +21,42 @@ import java.util.Map;
 public final class Draw {
     /** Real pixels per current unit. The phone screen sets it every frame. */
     public static float k = 1;
+    /** Set while something light by itself is drawn and the phone's theme is dark: pale fills and dark text swap. */
+    public static boolean night;
+
+    private static boolean colourful(int argb) {
+        int r = argb >>> 16 & 0xFF, g = argb >>> 8 & 0xFF, b = argb & 0xFF;
+        return Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b)) > 48;
+    }
+
+    private static int light(int argb) {
+        return ((argb >>> 16 & 0xFF) + (argb >>> 8 & 0xFF) + (argb & 0xFF)) / 3;
+    }
+
+    private static int grey(int argb, int to) {
+        return argb & 0xFF000000 | to * 0x010101;
+    }
+
+    /** The colour of a text in the theme. */
+    public static int ink(int argb) {
+        return !night || colourful(argb) || light(argb) > 100 ? argb : grey(argb, 255 - light(argb));
+    }
+
+    /** The colour of a whole screen's background in the theme. */
+    public static int paper(int argb) {
+        return dimmed(argb, 100, 100, 0);
+    }
+
+    /** The colour of a shape in the theme: cards and lines turn dark, small black signs turn light. */
+    private static int dimmed(int argb, float w, float h, float radius) {
+        if (!night || colourful(argb)) return argb;
+        int l = light(argb);
+        float thin = Math.min(w, h);
+        if (thin <= 1.5f) return l >= 150 ? grey(argb, 0x3A) : argb; // separators
+        boolean dot = Math.abs(w - h) < 0.5f && radius >= w / 2 - 0.5f && w < 30; // the knob of a switch stays
+        if (thin >= 14 && !dot) return l >= 248 ? grey(argb, 0x2C) : l >= 236 ? grey(argb, 0x12) : l >= 190 ? grey(argb, 0x3A) : argb;
+        return thin < 14 && l <= 70 ? grey(argb, 255 - l) : argb;
+    }
 
     private Draw() {
     }
@@ -30,6 +67,42 @@ public final class Draw {
 
     public static Font font() {
         return Minecraft.getInstance().font;
+    }
+
+    /**
+     * A scissor box from (x0, y0) to (x1, y1) in the current units. The game's own enableScissor floors both the
+     * corner and the size to whole GUI pixels, which cuts up to two of them off the right and bottom edges.
+     */
+    public static void clip(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1) {
+        clip(g, x0, y0, x1, y1, false);
+    }
+
+    /** The same, never smaller than asked: whatever spills over is painted out by {@link #cornerMask}. */
+    public static void clipOut(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1) {
+        clip(g, x0, y0, x1, y1, true);
+    }
+
+    private static void clip(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, boolean outward) {
+        Matrix3x2fStack pose = g.pose();
+        Vector2f a = pose.transformPosition(x0, y0, new Vector2f()), b = pose.transformPosition(x1, y1, new Vector2f());
+        float e = 0.001f; // a hair, so that a whole number is not pushed to the next one
+        int left = outward ? (int) Math.floor(a.x + e) : Math.round(a.x), top = outward ? (int) Math.floor(a.y + e) : Math.round(a.y);
+        int right = outward ? (int) Math.ceil(b.x - e) : Math.round(b.x), bottom = outward ? (int) Math.ceil(b.y - e) : Math.round(b.y);
+        pose.pushMatrix();
+        pose.identity();
+        g.enableScissor(left, top, right, bottom);
+        pose.popMatrix();
+    }
+
+    /**
+     * Moves the current origin onto a whole screen pixel. Shapes are drawn in whole pixels from it and pictures at
+     * their exact place, so from a fraction of a pixel a line of the picture shows past the rounded corners.
+     */
+    public static void snap(GuiGraphicsExtractor g) {
+        Matrix3x2fStack pose = g.pose();
+        float s = Minecraft.getInstance().getWindow().getGuiScale();
+        pose.m20 = Math.round(pose.m20 * s) / s;
+        pose.m21 = Math.round(pose.m21 * s) / s;
     }
 
     public static void rect(GuiGraphicsExtractor g, float x, float y, float w, float h, int argb) {
@@ -55,7 +128,7 @@ public final class Draw {
      */
     public static void roundRect(GuiGraphicsExtractor g, float x, float y, float w, float h, float radius, int argb) {
         if (w <= 0 || h <= 0 || (argb >>> 24) == 0) return;
-        argb = safe(argb);
+        argb = safe(dimmed(argb, w, h, radius));
         Matrix3x2fStack pose = g.pose();
         pose.pushMatrix();
         pose.scale(1 / k, 1 / k);
@@ -120,6 +193,11 @@ public final class Draw {
      */
     public static void cornerMask(GuiGraphicsExtractor g, float x, float y, float w, float h, float radius, int argb, float[] body) {
         argb = safe(argb);
+        // How far past the box an outward clip can reach: one GUI pixel, in screen pixels.
+        int bleed = body == null ? 0 : Minecraft.getInstance().getWindow().getGuiScale();
+        // The mask's thin rows have no size in whole GUI pixels, which the game sorts by: without a new stratum
+        // some of them end up under the picture they should cover.
+        if (body != null) g.nextStratum();
         Matrix3x2fStack pose = g.pose();
         pose.pushMatrix();
         pose.scale(1 / k, 1 / k);
@@ -132,6 +210,21 @@ public final class Draw {
             if (n > 0) corners(g, x0, y0, x1, y1, n, true, argb);
             ri = 0;
         }
+        if (body != null) {
+            // The straight stretches outside the box: above, below, left and right.
+            for (int i = 1; i <= bleed; i++) {
+                for (int yy : new int[]{y0 - i, y1 - 1 + i}) {
+                    float bi = bodyInset(body, yy);
+                    fillSpan(g, Math.max(x0 - bleed, Math.round(body[0] * k + bi)),
+                            Math.min(x1 + bleed, Math.round((body[0] + body[2]) * k - bi)), yy, argb);
+                }
+            }
+            int from = y0 + ri, to = y1 - ri;
+            if (from < to) {
+                g.fill(Math.max(x0 - bleed, Math.round(body[0] * k)), from, x0, to, argb);
+                g.fill(x1, from, Math.min(x1 + bleed, Math.round((body[0] + body[2]) * k)), to, argb);
+            }
+        }
         for (int i = 0; i < ri; i++) {
             float dy = r - (i + 0.5f);
             float inset = r - (float) Math.sqrt(Math.max(0, r * r - dy * dy));
@@ -139,11 +232,15 @@ public final class Draw {
             float cover = inset - full; // share of the edge pixel outside the shape
             for (int side = 0; side < 2; side++) {
                 int yy = side == 0 ? y0 + i : y1 - 1 - i;
-                int lo = x0, hi = x1;
+                int lo = x0 - bleed, hi = x1 + bleed;
                 if (body != null) {
                     float bi = bodyInset(body, yy);
                     lo = Math.max(lo, Math.round(body[0] * k + bi));
                     hi = Math.min(hi, Math.round((body[0] + body[2]) * k - bi));
+                }
+                if (body == null) {
+                    lo = x0;
+                    hi = x1;
                 }
                 fillSpan(g, lo, Math.min(x0 + full, hi), yy, argb);
                 fillSpan(g, Math.max(x1 - full, lo), hi, yy, argb);
@@ -199,7 +296,7 @@ public final class Draw {
     }
 
     public static void text(GuiGraphicsExtractor g, String s, float x, float y, int argb) {
-        g.text(font(), s, Math.round(x), Math.round(y), argb, false);
+        g.text(font(), s, Math.round(x), Math.round(y), ink(argb), false);
     }
 
     public static void text(GuiGraphicsExtractor g, String s, float x, float y, float scale, int argb) {
@@ -207,7 +304,7 @@ public final class Draw {
         pose.pushMatrix();
         pose.translate(x, y);
         pose.scale(scale, scale);
-        g.text(font(), s, 0, 0, argb, false);
+        g.text(font(), s, 0, 0, ink(argb), false);
         pose.popMatrix();
     }
 

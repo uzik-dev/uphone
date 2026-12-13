@@ -18,6 +18,8 @@ public final class PhoneConfig {
     public int wallpaper = 0;
     /** A picture of the player's own from config/uphone/wallpapers; empty: the built-in wallpaper above. */
     public String customWallpaper = "";
+    /** The picture the photos widget shows, by file name; empty: the newest one. */
+    public String widgetPhoto = "";
     /** The same for the lock screen. -1: not chosen yet, it starts as a copy of the home screen's. */
     public int lockWallpaper = -1;
     public String lockCustomWallpaper = "";
@@ -66,6 +68,22 @@ public final class PhoneConfig {
     public boolean combatQuiet = true;
     /** Whether the phone warns that an item in a hand or a piece of armour is about to break. */
     public boolean breakWarning = true;
+    /** In calls the microphone is heard only while its key is held. */
+    public boolean pushToTalk;
+    /** Whether a fall with the phone out can crack its screen. */
+    public boolean cracks = true;
+    /** How cracked the screen is: 0 whole, up to 3. */
+    public int cracked;
+    /** When the free repair is done, 0 for none under way; since when a paid one is awaited. */
+    public long repairAt, paidRepairSince;
+    /** Blocks walked, blocks mined and deaths by day, for the Health app. */
+    public java.util.Map<String, int[]> fitness = new java.util.HashMap<>();
+    /** Whether friends see this week's numbers. */
+    public boolean shareHealth;
+    /** The voice goes into videos. */
+    public boolean videoMic = true;
+    /** Players of the same server see the home screen and wallpaper on the phone in the hand. */
+    public boolean shareScreen = true;
     /** The tones of calls and of messages, as {@code audio.Ringtones} names them; empty is the first built-in one. */
     public String callTone = "", messageTone = "";
     /** Whether the battery runs down; off, the phone is always full. */
@@ -73,18 +91,34 @@ public final class PhoneConfig {
     /** The charge in percent, and whether it ran out and has not had enough since to switch on again. */
     public float charge = 100;
     public boolean flat;
-    /** A smart watch on screen while the phone is put away. */
+    /** A smart watch to look at while the phone is put away. */
     public boolean watch = true;
+    /** The watch is on screen now: taken out with its key and put away with it. */
+    public boolean watchOut;
+    /** The headphones are on the head: music is for this player alone. Off, it plays from the phone's speaker. */
+    public boolean headphones;
     /** Make of the phone: an index into {@code PhoneModel.values()}. A new phone is a Slate. */
     public int model = 3;
     /** Body colour: an index into {@code PhoneModel.COLORS}. */
     public int color = 0;
     /** Case and keychain charm: indexes into {@code PhoneStyle.Case} and {@code PhoneStyle.Charm}; 0 is none. */
     public int phoneCase, charm;
+    /** Where the charm's ring is, as {@code ui.Dangle.Spot} numbers them. */
+    public int charmSpot;
+    /** The player a half of the heart is paired with; empty: nobody. */
+    public String pairNick = "";
+    /** The hidden mode: off the friends' maps, and the Stashes app is there. */
+    public boolean darknet;
+    /** Public stashes this player has put out of sight. */
+    public java.util.Set<Integer> hiddenStashes = new java.util.HashSet<>();
+    /** Headphones: an index into {@code ui.Buds}; 0 is none. Everyone has the first pair. */
+    public int buds = 1;
+    /** Stickers on the back, as {@code ui.Stickers} writes them. */
+    public java.util.List<Integer> stickers = new java.util.ArrayList<>();
     /** Seconds in the pocket after which the phone locks; 0 locks it at once. */
     public int autoLock = 60;
     /** Percent: voices in calls, own music, ringtone and notifications, other players' music; the microphone's gain. */
-    public int callVolume = 100, musicVolume = 100, ringVolume = 100, othersVolume = 70, micGain = 100, webVolume = 100;
+    public int phoneVolume = 100, callVolume = 100, musicVolume = 100, ringVolume = 100, othersVolume = 70, micGain = 100, webVolume = 100;
     public java.util.Map<String, Integer> best = new java.util.HashMap<>(); // the games' records, by app id
     /** Sound devices by the name Java gives them; empty is the system's own. */
     public String micDevice = "", speakerDevice = "";
@@ -96,6 +130,49 @@ public final class PhoneConfig {
     public java.util.List<String> paid = new java.util.ArrayList<>();
     /** Friends who see where this player is, in the Maps app. Empty: nobody. */
     public java.util.List<String> shareWith = new java.util.ArrayList<>();
+    /** Apps downloaded from the store, by id. The ones every phone has are not listed. */
+    public java.util.Set<String> installed = new java.util.HashSet<>();
+    /** The apps with data from before the store have been installed, once. */
+    public boolean dataAppsKept;
+    /** A place on the home screen: an app, a folder of apps, or a widget. */
+    public static final class Slot {
+        public String app = "";
+        public String name = "";
+        public java.util.List<String> apps;
+        /** The app a widget shows, and whether it takes a whole row; null for an icon or a folder. */
+        public String widget;
+        public boolean wide;
+        /** Where it was put: the home page and the square on it, row by row; -1 until it has a place. */
+        public int page = -1, at = -1;
+    }
+
+    public java.util.List<Slot> home = new java.util.ArrayList<>();
+    /** Screen brightness in percent. */
+    public int brightness = 100;
+    /** Do not disturb: no banners and no sounds, alarms aside. */
+    public boolean dnd;
+    /** Flight mode: the phone is off the network. */
+    public boolean airplane;
+    /** The phone's own dark look, whatever the world's is. */
+    public boolean darkTheme;
+    /** The phone's size on screen and the size of text in chats and notes, in percent. */
+    public int uiScale = 100, textScale = 100;
+    /** Whether a notification shakes the phone. */
+    public boolean vibration = true;
+    /** Animations and the solid arm go while the game runs slowly. */
+    public boolean lowFpsSaver = true;
+    /** The light the torch gives, 1 to 15. */
+    public int torchLevel = 13;
+    /** A declined call is answered with "I'm in the game, I'll call back". */
+    public boolean autoReply = true;
+    /** The equaliser of the player's own music: the low, middle and high bands, -12 to 12 dB. */
+    public int eqLow, eqMid, eqHigh;
+    /** A video for the feed: how finely it is compressed and how large, 0 low or small to 2. */
+    public int clipQuality = 1, clipSize = 1;
+    /** Keep the solid phone while a shader pack runs. Off: shaders may draw it wrongly, or not at all. */
+    public boolean shaderPhone;
+    /** The spot the arrow over the game leads to, or null. */
+    public dev.vlads.uphone.ui.Waypoint.Target waypoint;
     /** Address of the UPhone relay. Empty means messages are off. */
     public String server = DEFAULT_SERVER;
     /** This phone's secret: the relay ties the nick to it on first login. Never shown or sent anywhere else. */
@@ -143,8 +220,25 @@ public final class PhoneConfig {
                     c.wallpaper = Math.floorMod(c.wallpaper, WALLPAPERS.length);
                     if (!(c.charge >= 0 && c.charge <= 100)) c.charge = 100;
                     if (c.server == null || c.server.isBlank()) c.server = DEFAULT_SERVER;
+                    if (c.stickers == null) c.stickers = new java.util.ArrayList<>();
+                    if (c.pairNick == null) c.pairNick = "";
+                    if (c.hiddenStashes == null) c.hiddenStashes = new java.util.HashSet<>();
                     if (c.shareWith == null) c.shareWith = new java.util.ArrayList<>();
+                    if (c.installed == null) c.installed = new java.util.HashSet<>();
+                    if (c.home == null) c.home = new java.util.ArrayList<>();
+                    c.home.removeIf(h -> h == null || h.app == null || h.name == null);
+                    c.brightness = Math.max(30, Math.min(100, c.brightness));
+                    c.uiScale = Math.max(80, Math.min(150, c.uiScale));
+                    c.textScale = Math.max(100, Math.min(150, c.textScale));
+                    c.torchLevel = Math.max(1, Math.min(15, c.torchLevel));
+                    c.eqLow = Math.max(-12, Math.min(12, c.eqLow));
+                    c.eqMid = Math.max(-12, Math.min(12, c.eqMid));
+                    c.eqHigh = Math.max(-12, Math.min(12, c.eqHigh));
+                    c.clipQuality = Math.max(0, Math.min(2, c.clipQuality));
+                    c.clipSize = Math.max(0, Math.min(2, c.clipSize));
+                    if (c.waypoint != null && (c.waypoint.server == null || c.waypoint.dim == null || c.waypoint.name == null)) c.waypoint = null;
                     if (c.customWallpaper == null) c.customWallpaper = "";
+                    if (c.widgetPhoto == null) c.widgetPhoto = "";
                     if (c.lockCustomWallpaper == null) c.lockCustomWallpaper = "";
                     if (c.callTone == null) c.callTone = "";
                     if (c.messageTone == null) c.messageTone = "";

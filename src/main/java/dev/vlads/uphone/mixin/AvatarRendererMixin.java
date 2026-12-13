@@ -28,14 +28,25 @@ public class AvatarRendererMixin {
     private void uphone$holdPhone(Avatar entity, AvatarRenderState state, float partialTick, CallbackInfo ci) {
         dev.vlads.uphone.ui.EarState ear = (dev.vlads.uphone.ui.EarState) state;
         ear.uphone$setEar(0); // render states are used again
+        ear.uphone$setBuds(0);
         if (!(entity instanceof Player player)) return;
         Minecraft mc = Minecraft.getInstance();
+        if (!state.isInvisible && !state.isSpectator) { // headphones are worn with the phone put away too
+            ear.uphone$setBuds(player == mc.player ? dev.vlads.uphone.ui.Buds.worn().ordinal()
+                    : Messenger.kit(player.getGameProfile().name()).buds());
+        }
         int look = player == mc.player
-                ? (Phone.INSTANCE.outAmount() > 0.5f ? Phone.INSTANCE.looks() : -1)
+                ? (dev.vlads.uphone.ui.Selfie.holds(player) ? Phone.INSTANCE.looks() : -1)
                 : Messenger.phoneLook(player.getGameProfile().name());
         if (look < 0 || mc.level == null) return;
-        int style = player == mc.player ? PhoneStyle.own().code() : Messenger.phoneStyle(player.getGameProfile().name());
+        String owner = player == mc.player ? "" : player.getGameProfile().name();
+        PhoneStyle style = player == mc.player ? PhoneStyle.own()
+                : PhoneStyle.of(Messenger.phoneStyle(owner), owner).with(Messenger.kit(owner).stickers())
+                .at(dev.vlads.uphone.ui.Dangle.Spot.of(Messenger.kit(owner).spot()));
+        String screen = player.getGameProfile().name(); // whose home screen it shows, one's own too
         boolean selfie = dev.vlads.uphone.ui.Selfie.of(player);
+        boolean shut = player == mc.player ? Phone.INSTANCE.folded() : look >= 400;
+        int cracked = player == mc.player ? dev.vlads.uphone.ui.Cracks.level() : Messenger.kit(owner).cracked();
         // The off hand; for a selfie the right one, which is on the left of the picture.
         boolean left = !selfie && player.getMainArm() == HumanoidArm.RIGHT;
         var item = left ? state.leftHandItemState : state.rightHandItemState;
@@ -45,12 +56,11 @@ public class AvatarRendererMixin {
                 && !player.isSleeping() && !state.isSpectator && !state.isInvisible) {
             ear.uphone$setEar(left ? 1 : -1);
             mc.getItemModelResolver().updateForLiving(ear.uphone$phone(),
-                    PhoneItems.stack(look % 100, style, "", player == mc.player ? "" : player.getGameProfile().name()),
+                    PhoneItems.stack(look % 100, style, "", owner, shut, cracked, screen),
                     ItemDisplayContext.NONE, player);
             return;
         }
-        ItemStack stack = PhoneItems.stack(look % 100, style, selfie ? "side_" : "up_",
-                player == mc.player ? "" : player.getGameProfile().name());
+        ItemStack stack = PhoneItems.stack(look % 100, style, selfie ? "side_" : "up_", owner, shut, cracked, screen);
         // One's own selfie is seen by the phone itself, so it is not in the picture; others see it in the hand.
         if (!(selfie && player == mc.player)) {
             mc.getItemModelResolver().updateForLiving(item, stack,

@@ -25,6 +25,12 @@ public abstract class App {
         return I18n.get("app.uphone." + id);
     }
 
+    /** The name under the icon: a long one has a shorter form there. */
+    public String label() {
+        String key = "app.uphone." + id + ".short";
+        return net.minecraft.locale.Language.getInstance().has(key) ? I18n.get(key) : title();
+    }
+
     public Identifier icon() {
         if (Phone.INSTANCE.model().android()) {
             Identifier round = UPhone.id("textures/gui/icons/android/" + id + ".png");
@@ -51,6 +57,11 @@ public abstract class App {
         return 0xFFFFFFFF;
     }
 
+    /** True when the app draws right to the bottom edge, under the home bar. */
+    public boolean edgeToEdge() {
+        return false;
+    }
+
     /** Opens over the home screen, which stays in sight around it, rather than in place of it. */
     public boolean overlay() {
         return false;
@@ -74,6 +85,10 @@ public abstract class App {
 
     /** The cursor left the phone: drop the keyboard focus so the player can walk again. */
     public void unfocus() {
+    }
+
+    /** The player removed the app from the phone: whatever it keeps running stops. */
+    public void removed() {
     }
 
     /** True while a text field has the keyboard, so movement keys must not move the player. */

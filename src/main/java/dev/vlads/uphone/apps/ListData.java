@@ -22,7 +22,7 @@ import java.util.UUID;
 final class ListData {
     static final int MAX_LISTS = 8, MAX_INVITES = 5, MAX_TEXT = 80, MAX_NAME = 40;
     /** Items a player can add up to; two who added apart may merge to more, but never past the second number. */
-    static final int MAX_LIVE = 60, MAX_MERGED = 120, MAX_ENTRIES = 240;
+    static final int MAX_LIVE = 400, MAX_MERGED = 480, MAX_ENTRIES = 640;
     /** A frame's data, and the same as it travels, quoted, inside the relay's JSON: both have a limit. */
     private static final int FRAME_DATA = 5500, FRAME_QUOTED = 6600;
     /**
@@ -35,10 +35,16 @@ final class ListData {
     static final class Item {
         /** Id, text, who ticked it, who changed it last. */
         String i = "", x = "", b = "", e = "";
+        /** Who is gathering it; the item to gather, by its id, when it came from a schematic. */
+        String k = "", m = "";
+        /** How many of that item. */
+        int n;
         /** Done, deleted. */
         boolean d, g;
         /** Time of the last change, time it was made. */
         long s, c;
+        /** Read from a phone that knows neither claims nor materials; never sent or kept. */
+        transient boolean bare;
     }
 
     static final class Shared {
@@ -100,10 +106,24 @@ final class ListData {
         stamp(list, it, me, now);
     }
 
+    /** "This one is mine", and taken back by the same hand. */
+    static void claim(Shared list, Item it, String me, long now) {
+        it.k = it.k.equalsIgnoreCase(me) ? "" : me;
+        stamp(list, it, me, now);
+    }
+
+    /** The same material, more of it. */
+    static void raise(Shared list, Item it, String text, int n, String me, long now) {
+        it.x = clean(text, MAX_TEXT);
+        it.n = n;
+        stamp(list, it, me, now);
+    }
+
     static void delete(Shared list, Item it, String me, long now) {
         it.g = true;
         it.d = false;
-        it.x = it.b = "";
+        it.x = it.b = it.k = it.m = "";
+        it.n = 0;
         stamp(list, it, me, now);
         prune(list);
     }
@@ -118,7 +138,12 @@ final class ListData {
         int by = a.b.compareTo(b.b);
         if (by != 0) return by > 0;
         int x = a.x.compareTo(b.x);
-        return x != 0 ? x > 0 : a.e.compareTo(b.e) > 0;
+        if (x != 0) return x > 0;
+        int last = a.e.compareTo(b.e);
+        if (last != 0) return last > 0;
+        // A copy that passed through an older phone has lost these: the fuller one stays.
+        int who = a.k.compareTo(b.k);
+        return who != 0 ? who > 0 : a.m.compareTo(b.m) > 0;
     }
 
     /** Takes in an item from another phone. True when the list changed. */
@@ -128,6 +153,12 @@ final class ListData {
         // One more live item, new or brought back from deletion: only while there is room.
         if (!in.g && (mine == null || mine.g) && list.items.values().stream().filter(it -> !it.g).count() >= MAX_MERGED) {
             return false;
+        }
+        // An older phone's tick comes without claim and material: they are not for it to wipe.
+        if (mine != null && in.bare && !in.g && in.x.equals(mine.x)) {
+            in.k = mine.k;
+            in.m = mine.m;
+            in.n = mine.n;
         }
         list.items.put(in.i, in);
         prune(list);
@@ -161,6 +192,13 @@ final class ListData {
             it.x = clean(o.get("x").getAsString(), MAX_TEXT);
             it.d = o.has("d") && o.get("d").getAsBoolean();
             it.b = it.d ? member(o, "b", members) : "";
+            it.bare = !o.has("k") && !o.has("m");
+            it.k = member(o, "k", members);
+            String m = o.has("m") ? o.get("m").getAsString() : "";
+            if (m.matches("[a-z0-9_.-]{1,32}:[a-z0-9_./-]{1,64}")) {
+                it.m = m;
+                it.n = Math.max(0, Math.min(1_000_000_000, o.has("n") ? o.get("n").getAsInt() : 0));
+            }
             return it.x.isEmpty() ? null : it;
         } catch (RuntimeException bad) {
             return null;

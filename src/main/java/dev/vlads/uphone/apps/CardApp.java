@@ -477,7 +477,7 @@ abstract class CardApp extends GameApp implements CardTable.Game {
             Draw.centered(g, text, Phone.W / 2f, 200, Draw.shrink(text, 1, Phone.W - 12), SOFT);
         }
         scroll = Math.min(scroll, Math.max(0, list.size() * ROW - (BOTTOM_Y - 14 - LIST_Y)));
-        g.enableScissor(0, (int) LIST_Y, Phone.W, (int) BOTTOM_Y - 14);
+        Draw.clip(g, 0, (int) LIST_Y, Phone.W, (int) BOTTOM_Y - 14);
         for (int i = 0; i < list.size(); i++) {
             float y = LIST_Y + i * ROW - scroll;
             if (y < LIST_Y - ROW || y > Phone.H) continue;

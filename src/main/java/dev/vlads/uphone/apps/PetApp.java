@@ -57,6 +57,11 @@ public class PetApp extends App {
         }
     }
 
+    /** A pet was adopted on this computer. */
+    boolean hasData() {
+        return pet().born > 0;
+    }
+
     @Override
     public void backgroundTick() {
         long now = System.currentTimeMillis();

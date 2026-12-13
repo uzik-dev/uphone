@@ -15,6 +15,12 @@ const MAX_NAME = 32;
 const HISTORY_PAGE = 50;
 const RATE_PER_10S = 30; // frames a connection may send in ten seconds
 const IDEAS_PER_DAY = 5;
+// Cases only the seller wears.
+const OWNER_ITEMS = new Set(["c24", "c25"]);
+// The darknet's stashes: how many one player may have out, how long they stay, how long a note is.
+const STASHES_PER_NICK = 10;
+const STASH_DAYS = 7;
+const MAX_STASH_NOTE = 80;
 const MAX_IDEA = 500;
 const MAX_SHARE = 50; // friends one position goes to
 const IDEA_STATUSES = ["new", "accepted", "done", "declined"];
@@ -43,6 +49,14 @@ PRICES[CUSTOM_CASE] = 500;
 for (let i = 7; i <= 14; i++) PRICES["h" + i] = 150;
 // Phones ("p" + model): UPhone 18, UPhone Duo, Samsuzh Flip; the first four models are free.
 Object.assign(PRICES, { p4: 750, p5: 1500, p6: 1000 });
+// Headphones ("e" + number; the wired pair, e1, is free), stickers for the back ("s" + number) and the later charms:
+// New Year's, rare ones and the two halves of a heart.
+Object.assign(PRICES, { e2: 250, e3: 500, e4: 250, e5: 200, e6: 150 });
+for (let i = 1; i <= 10; i++) PRICES["s" + i] = 50;
+for (const i of [15, 16, 17, 20, 21]) PRICES["h" + i] = 200;
+for (const i of [18, 19]) PRICES["h" + i] = 300;
+const SEASONAL = ["h15", "h16", "h17"]; // New Year's: on sale until the middle of January
+const SEASON_END = Date.UTC(2027, 0, 15);
 // Phone numbers: everyone gets a random one of eight digits, and the nine made of one digit are sold ("n" + number),
 // one owner each. The seller makes further ones of any length.
 const DIGITS = 8;
@@ -76,14 +90,27 @@ const TABLE_PER_10S = 150; // moves, signs of life and a whole list sent again
 const MAX_TABLE = 6_000; // characters of what one phone tells the others
 // The seller changes prices, takes cases out of the shop, makes numbers to sell and approves players' own cases.
 const PERSONAL = "c23"; // a case with a picture the seller approved for one player; nobody else is shown it
-const SHOP_ITEM = /^[chp]\d{1,2}$/;
-const FREE_ITEMS = ["c1", "c2", "h1", "h2"]; // not in PRICES, but the seller may price or remove them too
+const CUSTOM_CHARM = "h22"; // a charm with a picture the seller approved; unlike the case, everyone is shown it
+// The things a player can ask for with a picture of their own, each with a table of the same shape.
+const CUSTOM_STICKER = "s99"; // the same for a sticker on the back
+const CASE_ASKS = { kind: "case", table: "personal", item: PERSONAL, state: "personal", list: "asks" };
+const CHARM_ASKS = { kind: "charm", table: "personal_charm", item: CUSTOM_CHARM, state: "personalCharm", list: "charmAsks" };
+const STICKER_ASKS = { kind: "sticker", table: "personal_sticker", item: CUSTOM_STICKER, state: "personalSticker", list: "stickerAsks" };
+const ASKS = [CASE_ASKS, CHARM_ASKS, STICKER_ASKS];
+const asksOf = (item) => ASKS.find((a) => a.item === item) ?? null;
+const asksByKind = (kind) => ASKS.find((a) => a.kind === kind) ?? CASE_ASKS; // older phones name no kind
+// A sticker is its turn (in 5 degrees) * 1000000, its number * 10000 and where it is on the back.
+const STICKER_END = 72 * 1_000_000;
+const SHOP_ITEM = /^[chpes]\d{1,2}$/;
+const FREE_ITEMS = ["c1", "c2", "h1", "h2", "e1"]; // not in PRICES, but the seller may price or remove them too
 const listed = (item) => Object.hasOwn(PRICES, item) || FREE_ITEMS.includes(item);
 const MAX_PRICE = 1_000_000;
 const MAX_EXTRA_NUMBERS = 50;
 const MAX_ASKS = 40; // personal cases waiting for the seller
 const isPrice = (x) => Number.isInteger(x) && x >= 0 && x <= MAX_PRICE;
 const MAX_ORDERS = 300;
+const MAX_REQUESTS = 10; // orders without money one player may have waiting
+const MAX_OPEN_REQUESTS = 150; // and all players together: made-up nicks do not push real orders out
 const MAX_BLOCKS = 200;
 const MAX_ROOM = 8; // players in one group call
 const MAX_AVATAR = 40_000; // bytes of a profile picture
@@ -96,7 +123,29 @@ const FEED_PER_HOUR = 5; // posts of one player
 const FEED_ALL_PER_HOUR = 30; // posts of all players together, so that many names cannot push the others out
 const FEED_TEXT = 140;
 const FEED_PER_10S = 60; // its pages, likes and photos, counted apart so that scrolling holds up no message
-const FEED_TYPES = ["feed", "feed_post", "feed_like", "feed_delete"];
+const FEED_TYPES = ["feed", "feed_post", "feed_like", "feed_delete", "feed_comments", "feed_comment", "feed_comment_delete", "feed_part"];
+const COMMENT_TEXT = 140;
+const COMMENTS_PER_HOUR = 30; // of one player
+const COMMENTS_PER_POST = 100; // newest kept and shown
+// A video is a few seconds of pictures, sent in parts no bigger than a photo; only the newest ones are kept.
+const VIDEO_PARTS = 4;
+const VIDEOS_KEEP = 30;
+const VIDEOS_PER_HOUR = 2;
+const PARTS_PENDING = 40; // parts of videos waiting for their posts, of all players together; the oldest go first
+// Stories: a photo for a day, seen only by those its author chose.
+const STORY_TYPES = ["story_list", "story_post", "story_del", "story_see"];
+const STORY_MS = 86_400_000;
+const STORIES_PER_NICK = 10;
+const STORIES_ALL = 300; // of all players together, so that many names cannot fill the store; the oldest go first
+const AUDIENCE = 100; // friends a story or one's health numbers are shown to
+// A radio: its host's music and voice go to whoever tuned in, wherever they are.
+const RADIO_LISTENERS = 30;
+const RADIO_FRAMES_PER_10S = 800; // music and voice, 25 and about 25 a second
+// Debts: only written down, the relay holds no money.
+const DEBTS_PER_NICK = 30; // written by one player
+const DEBTS_PER_PAIR = 5; // of those, with one and the same other player
+const DEBT_NOTE = 60;
+const REMIND_EVERY_MS = 3_600_000;
 // The marketplace (frames "market..."): listings and auctions everyone sees, and reviews after a deal. The relay holds no
 // money and no items: the two settle in their chat. (Named "bazaar" here: MARKET_* are the numbers sold by owners.)
 const BAZAAR_PAGE = 10;
@@ -173,6 +222,11 @@ function dmId(a, b) {
   return "d:" + [a.toLowerCase(), b.toLowerCase()].sort().join("|");
 }
 
+/** One line, without colour codes or marks that turn the writing around. */
+function oneLine(value, max) {
+  return String(value ?? "").replace(/[\u0000-\u001f\u007f§\u2028-\u202e\u2066-\u2069]/g, " ").trim().slice(0, max);
+}
+
 export class Hub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -185,6 +239,7 @@ export class Hub extends DurableObject {
     this.gameRate = new Map();
     this.tableRate = new Map();
     this.feedRate = new Map();
+    this.radioRate = new Map();
     this.bazaarRate = new Map();
     this.blockCache = new Map(); // owner -> Set of the nicks they blocked
     ctx.blockConcurrencyWhile(async () => {
@@ -197,6 +252,8 @@ export class Hub extends DurableObject {
         CREATE INDEX IF NOT EXISTS messages_chat ON messages (chat, id);
         CREATE TABLE IF NOT EXISTS ideas (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT NOT NULL COLLATE NOCASE, text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new', reply TEXT, ts INTEGER NOT NULL, reply_ts INTEGER);
         CREATE INDEX IF NOT EXISTS ideas_nick ON ideas (nick, id);
+        CREATE TABLE IF NOT EXISTS stashes (id INTEGER PRIMARY KEY AUTOINCREMENT, author TEXT NOT NULL COLLATE NOCASE, dest TEXT NOT NULL COLLATE NOCASE, server TEXT NOT NULL, dim TEXT NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL, z INTEGER NOT NULL, note TEXT NOT NULL, ts INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS stashes_server ON stashes (server, id);
         CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, chat TEXT NOT NULL, sender TEXT NOT NULL COLLATE NOCASE, data BLOB NOT NULL, ts INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS media_sender ON media (sender, ts);
         CREATE TABLE IF NOT EXISTS blocks (owner TEXT NOT NULL COLLATE NOCASE, nick TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY (owner, nick));
@@ -213,6 +270,8 @@ export class Hub extends DurableObject {
         CREATE TABLE IF NOT EXISTS gone (item TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS extra_numbers (num TEXT PRIMARY KEY, price INTEGER NOT NULL, ts INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS personal (nick TEXT PRIMARY KEY COLLATE NOCASE, ask BLOB, ask_ts INTEGER, declined INTEGER NOT NULL DEFAULT 0, data BLOB, price INTEGER, ts INTEGER);
+        CREATE TABLE IF NOT EXISTS personal_charm (nick TEXT PRIMARY KEY COLLATE NOCASE, ask BLOB, ask_ts INTEGER, declined INTEGER NOT NULL DEFAULT 0, data BLOB, price INTEGER, ts INTEGER);
+        CREATE TABLE IF NOT EXISTS personal_sticker (nick TEXT PRIMARY KEY COLLATE NOCASE, ask BLOB, ask_ts INTEGER, declined INTEGER NOT NULL DEFAULT 0, data BLOB, price INTEGER, ts INTEGER);
         CREATE TABLE IF NOT EXISTS feed (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT NOT NULL COLLATE NOCASE, text TEXT NOT NULL, photo TEXT NOT NULL, data BLOB NOT NULL, w INTEGER, h INTEGER, ts INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS feed_photo ON feed (photo);
         CREATE TABLE IF NOT EXISTS feed_likes (post INTEGER NOT NULL, nick TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY (post, nick));
@@ -256,6 +315,43 @@ export class Hub extends DurableObject {
       try {
         // The phone of the last login reads payments for phone models; empty for an old one.
         this.sql.exec("ALTER TABLE users ADD COLUMN phones INTEGER");
+      } catch {
+        // already there
+      }
+      try {
+        // The phone of the last login reads payments for headphones, stickers and the later charms.
+        this.sql.exec("ALTER TABLE users ADD COLUMN wear INTEGER");
+      } catch {
+        // already there
+      }
+      try {
+        // The phone of the last login shows the seller requests made without money, and reads payments for own stickers.
+        this.sql.exec("ALTER TABLE users ADD COLUMN requests INTEGER");
+      } catch {
+        // already there
+      }
+      this.sql.exec(`
+        CREATE TABLE IF NOT EXISTS feed_comments (id INTEGER PRIMARY KEY AUTOINCREMENT, post INTEGER NOT NULL, nick TEXT NOT NULL COLLATE NOCASE, text TEXT NOT NULL, ts INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS feed_comments_post ON feed_comments (post, id);
+        CREATE TABLE IF NOT EXISTS comment_log (nick TEXT NOT NULL COLLATE NOCASE, ts INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS comment_log_nick ON comment_log (nick);
+        CREATE TABLE IF NOT EXISTS feed_video (post INTEGER NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (post, part));
+        CREATE TABLE IF NOT EXISTS feed_parts (nick TEXT NOT NULL COLLATE NOCASE, nonce TEXT NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (nick, part));
+        CREATE TABLE IF NOT EXISTS stories (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT NOT NULL COLLATE NOCASE, data BLOB NOT NULL, w INTEGER, h INTEGER, ts INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS story_to (story INTEGER NOT NULL, nick TEXT NOT NULL COLLATE NOCASE, seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (story, nick));
+        CREATE TABLE IF NOT EXISTS debts (id INTEGER PRIMARY KEY AUTOINCREMENT, creditor TEXT NOT NULL COLLATE NOCASE, debtor TEXT NOT NULL COLLATE NOCASE, amount INTEGER NOT NULL, note TEXT NOT NULL, state INTEGER NOT NULL, ts INTEGER NOT NULL, reminded INTEGER NOT NULL DEFAULT 0, author TEXT NOT NULL COLLATE NOCASE);
+        CREATE TABLE IF NOT EXISTS health (nick TEXT PRIMARY KEY COLLATE NOCASE, steps INTEGER NOT NULL, mined INTEGER NOT NULL, deaths INTEGER NOT NULL, ts INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS health_to (nick TEXT NOT NULL COLLATE NOCASE, friend TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY (nick, friend));
+      `);
+      try {
+        // How many parts the video of a post has; empty for a photo.
+        this.sql.exec("ALTER TABLE feed ADD COLUMN video INTEGER");
+      } catch {
+        // already there
+      }
+      try {
+        // Asked for from another server: nothing is paid, the seller hands it over or not.
+        this.sql.exec("ALTER TABLE orders ADD COLUMN away INTEGER");
       } catch {
         // already there
       }
@@ -345,16 +441,30 @@ export class Hub extends DurableObject {
     const looks = {};
     const styles = {};
     const ears = [];
+    const shuts = []; // folding phones that are shut
+    const kits = {}; // headphones, charm and stickers; headphones are worn with the phone put away too
+    const pairs = new Map(); // who each player's heart is paired with
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment();
+      if (a?.nick && a.pair) pairs.set(a.nick.toLowerCase(), a.pair);
+    }
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (a?.nick && (a.buds || a.charm || a.stickers?.length || a.cracked)) {
+        const me = a.nick.toLowerCase();
+        kits[me] = { b: a.buds ?? 0, h: a.charm ?? 0, s: a.stickers ?? [], a: a.spot ?? 0, x: a.cracked ?? 0 };
+        // A partner is told only when both named each other: a one-sided choice stays private.
+        if (a.pair && pairs.get(a.pair) === me) kits[me].p = a.pair;
+      }
       if (a?.nick && a.phone) {
         out.set(a.nick.toLowerCase(), a.nick);
         looks[a.nick.toLowerCase()] = a.look ?? 0;
         styles[a.nick.toLowerCase()] = a.style ?? 0;
         if (a.ear) ears.push(a.nick.toLowerCase());
+        if (a.shut) shuts.push(a.nick.toLowerCase());
       }
     }
-    return { nicks: [...out.values()], looks, styles, ears };
+    return { nicks: [...out.values()], looks, styles, ears, shuts, kits };
   }
 
   pushPhones() {
@@ -375,12 +485,19 @@ export class Hub extends DurableObject {
     const worn = (kind, n) => {
       const item = kind + n;
       if (item === PERSONAL) return 0;
+      if (OWNER_ITEMS.has(item)) return seller ? n : 0;
+      if (item === CUSTOM_CHARM || item === CUSTOM_STICKER) return have.has(item) || seller ? n : 0;
       if (have.has(item)) return n;
       if (gone.has(item)) return 0;
       return seller || !this.priceOf(item, nick) ? n : 0;
     };
     const make = worn("p", asked); // a model that was not paid for is shown as the first one
-    this.keep(ws, { nick, phone: m.on === true, look: make * 10 + color + (m.s === true ? 100 : 0), ear: m.e === true,
+    const stickers = (Array.isArray(m.st) ? m.st.slice(0, 3) : []).filter(
+      (v) => Number.isInteger(v) && v >= 10000 && v < STICKER_END && worn("s", Math.floor(v / 10000) % 100) > 0);
+    const spot = Number.isInteger(m.a) && m.a >= 0 && m.a < 8 ? m.a : 0;
+    const pair = typeof m.pr === "string" && isNick(m.pr) ? m.pr.toLowerCase() : "";
+    this.keep(ws, { nick, spot, pair, buds: worn("e", part(m.b)), charm: worn("h", part(m.h)), stickers, phone: m.on === true, look: make * 10 + color + (m.s === true ? 100 : 0), ear: m.e === true, shut: m.f === true,
+      cracked: Number.isInteger(m.x) && m.x > 0 && m.x <= 3 ? m.x : 0,
       style: worn("c", part(m.k)) * 100 + worn("h", part(m.h)) });
     this.pushPhones();
   }
@@ -537,8 +654,9 @@ export class Hub extends DurableObject {
   /** What an item costs that player, or undefined when there is no such item (for them). */
   priceOf(item, nick) {
     if (typeof item !== "string") return undefined;
-    if (item === PERSONAL) {
-      const row = this.sql.exec("SELECT price FROM personal WHERE nick = ? AND data IS NOT NULL", nick).toArray()[0];
+    const own = asksOf(item);
+    if (own) {
+      const row = this.sql.exec(`SELECT price FROM ${own.table} WHERE nick = ? AND data IS NOT NULL`, nick).toArray()[0];
       return row?.price ?? undefined;
     }
     if (item[0] === "n") {
@@ -557,8 +675,9 @@ export class Hub extends DurableObject {
     const row = this.sql.exec("SELECT price, ts FROM orders WHERE nick = ? AND item = ?", buyer, item).toArray()[0];
     // An old price holds for a day: long enough for a late report, not for waiting out a price rise.
     if (!row || row.price === null || row.ts < Date.now() - WANT_MS) return undefined;
-    if (item === PERSONAL) {
-      const mine = this.sql.exec("SELECT ts FROM personal WHERE nick = ?", buyer).toArray()[0];
+    const own = asksOf(item);
+    if (own) {
+      const mine = this.sql.exec(`SELECT ts FROM ${own.table} WHERE nick = ?`, buyer).toArray()[0];
       if (!mine || row.ts < mine.ts) return undefined;
     }
     return row.price;
@@ -566,7 +685,8 @@ export class Hub extends DurableObject {
 
   /** Cases and charms the seller took out of the shop; whoever bought one keeps it. */
   gone() {
-    return this.sql.exec("SELECT item FROM gone").toArray().map((r) => r.item);
+    const taken = this.sql.exec("SELECT item FROM gone").toArray().map((r) => r.item);
+    return Date.now() < SEASON_END ? taken : [...new Set([...taken, ...SEASONAL])];
   }
 
   coolList() {
@@ -582,28 +702,42 @@ export class Hub extends DurableObject {
       shop["n" + r.num] = r.price;
       extra.push(r.num);
     }
-    const row = this.sql.exec(
-      "SELECT ask_ts, ask IS NOT NULL AS waiting, declined, ts, data IS NOT NULL AS ready, price FROM personal WHERE nick = ?",
-      nick).toArray()[0];
-    if (row?.ready) shop[PERSONAL] = row.price;
-    const personal = { waiting: !!row?.waiting, declined: !!row?.declined, v: row?.ready ? row.ts : 0 };
+    const state = ({ table, item }) => {
+      const row = this.sql.exec(
+        `SELECT ask IS NOT NULL AS waiting, declined, ts, data IS NOT NULL AS ready, price FROM ${table} WHERE nick = ?`,
+        nick).toArray()[0];
+      if (row?.ready) shop[item] = row.price;
+      return { waiting: !!row?.waiting, declined: !!row?.declined, v: row?.ready ? row.ts : 0 };
+    };
+    const states = Object.fromEntries(ASKS.map((a) => [a.state, state(a)]));
     const gone = this.gone();
     // Money for a phone is lost on a seller's jar that cannot read it: none is sold until it can.
     if (!this.sql.exec("SELECT 1 FROM users WHERE nick = ? AND phones = 1", SELLER).toArray().length) {
       for (const item of ["p4", "p5", "p6"]) delete shop[item];
     }
-    const out = { shop, gone, extra, personal };
+    // The same for headphones, stickers and the later charms.
+    if (!this.sql.exec("SELECT 1 FROM users WHERE nick = ? AND wear = 1", SELLER).toArray().length) {
+      for (const item of Object.keys(shop)) if (/^[es]\d|^h(1[5-9]|2[0-2])$/.test(item)) delete shop[item];
+    }
+    if (!this.takesRequests()) delete shop.s99; // the same for the sticker with the buyer's own picture
+    const out = { shop, gone, extra, ...states };
     // A phone older than "gone" takes every priced item for sale: what is removed is left out for those without it.
     if (nick.toLowerCase() !== SELLER) {
       const have = new Set(this.owned(nick));
       for (const item of gone) if (!have.has(item)) delete shop[item];
     }
     if (nick.toLowerCase() === SELLER) {
-      out.asks = this.sql.exec(
-        "SELECT nick, ask_ts AS v, data IS NOT NULL AS had FROM personal WHERE ask IS NOT NULL ORDER BY ask_ts LIMIT ?", MAX_ASKS)
+      const asks = ({ table }) => this.sql.exec(
+        `SELECT nick, ask_ts AS v, data IS NOT NULL AS had FROM ${table} WHERE ask IS NOT NULL ORDER BY ask_ts LIMIT ?`, MAX_ASKS)
         .toArray().map((r) => ({ nick: r.nick, v: r.v, had: !!r.had }));
+      for (const a of ASKS) out[a.list] = asks(a);
     }
     return out;
+  }
+
+  /** The seller's phone is new enough to tell an order without money from a paid one. */
+  takesRequests() {
+    return this.sql.exec("SELECT 1 FROM users WHERE nick = ? AND requests = 1", SELLER).toArray().length > 0;
   }
 
   pushShop(only) {
@@ -658,6 +792,7 @@ export class Hub extends DurableObject {
 
   /** A player sends a picture for a case of their own, or takes the request back. */
   askPersonal(ws, nick, m) {
+    const { table } = asksByKind(m.kind);
     if (typeof m.data !== "string") return this.send(ws, { t: "error", code: "bad_media" });
     if (m.data) {
       let bytes;
@@ -667,13 +802,13 @@ export class Hub extends DurableObject {
         return this.send(ws, { t: "error", code: "bad_media" });
       }
       if (bytes.length > MAX_AVATAR || bytes[0] !== 0xff || bytes[1] !== 0xd8) return this.send(ws, { t: "error", code: "bad_media" });
-      const waiting = this.sql.exec("SELECT COUNT(*) AS n FROM personal WHERE ask IS NOT NULL AND nick <> ?", nick).one().n;
+      const waiting = this.sql.exec(`SELECT COUNT(*) AS n FROM ${table} WHERE ask IS NOT NULL AND nick <> ?`, nick).one().n;
       if (waiting >= MAX_ASKS) return this.send(ws, { t: "shop_error", code: "full" });
       // The approved picture, if there is one, stays until the new one is approved.
-      this.sql.exec(`INSERT INTO personal (nick, ask, ask_ts) VALUES (?, ?, ?)
+      this.sql.exec(`INSERT INTO ${table} (nick, ask, ask_ts) VALUES (?, ?, ?)
         ON CONFLICT (nick) DO UPDATE SET ask = excluded.ask, ask_ts = excluded.ask_ts, declined = 0`, nick, bytes.buffer, Date.now());
     } else {
-      this.sql.exec("UPDATE personal SET ask = NULL, declined = 0 WHERE nick = ?", nick);
+      this.sql.exec(`UPDATE ${table} SET ask = NULL, declined = 0 WHERE nick = ?`, nick);
     }
     this.pushShop([nick.toLowerCase(), SELLER]);
   }
@@ -682,34 +817,41 @@ export class Hub extends DurableObject {
   answerPersonal(ws, nick, m) {
     if (nick.toLowerCase() !== SELLER) return this.send(ws, { t: "error", code: "not_seller" });
     if (!isNick(m.nick)) return this.send(ws, { t: "error", code: "bad_nick" });
-    const row = this.sql.exec("SELECT ask_ts FROM personal WHERE nick = ? AND ask IS NOT NULL", m.nick).toArray()[0];
+    const { table, item } = asksByKind(m.kind);
+    const row = this.sql.exec(`SELECT ask_ts FROM ${table} WHERE nick = ? AND ask IS NOT NULL`, m.nick).toArray()[0];
     // The picture answered must be the one that was seen.
     if (!row || row.ask_ts !== m.v) return this.pushShop([SELLER]);
     if (m.ok === true) {
       if (!isPrice(m.price)) return this.send(ws, { t: "shop_error", code: "price" });
-      this.sql.exec("UPDATE personal SET data = ask, ask = NULL, declined = 0, price = ?, ts = ? WHERE nick = ?", m.price, Date.now(), m.nick);
+      this.sql.exec(`UPDATE ${table} SET data = ask, ask = NULL, declined = 0, price = ?, ts = ? WHERE nick = ?`, m.price, Date.now(), m.nick);
       // A new picture is a new purchase, unless it is free.
-      this.sql.exec("DELETE FROM unlocks WHERE nick = ? AND item = ?", m.nick, PERSONAL);
-      if (m.price === 0) this.unlock(m.nick, PERSONAL);
+      this.sql.exec("DELETE FROM unlocks WHERE nick = ? AND item = ?", m.nick, item);
+      if (m.price === 0) this.unlock(m.nick, item);
       else this.sendTo(m.nick, { t: "owned", items: this.owned(m.nick) });
     } else {
-      this.sql.exec("UPDATE personal SET ask = NULL, declined = 1 WHERE nick = ?", m.nick);
+      this.sql.exec(`UPDATE ${table} SET ask = NULL, declined = 1 WHERE nick = ?`, m.nick);
     }
     this.pushShop([m.nick.toLowerCase(), SELLER]);
     this.pushOrders(m.nick);
     this.pushOrders(nick);
   }
 
-  /** The approved picture for its owner; the seller also sees any player's, and the waiting one. */
+  /**
+   * The approved picture for its owner; the seller also sees any player's, and the waiting one. An approved charm or
+   * sticker that was paid for is shown to everyone, as it is in plain sight.
+   */
   personalPicture(ws, nick, m) {
     if (!isNick(m.nick)) return this.send(ws, { t: "error", code: "bad_nick" });
     const seller = nick.toLowerCase() === SELLER;
-    if (!seller && m.nick.toLowerCase() !== nick.toLowerCase()) return this.send(ws, { t: "error", code: "not_seller" });
+    const { table, item, kind } = asksByKind(m.kind);
+    const shown = item !== PERSONAL && m.ask !== true && (m.nick.toLowerCase() === SELLER || this.owned(m.nick).includes(item));
+    if (!seller && !shown && m.nick.toLowerCase() !== nick.toLowerCase()) return this.send(ws, { t: "error", code: "not_seller" });
     const ask = m.ask === true && seller;
     const row = this.sql.exec(
-      ask ? "SELECT ask AS data, ask_ts AS v FROM personal WHERE nick = ?" : "SELECT data, ts AS v FROM personal WHERE nick = ?",
+      ask ? `SELECT ask AS data, ask_ts AS v FROM ${table} WHERE nick = ?` : `SELECT data, ts AS v FROM ${table} WHERE nick = ?`,
       m.nick).toArray()[0];
-    this.send(ws, { t: "personal_data", nick: m.nick, ask, ...(row?.data ? { v: row.v, data: toBase64(row.data) } : { v: 0 }) });
+    this.send(ws, { t: "personal_data", nick: m.nick, ask, kind,
+      ...(row?.data ? { v: row.v, data: toBase64(row.data) } : { v: 0 }) });
   }
 
   owned(nick) {
@@ -719,10 +861,13 @@ export class Hub extends DurableObject {
   /** The seller sees every waiting purchase, a buyer their own. */
   ordersFor(nick) {
     const rows = nick.toLowerCase() === SELLER
-      ? this.sql.exec("SELECT nick, item, price FROM orders ORDER BY ts LIMIT ?", MAX_ORDERS)
+      // A seller's phone too old to mark them is not shown orders without money: they would look paid for.
+      ? this.sql.exec(`SELECT nick, item, price, away FROM orders ${this.takesRequests() ? "" : "WHERE away IS NULL"}
+          ORDER BY ts LIMIT ?`, MAX_ORDERS)
       // A personal order made for an earlier picture is not the buyer's any more: the new one is not paid for.
-      : this.sql.exec(`SELECT nick, item, price FROM orders o WHERE nick = ? AND NOT (item = ? AND EXISTS
-          (SELECT 1 FROM personal p WHERE p.nick = o.nick AND p.ts > o.ts)) ORDER BY ts`, nick, PERSONAL);
+      : this.sql.exec(`SELECT nick, item, price, away FROM orders o WHERE nick = ?
+          ${ASKS.map((a) => `AND NOT (item = '${a.item}' AND EXISTS (SELECT 1 FROM ${a.table} p WHERE p.nick = o.nick AND p.ts > o.ts))`).join(" ")}
+          ORDER BY ts`, nick);
     return rows.toArray();
   }
 
@@ -731,27 +876,55 @@ export class Hub extends DurableObject {
   }
 
   buy(ws, nick, m) {
+    // Only the shop's own things are asked for without money: a number is one player's, and another's is theirs.
+    if (m.away === true && !SHOP_ITEM.test(m.item ?? "")) return this.send(ws, { t: "error", code: "bad_item" });
     if (typeof m.item === "string" && MARKET_ITEM.test(m.item)) return this.buyMarket(ws, nick, m);
     const price = this.priceOf(m.item, nick);
     if (price === undefined) return this.send(ws, { t: "error", code: "bad_item" });
     if (m.item.startsWith("n")) return this.buyNumber(ws, nick, m.item);
     if (this.owned(nick).includes(m.item)) return this.send(ws, { t: "owned", items: this.owned(nick) });
     if (price === 0 || this.gone().includes(m.item)) return this.send(ws, { t: "error", code: "bad_item" });
+    if (m.away === true) return this.request(ws, nick, m.item);
     this.order(nick, m.item);
     this.pushOrders(nick);
     this.pushOrders(SELLER);
   }
 
-  order(nick, item) {
+  /** From another server no money can be sent: the order waits for the seller to say yes. */
+  request(ws, nick, item) {
+    if (!this.takesRequests()) {
+      this.pushOrders(nick); // the phone already shows it as sent
+      return this.send(ws, { t: "error", code: "bad_item" });
+    }
+    if (this.hides(SELLER, nick)) return this.pushOrders(nick); // the seller blocked them
+    const waiting = this.sql.exec("SELECT item, away, ts FROM orders WHERE nick = ?", nick).toArray();
+    // Money that may be on its way is not turned into a request; an order nobody paid for in a day is no money.
+    if (waiting.some((o) => o.item === item && !o.away && o.ts > Date.now() - WANT_MS)) {
+      this.send(ws, { t: "shop_error", code: "waiting" });
+    } else if (waiting.filter((o) => o.away && o.item !== item).length >= MAX_REQUESTS
+        || this.sql.exec("SELECT COUNT(*) AS n FROM orders WHERE away = 1").one().n >= MAX_OPEN_REQUESTS
+        || !this.order(nick, item, true)) {
+      this.send(ws, { t: "shop_error", code: "too_many" });
+    }
+    this.pushOrders(nick);
+    this.pushOrders(SELLER);
+  }
+
+  order(nick, item, away = false) {
     // One buyer cannot fill the list: there are only so many items.
     const count = this.sql.exec("SELECT COUNT(*) AS n FROM orders").one().n;
     // A number being paid for right now is never the one thrown out.
     if (count >= MAX_ORDERS) {
-      this.sql.exec("DELETE FROM orders WHERE rowid = (SELECT rowid FROM orders WHERE NOT (item LIKE 'n%' AND ts > ?) ORDER BY ts LIMIT 1)",
+      // Requests go first: anyone can make them, and a paid order must outlive a crowd of them.
+      const free = this.sql.exec("SELECT rowid AS id FROM orders WHERE away = 1 ORDER BY ts LIMIT 1").toArray()[0];
+      if (free) this.sql.exec("DELETE FROM orders WHERE rowid = ?", free.id);
+      else if (away) return false;
+      else this.sql.exec("DELETE FROM orders WHERE rowid = (SELECT rowid FROM orders WHERE NOT (item LIKE 'n%' AND ts > ?) ORDER BY ts LIMIT 1)",
         Date.now() - RESERVE_MS);
     }
-    this.sql.exec("INSERT OR REPLACE INTO orders (nick, item, ts, price) VALUES (?, ?, ?, ?)", nick, item, Date.now(),
-      this.priceOf(item, nick) ?? null);
+    this.sql.exec("INSERT OR REPLACE INTO orders (nick, item, ts, price, away) VALUES (?, ?, ?, ?, ?)", nick, item, Date.now(),
+      this.priceOf(item, nick) ?? null, away ? 1 : null);
+    return true;
   }
 
   unlock(buyer, item) {
@@ -1118,6 +1291,8 @@ export class Hub extends DurableObject {
       if (old.has(key)) continue;
       this.hangUp(ws, key);
       for (const s of this.sockets(x)) this.hangUp(s, nick.toLowerCase());
+      this.radioCut(nick, key);
+      this.radioCut(x, nick);
       this.sql.exec("UPDATE market SET offer = NULL WHERE done = 0 AND ((nick = ? AND offer = ?) OR (nick = ? AND offer = ?))", nick, x, x, nick);
     }
     this.broadcastOnline();
@@ -1216,18 +1391,22 @@ export class Hub extends DurableObject {
 
   async webSocketMessage(ws, data) {
     // A 4 in front is the music of a phone; every other binary frame belongs to a call.
-    if (typeof data !== "string") return new Uint8Array(data)[0] === 4 ? this.musicFrame(ws, data) : this.callFrame(ws, data);
+    if (typeof data !== "string") {
+      const kind = new Uint8Array(data)[0];
+      return kind === 4 ? this.musicFrame(ws, data) : kind === 6 || kind === 7 ? this.radioFrame(ws, data) : this.callFrame(ws, data);
+    }
     if (data.length > MAX_UPLOAD_FRAME) return this.send(ws, { t: "error", code: "bad_frame" });
     // Faces and group calls are counted apart from messages, and so are the lists of music listeners.
     const side = data.startsWith('{"t":"avatar_get"') || data.startsWith('{"t":"case_get"') || data.startsWith('{"t":"group_call"')
       || data.startsWith('{"t":"personal_get"');
-    const music = data.startsWith('{"t":"music_to"');
+    const radio = data.startsWith('{"t":"radio');
+    const music = data.startsWith('{"t":"music_to"') || radio;
     // Game moves have their own count too; one that is dropped is sent again by the phone.
     const game = data.startsWith('{"t":"game"');
     const table = data.startsWith('{"t":"table"');
     // The photo feed, and its photos by their "f-" ids; a photo that is dropped is asked for again by the phone.
     const feedPhoto = data.startsWith('{"t":"media","id":"f-');
-    const feed = feedPhoto || data.startsWith('{"t":"feed');
+    const feed = feedPhoto || data.startsWith('{"t":"feed') || data.startsWith('{"t":"story');
     const bazaar = data.startsWith('{"t":"market');
     if (feed) {
       if (this.limited(ws, this.feedRate, FEED_PER_10S)) return feedPhoto ? undefined : this.send(ws, { t: "feed_error", code: "slow_down" });
@@ -1250,17 +1429,18 @@ export class Hub extends DurableObject {
     } catch {
       return this.send(ws, { t: "error", code: "bad_json" });
     }
-    const max = m?.t === "upload" || m?.t === "feed_post" ? MAX_UPLOAD_FRAME :m?.t === "avatar" || m?.t === "case" || m?.t === "personal" ? MAX_AVATAR_FRAME : MAX_FRAME;
+    const big = m?.t === "upload" || m?.t === "feed_post" || m?.t === "feed_part" || m?.t === "story_post";
+    const max = big ? MAX_UPLOAD_FRAME :m?.t === "avatar" || m?.t === "case" || m?.t === "personal" ? MAX_AVATAR_FRAME : MAX_FRAME;
     if (!m || typeof m !== "object" || data.length > max) {
       return this.send(ws, { t: "error", code: "bad_frame" });
     }
     if (side && !["avatar_get", "case_get", "group_call", "personal_get"].includes(m.t)) return; // a second "t" in the frame
-    if (music && m.t !== "music_to") return;
+    if (music && (radio ? !String(m.t).startsWith("radio_") : m.t !== "music_to")) return;
     if (game && m.t !== "game") return;
     if (table && m.t !== "table") return;
     if (bazaar && !BAZAAR_TYPES.includes(m.t)) return;
     // Under the feed's count only the feed's photos are served: a second "id" in the frame must not name a chat's.
-    if (feed && !(feedPhoto ? m.t === "media" && typeof m.id === "string" && m.id.startsWith("f-") : FEED_TYPES.includes(m.t))) return;
+    if (feed && !(feedPhoto ? m.t === "media" && typeof m.id === "string" && m.id.startsWith("f-") : FEED_TYPES.includes(m.t) || STORY_TYPES.includes(m.t))) return;
     const nick = this.nickOf(ws);
     if (m.t === "hello") return this.hello(ws, m);
     if (!nick) return this.send(ws, { t: "error", code: "not_logged_in" });
@@ -1306,6 +1486,9 @@ export class Hub extends DurableObject {
         case "dial": return this.dial(ws, m);
         case "music_to": return this.music(ws, nick, m);
         case "idea": return this.idea(ws, nick, m);
+        case "stash_list": return this.stashList(ws, nick, m);
+        case "stash_add": return this.stashAdd(ws, nick, m);
+        case "stash_take": return this.stashTake(ws, nick, m);
         case "my_ideas": return this.send(ws, this.ideasFor(nick));
         case "idea_reply": return this.replyIdea(ws, nick, m);
         case "idea_delete": return this.deleteIdea(ws, nick, m);
@@ -1313,6 +1496,23 @@ export class Hub extends DurableObject {
         case "feed_post": return this.feedPost(ws, nick, m);
         case "feed_like": return this.feedLike(ws, nick, m);
         case "feed_delete": return this.feedDelete(ws, nick, m);
+        case "feed_comments": return this.sendComments(ws, nick, m.id);
+        case "feed_comment": return this.comment(ws, nick, m);
+        case "feed_comment_delete": return this.commentDelete(ws, nick, m);
+        case "feed_part": return this.feedPart(ws, nick, m);
+        case "story_list": return this.send(ws, this.storiesFor(nick));
+        case "story_post": return this.storyPost(ws, nick, m);
+        case "story_del": return this.storyDelete(ws, nick, m);
+        case "story_see": return this.storySee(ws, nick, m);
+        case "radio_on": return this.radioOn(ws, nick, m);
+        case "radio_off": return this.radioOff(ws);
+        case "radio_list": return this.radioList(ws, nick);
+        case "radio_join": return this.radioJoin(ws, nick, m);
+        case "radio_leave": return this.radioLeave(ws);
+        case "debts": return this.send(ws, this.debtsFor(nick));
+        case "debt_add": return this.debtAdd(ws, nick, m);
+        case "debt_act": return this.debtAct(ws, nick, m);
+        case "health": return this.health(ws, nick, m);
         case "market":
         case "market_get":
         case "market_post":
@@ -1345,6 +1545,9 @@ export class Hub extends DurableObject {
     const nick = this.nickOf(ws);
     const room = ws.deserializeAttachment()?.room;
     this.stopMusic(ws);
+    this.radioRate.delete(ws);
+    this.radioOff(ws);
+    this.radioLeave(ws);
     ws.serializeAttachment({ nick: null });
     if (nick) {
       this.forgetListener(nick);
@@ -1377,15 +1580,20 @@ export class Hub extends DurableObject {
     } else {
       nick = row.nick;
     }
-    this.sql.exec("UPDATE users SET digits = ?, phones = ? WHERE nick = ?", m.digits === DIGITS ? DIGITS : null,
-      m.phones === true ? 1 : null, nick);
+    this.sql.exec("UPDATE users SET digits = ?, phones = ?, wear = ?, requests = ? WHERE nick = ?",
+      m.digits === DIGITS ? DIGITS : null, m.phones === true ? 1 : null, m.wear === true ? 1 : null,
+      m.requests === true ? 1 : null, nick);
     this.stopMusic(ws);
+    this.radioOff(ws);
+    this.radioLeave(ws);
     ws.serializeAttachment({ nick });
     // A dropped connection that has not closed yet must not stay in a call, nor go on playing or listening.
     for (const s of this.sockets(nick)) {
       if (s === ws) continue;
       this.leaveRoom(s);
       this.stopMusic(s);
+      this.radioOff(s);
+      this.radioLeave(s);
     }
     this.forgetListener(nick);
     const chats = this.listChats(nick);
@@ -1403,8 +1611,8 @@ export class Hub extends DurableObject {
     } catch (e) {
       console.error(e); // a phone without a number still logs in
     }
-    this.send(ws, { t: "welcome", protocol: PROTOCOL, games: true, feed: true, table: true, market: true, nick,chats, online: this.onlineFor(nick), hidden: this.hiddenFrom(nick),
-      rooms, avatars: versions("avatars"), cases: versions("cases"), ...this.shopFor(nick), owned: this.owned(nick), orders: this.ordersFor(nick), phones: this.phoneList(), numbers });
+    this.send(ws, { t: "welcome", protocol: PROTOCOL, more: true, games: true, feed: true, table: true, market: true, nick,chats, online: this.onlineFor(nick), hidden: this.hiddenFrom(nick),
+      rooms, avatars: versions("avatars"), cases: versions("cases"), ...this.shopFor(nick), owned: this.owned(nick), orders: this.ordersFor(nick), requests: this.takesRequests(), phones: this.phoneList(), numbers });
     if (nick.toLowerCase() === SELLER) { // ideas that came while the author was away
       const waiting = this.sql.exec("SELECT COUNT(*) AS n FROM ideas WHERE status = 'new' AND nick <> ?", nick).one().n;
       if (waiting > 0) this.send(ws, { t: "ideas_waiting", n: waiting });
@@ -1590,6 +1798,261 @@ export class Hub extends DurableObject {
     this.sql.exec("UPDATE members SET read_id = MAX(read_id, ?) WHERE chat = ? AND nick = ?", upTo, m.chat ?? "", nick);
   }
 
+  // ---- stories ----
+
+  /** A story this player may see, or null: one's own, or one shown to them, not yet a day old. */
+  seenStory(nick, id) {
+    const s = this.sql.exec("SELECT nick, data FROM stories WHERE id = ? AND ts > ?", id, Date.now() - STORY_MS).toArray()[0];
+    if (!s || this.apart(nick, s.nick)) return null;
+    if (s.nick.toLowerCase() === nick.toLowerCase()) return s;
+    return this.sql.exec("SELECT 1 FROM story_to WHERE story = ? AND nick = ?", id, nick).toArray().length ? s : null;
+  }
+
+  storiesFor(nick) {
+    const list = this.sql.exec(
+      `SELECT id, nick AS "from", w, h, ts,
+         (SELECT seen FROM story_to t WHERE t.story = stories.id AND t.nick = ?) AS seen,
+         (SELECT COUNT(*) FROM story_to t WHERE t.story = stories.id AND t.seen = 1) AS views
+       FROM stories WHERE ts > ? AND (nick = ? OR EXISTS (SELECT 1 FROM story_to t WHERE t.story = stories.id AND t.nick = ?))
+       ORDER BY id LIMIT 200`, nick, Date.now() - STORY_MS, nick, nick).toArray()
+      .filter((s) => !this.apart(nick, s.from))
+      .map((s) => ({ ...s, seen: !!s.seen, views: s.from.toLowerCase() === nick.toLowerCase() ? s.views : 0 }));
+    return { t: "stories", list };
+  }
+
+  /** Friends named by a phone, as nicks: no doubles, not oneself. */
+  audience(nick, to) {
+    const names = new Map();
+    for (const n of Array.isArray(to) ? to : []) {
+      if (typeof n === "string" && isNick(n) && n.toLowerCase() !== nick.toLowerCase()) names.set(n.toLowerCase(), n);
+      if (names.size >= AUDIENCE) break;
+    }
+    return [...names.values()];
+  }
+
+  /** Stories that are a day old go, and the oldest when there are too many; with them whom they were shown to. */
+  tidyStories() {
+    this.sql.exec("DELETE FROM stories WHERE ts <= ?", Date.now() - STORY_MS);
+    this.sql.exec("DELETE FROM stories WHERE id <= (SELECT id FROM stories ORDER BY id DESC LIMIT 1 OFFSET ?)", STORIES_ALL);
+    this.sql.exec("DELETE FROM story_to WHERE story NOT IN (SELECT id FROM stories)");
+  }
+
+  storyPost(ws, nick, m) {
+    const fail = (code) => this.send(ws, { t: "story_error", code });
+    let bytes;
+    try {
+      bytes = fromBase64(String(m.data ?? ""));
+    } catch {
+      return fail("bad_photo");
+    }
+    if (bytes.length > MAX_MEDIA || bytes[0] !== 0xff || bytes[1] !== 0xd8) return fail("bad_photo");
+    const now = Date.now();
+    this.tidyStories();
+    if (this.sql.exec("SELECT COUNT(*) AS n FROM stories WHERE nick = ?", nick).one().n >= STORIES_PER_NICK) return fail("limit");
+    const side = (v) => (Number.isInteger(v) && v > 0 && v <= 4096 ? v : 0);
+    const id = this.sql.exec("INSERT INTO stories (nick, data, w, h, ts) VALUES (?, ?, ?, ?, ?) RETURNING id",
+      nick, bytes.buffer, side(m.w), side(m.h), now).one().id;
+    for (const friend of this.audience(nick, m.to)) this.sql.exec("INSERT OR IGNORE INTO story_to (story, nick) VALUES (?, ?)", id, friend);
+    this.tidyStories();
+    this.send(ws, this.storiesFor(nick));
+  }
+
+  storyDelete(ws, nick, m) {
+    if (Number.isInteger(m.id)) this.sql.exec("DELETE FROM stories WHERE id = ? AND nick = ?", m.id, nick);
+    this.tidyStories();
+    this.send(ws, this.storiesFor(nick));
+  }
+
+  storySee(ws, nick, m) {
+    this.tidyStories();
+    if (Number.isInteger(m.id)) this.sql.exec("UPDATE story_to SET seen = 1 WHERE story = ? AND nick = ?", m.id, nick);
+  }
+
+  // ---- radios ----
+
+  /** The connection that is on air under that name, or undefined. */
+  station(host) {
+    return this.sockets(host).find((s) => s.deserializeAttachment()?.radio);
+  }
+
+  stationInfo(s) {
+    const a = s.deserializeAttachment();
+    return { t: "radio", from: a.nick, name: a.radio.name, disc: a.radio.disc, listeners: a.radio.to.length };
+  }
+
+  /** Goes on air, or says what plays now; sent again every few seconds. */
+  radioOn(ws, nick, m) {
+    const a = ws.deserializeAttachment();
+    const before = a.radio;
+    const name = oneLine(m.name, 30) || nick;
+    const disc = Number.isInteger(m.disc) && m.disc >= 0 && m.disc < 100 ? m.disc : -1;
+    this.keep(ws, { radio: { name, disc, to: before?.to ?? [] } });
+    const info = this.stationInfo(ws);
+    this.send(ws, { ...info, t: "radio_me" });
+    if (before && (before.disc !== disc || before.name !== name)) for (const n of before.to) this.sendTo(n, info);
+  }
+
+  radioOff(ws) {
+    const a = ws.deserializeAttachment();
+    if (!a?.radio) return;
+    this.keep(ws, { radio: null });
+    for (const n of a.radio.to) this.sendTo(n, { t: "radio", from: a.nick, off: true });
+  }
+
+  radioList(ws, nick) {
+    const list = [];
+    for (const s of this.ctx.getWebSockets()) {
+      const a = s.deserializeAttachment();
+      if (!a?.nick || !a.radio || a.nick.toLowerCase() === nick.toLowerCase() || this.apart(nick, a.nick)) continue;
+      list.push({ nick: a.nick, name: a.radio.name, listeners: a.radio.to.length });
+    }
+    this.send(ws, { t: "radios", list: list.slice(0, 50) });
+  }
+
+  radioJoin(ws, nick, m) {
+    const host = typeof m.nick === "string" ? m.nick : "";
+    this.radioLeave(ws);
+    const s = isNick(host) && !this.apart(nick, host) ? this.station(host) : undefined;
+    const radio = s?.deserializeAttachment().radio;
+    const me = nick.toLowerCase();
+    if (!radio || (!radio.to.includes(me) && radio.to.length >= RADIO_LISTENERS)) {
+      return this.send(ws, { t: "radio", from: host, off: true, full: !!radio });
+    }
+    if (!radio.to.includes(me)) this.keep(s, { radio: { ...radio, to: [...radio.to, me] } });
+    this.keep(ws, { tuned: host.toLowerCase() });
+    this.send(ws, this.stationInfo(s));
+  }
+
+  /** Takes a listener off that host's radio and tells them it is over: one of the two has blocked the other. */
+  radioCut(host, listener) {
+    const s = this.station(host);
+    const radio = s?.deserializeAttachment().radio;
+    const them = listener.toLowerCase();
+    if (!radio?.to.includes(them)) return;
+    this.keep(s, { radio: { ...radio, to: radio.to.filter((n) => n !== them) } });
+    for (const l of this.sockets(them)) {
+      this.keep(l, { tuned: null });
+      this.send(l, { t: "radio", from: this.nickOf(s), off: true });
+    }
+  }
+
+  radioLeave(ws) {
+    const a = ws.deserializeAttachment();
+    if (!a?.tuned) return;
+    this.keep(ws, { tuned: null });
+    const s = this.station(a.tuned);
+    if (!s) return;
+    const radio = s.deserializeAttachment().radio;
+    this.keep(s, { radio: { ...radio, to: radio.to.filter((n) => n !== a.nick.toLowerCase()) } });
+  }
+
+  /** A block of a radio's music (6) or its host's voice (7), passed to the listeners with the host's name in front. */
+  radioFrame(ws, data) {
+    const a = ws.deserializeAttachment();
+    if (!a?.nick || !a.radio || data.byteLength < 2 || data.byteLength > MAX_MUSIC_FRAME) return;
+    if (this.limited(ws, this.radioRate, RADIO_FRAMES_PER_10S)) return;
+    const bytes = new Uint8Array(data), name = new TextEncoder().encode(a.nick);
+    const out = new Uint8Array(1 + 1 + name.length + bytes.length - 1);
+    out[0] = bytes[0];
+    out[1] = name.length;
+    out.set(name, 2);
+    out.set(bytes.subarray(1), 2 + name.length);
+    const to = new Set(a.radio.to);
+    for (const s of this.ctx.getWebSockets()) {
+      const them = this.nickOf(s)?.toLowerCase();
+      if (!them || !to.has(them) || this.apart(a.nick, them)) continue;
+      try {
+        s.send(out);
+      } catch {
+        // closing; the close handler tidies up
+      }
+    }
+  }
+
+  // ---- debts: written down for both, no money passes through ----
+
+  debtsFor(nick) {
+    const me = nick.toLowerCase();
+    const list = this.sql.exec("SELECT * FROM debts WHERE creditor = ? OR debtor = ? ORDER BY id DESC LIMIT 100", nick, nick).toArray()
+      .filter((d) => !this.apart(nick, d.creditor.toLowerCase() === me ? d.debtor : d.creditor))
+      .map((d) => {
+        const owed = d.creditor.toLowerCase() === me;
+        return { id: d.id, nick: owed ? d.debtor : d.creditor, owed, amount: d.amount, note: d.note, state: d.state, ts: d.ts };
+      });
+    return { t: "debts", list };
+  }
+
+  /** Both see the list anew; the other one is told what happened. */
+  debtNews(ws, nick, other, kind, debt) {
+    this.send(ws, this.debtsFor(nick));
+    for (const s of this.sockets(other)) {
+      this.send(s, this.debtsFor(other));
+      this.send(s, { t: "debt_news", kind, from: nick, amount: debt.amount, note: debt.note });
+    }
+  }
+
+  debtAdd(ws, nick, m) {
+    const fail = (code) => this.send(ws, { t: "debt_error", code });
+    const typed = typeof m.nick === "string" ? m.nick.trim() : "";
+    if (!isNick(typed) || typed.toLowerCase() === nick.toLowerCase()) return fail("nobody");
+    const user = this.sql.exec("SELECT nick FROM users WHERE nick = ?", typed).toArray()[0];
+    if (!user || this.apart(nick, user.nick)) return fail("nobody");
+    if (!Number.isInteger(m.amount) || m.amount < 1 || m.amount > MAX_PRICE) return fail("amount");
+    // Whoever says they are owed waits for the other to agree; one who says they owe is believed.
+    const theyOwe = m.theyOwe === true;
+    const creditor = theyOwe ? nick : user.nick, debtor = theyOwe ? user.nick : nick;
+    // Only what this player wrote counts against them, so that nobody can fill up another's limit.
+    const written = this.sql.exec("SELECT COUNT(*) AS n FROM debts WHERE author = ?", nick).one().n;
+    const paired = this.sql.exec("SELECT COUNT(*) AS n FROM debts WHERE author = ? AND (creditor = ? OR debtor = ?)", nick, user.nick, user.nick).one().n;
+    if (written >= DEBTS_PER_NICK || paired >= DEBTS_PER_PAIR) return fail("limit");
+    const note = oneLine(m.note, DEBT_NOTE);
+    this.sql.exec("INSERT INTO debts (creditor, debtor, amount, note, state, ts, author) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      creditor, debtor, m.amount, note, theyOwe ? 0 : 1, Date.now(), nick);
+    this.debtNews(ws, nick, user.nick, "new", { amount: m.amount, note });
+  }
+
+  /** States: 0 waits for the debtor to agree, 1 open, 2 the debtor says it is paid. */
+  debtAct(ws, nick, m) {
+    const d = Number.isInteger(m.id) ? this.sql.exec("SELECT * FROM debts WHERE id = ?", m.id).toArray()[0] : null;
+    const me = nick.toLowerCase();
+    const creditor = d?.creditor.toLowerCase() === me, debtor = d?.debtor.toLowerCase() === me;
+    if (!creditor && !debtor) return this.send(ws, this.debtsFor(nick));
+    const other = creditor ? d.debtor : d.creditor;
+    if (this.apart(nick, other)) return this.send(ws, this.debtsFor(nick)); // nothing passes across a block
+    const set = (state) => this.sql.exec("UPDATE debts SET state = ? WHERE id = ?", state, d.id);
+    const drop = () => this.sql.exec("DELETE FROM debts WHERE id = ?", d.id);
+    if (m.op === "accept" && debtor && d.state === 0) set(1);
+    else if (m.op === "decline" && debtor && d.state === 0) drop();
+    else if (m.op === "paid" && debtor && d.state === 1) set(2);
+    else if (m.op === "deny" && creditor && d.state === 2) set(1);
+    else if (m.op === "close" && creditor) drop();
+    else if (m.op === "remind" && creditor && d.state === 1) {
+      if (Date.now() - d.reminded < REMIND_EVERY_MS) return this.send(ws, { t: "debt_error", code: "reminded" });
+      this.sql.exec("UPDATE debts SET reminded = ? WHERE id = ?", Date.now(), d.id);
+    } else return this.send(ws, this.debtsFor(nick));
+    this.debtNews(ws, nick, other, m.op, d);
+  }
+
+  // ---- health: the week's numbers, shown to friends who were named ----
+
+  health(ws, nick, m) {
+    const n = (v) => (Number.isInteger(v) && v >= 0 && v <= 1_000_000_000 ? v : 0);
+    const friends = this.audience(nick, m.to);
+    this.sql.exec("DELETE FROM health_to WHERE nick = ?", nick);
+    if (m.share === true && friends.length) {
+      this.sql.exec("INSERT OR REPLACE INTO health (nick, steps, mined, deaths, ts) VALUES (?, ?, ?, ?, ?)",
+        nick, n(m.steps), n(m.mined), n(m.deaths), Date.now());
+      for (const f of friends) this.sql.exec("INSERT OR IGNORE INTO health_to (nick, friend) VALUES (?, ?)", nick, f);
+    } else {
+      this.sql.exec("DELETE FROM health WHERE nick = ?", nick);
+    }
+    const list = this.sql.exec(
+      `SELECT health.nick, steps, mined, deaths FROM health JOIN health_to ON health_to.nick = health.nick
+       WHERE health_to.friend = ? AND health.ts > ? LIMIT 100`, nick, Date.now() - 8 * 86_400_000).toArray()
+      .filter((r) => !this.apart(nick, r.nick));
+    this.send(ws, { t: "health_top", list });
+  }
+
   // ---- the photo feed: posts everyone sees, with likes ----
 
   /** Whether one of the two has blocked the other: then neither is shown the other's posts. */
@@ -1600,12 +2063,14 @@ export class Hub extends DurableObject {
   /** Posts older than that one as this player gets them, newest first. The photos are fetched apart, like a chat's. */
   feedRows(nick, before, limit) {
     return this.sql.exec(
-      `SELECT id, nick AS "from", text, photo, w, h, ts,
+      `SELECT id, nick AS "from", text, photo, w, h, ts, COALESCE(video, 0) AS video,
+         (SELECT COUNT(*) FROM feed_comments c WHERE c.post = feed.id AND NOT EXISTS (SELECT 1 FROM blocks k
+           WHERE (k.owner = ? AND k.nick = c.nick) OR (k.owner = c.nick AND k.nick = ?))) AS comments,
          (SELECT COUNT(*) FROM feed_likes WHERE post = feed.id) AS likes,
          EXISTS (SELECT 1 FROM feed_likes WHERE post = feed.id AND nick = ?) AS liked
        FROM feed WHERE id < ? AND NOT EXISTS (SELECT 1 FROM blocks b
          WHERE (b.owner = ? AND b.nick = feed.nick) OR (b.owner = feed.nick AND b.nick = ?))
-       ORDER BY id DESC LIMIT ?`, nick, before, nick, nick, limit)
+       ORDER BY id DESC LIMIT ?`, nick, nick, nick, before, nick, nick, limit)
       .toArray().map((r) => ({ ...r, liked: !!r.liked }));
   }
 
@@ -1620,6 +2085,7 @@ export class Hub extends DurableObject {
     const fail = (code) => this.send(ws, { t: "feed_error", code, nonce });
     if (typeof m.data !== "string" || (m.text !== undefined && typeof m.text !== "string")) return fail("bad_post");
     const now = Date.now();
+    this.tidyParts();
     // Counted apart from the posts, so that deleting one gives no new try.
     this.sql.exec("DELETE FROM feed_log WHERE ts <= ?", now - 3_600_000);
     if (this.sql.exec("SELECT COUNT(*) AS n FROM feed_log WHERE nick = ?", nick).one().n >= FEED_PER_HOUR) return fail("limit");
@@ -1631,17 +2097,41 @@ export class Hub extends DurableObject {
       return fail("bad_photo");
     }
     if (bytes.length > MAX_MEDIA || bytes[0] !== 0xff || bytes[1] !== 0xd8) return fail("bad_photo");
+    // A video came ahead in parts; the photo of this post is its first picture.
+    const parts = Number.isInteger(m.video) ? m.video : 0;
+    let video = [];
+    if (parts) {
+      if (parts < 1 || parts > VIDEO_PARTS) return fail("bad_post");
+      video = this.sql.exec("SELECT part, data FROM feed_parts WHERE nick = ? AND nonce = ? AND part < ? ORDER BY part", nick, nonce, parts).toArray();
+      if (video.length !== parts) return fail("failed");
+      const recent = this.sql.exec("SELECT COUNT(*) AS n FROM feed WHERE nick = ? AND video > 0 AND ts > ?", nick, now - 3_600_000).one().n;
+      if (recent >= VIDEOS_PER_HOUR) return fail("video_limit");
+    }
     // One line, without colour codes or marks that turn the writing around.
-    const text = (m.text ?? "").replace(/[\u0000-\u001f\u007f§\u2028-\u202e\u2066-\u2069]/g, " ").trim().slice(0, FEED_TEXT);
+    const text = oneLine(m.text, FEED_TEXT);
     const side = (v) => (Number.isInteger(v) && v > 0 && v <= 4096 ? v : 0);
     const photo = "f-" + crypto.randomUUID();
     const w = side(m.w), h = side(m.h);
     const id = this.sql.exec("INSERT INTO feed (nick, text, photo, data, w, h, ts) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
       nick, text, photo, bytes.buffer, w, h, now).one().id;
     this.sql.exec("INSERT INTO feed_log (nick, ts) VALUES (?, ?)", nick, now);
+    if (parts) {
+      for (const row of video) this.sql.exec("INSERT INTO feed_video (post, part, data) VALUES (?, ?, ?)", id, row.part, row.data);
+      this.sql.exec("UPDATE feed SET video = ? WHERE id = ?", parts, id);
+      this.sql.exec("DELETE FROM feed_parts WHERE nick = ?", nick);
+      // The oldest videos go with their posts, so that they do not fill the store.
+      this.sql.exec("DELETE FROM feed WHERE id IN (SELECT id FROM feed WHERE video > 0 ORDER BY id DESC LIMIT -1 OFFSET ?)", VIDEOS_KEEP);
+    }
     this.sql.exec("DELETE FROM feed WHERE id <= (SELECT id FROM feed ORDER BY id DESC LIMIT 1 OFFSET ?)", FEED_KEEP);
-    this.sql.exec("DELETE FROM feed_likes WHERE post NOT IN (SELECT id FROM feed)");
-    this.send(ws, { t: "feed_posted", nonce, post: { id, from: nick, text, photo, w, h, ts: now, likes: 0, liked: false } });
+    this.tidyFeed();
+    this.send(ws, { t: "feed_posted", nonce, post: { id, from: nick, text, photo, w, h, ts: now, likes: 0, liked: false, comments: 0, video: parts } });
+  }
+
+  /** What belonged to posts that are gone. */
+  tidyFeed() {
+    for (const table of ["feed_likes", "feed_comments", "feed_video"]) {
+      this.sql.exec(`DELETE FROM ${table} WHERE post NOT IN (SELECT id FROM feed)`);
+    }
   }
 
   feedLike(ws, nick, m) {
@@ -1662,12 +2152,90 @@ export class Hub extends DurableObject {
     const me = nick.toLowerCase();
     if (post.nick.toLowerCase() !== me && me !== SELLER) return this.send(ws, { t: "feed_error", code: "not_yours" });
     this.sql.exec("DELETE FROM feed WHERE id = ?", m.id);
-    this.sql.exec("DELETE FROM feed_likes WHERE post = ?", m.id);
+    this.tidyFeed();
     for (const s of this.ctx.getWebSockets()) if (this.nickOf(s)) this.send(s, { t: "feed_gone", id: m.id });
   }
 
-  /** The photo of a post, answered like a chat's. */
+  /** A post this player may see, or null. */
+  seenPost(nick, id) {
+    if (!Number.isInteger(id)) return null;
+    const post = this.sql.exec("SELECT nick FROM feed WHERE id = ?", id).toArray()[0];
+    return post && !this.apart(nick, post.nick) ? post : null;
+  }
+
+  sendComments(ws, nick, id) {
+    if (!this.seenPost(nick, id)) return this.send(ws, { t: "feed_gone", id });
+    const list = this.sql.exec('SELECT id, nick AS "from", text, ts FROM feed_comments WHERE post = ? ORDER BY id DESC LIMIT ?', id, COMMENTS_PER_POST)
+      .toArray().filter((c) => !this.apart(nick, c.from)).reverse();
+    this.send(ws, { t: "feed_comments", id, list });
+  }
+
+  comment(ws, nick, m) {
+    if (!this.seenPost(nick, m.id)) return this.send(ws, { t: "feed_gone", id: m.id });
+    const text = oneLine(m.text, COMMENT_TEXT);
+    if (!text) return this.send(ws, { t: "feed_error", code: "bad_post" });
+    const now = Date.now();
+    // Counted apart from the comments, so that deleting one gives no new try.
+    this.sql.exec("DELETE FROM comment_log WHERE ts <= ?", now - 3_600_000);
+    const recent = this.sql.exec("SELECT COUNT(*) AS n FROM comment_log WHERE nick = ?", nick).one().n;
+    if (recent >= COMMENTS_PER_HOUR) return this.send(ws, { t: "feed_error", code: "comment_limit" });
+    this.sql.exec("INSERT INTO feed_comments (post, nick, text, ts) VALUES (?, ?, ?, ?)", m.id, nick, text, now);
+    this.sql.exec("INSERT INTO comment_log (nick, ts) VALUES (?, ?)", nick, now);
+    this.sql.exec("DELETE FROM feed_comments WHERE post = ? AND id <= (SELECT id FROM feed_comments WHERE post = ? ORDER BY id DESC LIMIT 1 OFFSET ?)",
+      m.id, m.id, COMMENTS_PER_POST);
+    this.sendComments(ws, nick, m.id);
+  }
+
+  /** One's own comment, any under one's own post, or any at all for the seller. */
+  commentDelete(ws, nick, m) {
+    const row = Number.isInteger(m.id) ? this.sql.exec(
+      "SELECT c.post, c.nick AS author, feed.nick AS owner FROM feed_comments c JOIN feed ON feed.id = c.post WHERE c.id = ?", m.id).toArray()[0] : null;
+    if (!row) return;
+    const me = nick.toLowerCase();
+    if (row.author.toLowerCase() !== me && row.owner.toLowerCase() !== me && me !== SELLER) {
+      return this.send(ws, { t: "feed_error", code: "not_yours" });
+    }
+    this.sql.exec("DELETE FROM feed_comments WHERE id = ?", m.id);
+    this.sendComments(ws, nick, row.post);
+  }
+
+  /** Parts of videos that were never posted go after ten minutes, and the oldest when too many wait. */
+  tidyParts() {
+    this.sql.exec("DELETE FROM feed_parts WHERE ts < ?", Date.now() - 600_000);
+    this.sql.exec("DELETE FROM feed_parts WHERE rowid <= (SELECT rowid FROM feed_parts ORDER BY rowid DESC LIMIT 1 OFFSET ?)", PARTS_PENDING);
+  }
+
+  /** A part of the video of a post that is about to be made; one video of a player waits at a time. */
+  feedPart(ws, nick, m) {
+    const nonce = typeof m.nonce === "string" ? m.nonce.slice(0, 40) : "";
+    const fail = () => this.send(ws, { t: "feed_error", code: "bad_video", nonce });
+    if (!nonce || !Number.isInteger(m.i) || m.i < 0 || m.i >= VIDEO_PARTS || typeof m.data !== "string") return fail();
+    let bytes;
+    try {
+      bytes = fromBase64(m.data);
+    } catch {
+      return fail();
+    }
+    if (!bytes.length || bytes.length > MAX_MEDIA) return fail();
+    const now = Date.now();
+    this.sql.exec("DELETE FROM feed_parts WHERE nick = ? AND nonce <> ?", nick, nonce);
+    this.sql.exec("INSERT OR REPLACE INTO feed_parts (nick, nonce, part, data, ts) VALUES (?, ?, ?, ?, ?)", nick, nonce, m.i, bytes.buffer, now);
+    this.tidyParts();
+  }
+
+  /** The photo of a post or a story, or a part of a post's video, answered like a chat's. */
   feedPicture(ws, nick, id) {
+    const video = /^f-v(\d{1,12})\.(\d)$/.exec(id);
+    if (video) {
+      const part = this.seenPost(nick, Number(video[1]))
+        && this.sql.exec("SELECT data FROM feed_video WHERE post = ? AND part = ?", Number(video[1]), Number(video[2])).toArray()[0];
+      return this.send(ws, part ? { t: "media", id, data: toBase64(part.data) } : { t: "media", id });
+    }
+    const story = /^f-s(\d{1,12})$/.exec(id);
+    if (story) {
+      const found = this.seenStory(nick, Number(story[1]));
+      return this.send(ws, found ? { t: "media", id, data: toBase64(found.data) } : { t: "media", id });
+    }
     const row = this.sql.exec("SELECT nick, data FROM feed WHERE photo = ?", id).toArray()[0];
     if (!row || this.apart(nick, row.nick)) return this.send(ws, { t: "media", id });
     this.send(ws, { t: "media", id, data: toBase64(row.data) });
@@ -1981,6 +2549,39 @@ export class Hub extends DurableObject {
     const text = written(reply, MAX_IDEA, true);
     this.sql.exec("UPDATE ideas SET status = ?, reply = ?, reply_ts = ? WHERE id = ?", to, text, Date.now(), id);
     this.sendTo(row.nick, { t: "idea_update", idea: { ...this.ideaJson({ ...row, status: to, reply: text }), nick: row.nick } });
+  }
+
+  // ---- the darknet's stashes ----
+
+  /** Those on the player's game server that are public, left for them or their own. Who left one is never told. */
+  stashList(ws, nick, m, full = false) {
+    this.sql.exec("DELETE FROM stashes WHERE ts < ?", Date.now() - STASH_DAYS * 86_400_000);
+    const server = String(m.server ?? "").slice(0, 128);
+    const me = nick.toLowerCase();
+    const list = this.sql.exec("SELECT * FROM stashes WHERE server = ? AND (dest = '' OR dest = ? OR author = ?) ORDER BY id DESC LIMIT 100",
+      server, nick, nick).toArray()
+      .filter((s) => !this.hides(s.author, nick) && !this.hides(nick, s.author))
+      .map((s) => ({ id: s.id, dim: s.dim, x: s.x, y: s.y, z: s.z, note: s.note,
+        mine: s.author.toLowerCase() === me, forMe: s.dest.toLowerCase() === me }));
+    this.send(ws, { t: "stashes", list, full });
+  }
+
+  stashAdd(ws, nick, m) {
+    const note = written(m.note, MAX_STASH_NOTE);
+    const to = typeof m.to === "string" && isNick(m.to) ? m.to : "";
+    if (!note || ![m.x, m.y, m.z].every(Number.isInteger) || (m.to && !to)) return this.stashList(ws, nick, m);
+    const out = this.sql.exec("SELECT COUNT(*) AS n FROM stashes WHERE author = ?", nick).one().n;
+    if (out >= STASHES_PER_NICK) return this.stashList(ws, nick, m, true);
+    this.sql.exec("INSERT INTO stashes (author, dest, server, dim, x, y, z, note, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      nick, to, String(m.server ?? "").slice(0, 128), String(m.dim ?? "").slice(0, 64), m.x, m.y, m.z, note, Date.now());
+    if (to && !this.hides(to, nick)) this.sendTo(to, { t: "stash_new" });
+    this.stashList(ws, nick, m);
+  }
+
+  /** Its author, or the one it was left for, removes it. */
+  stashTake(ws, nick, m) {
+    if (Number.isInteger(m.id)) this.sql.exec("DELETE FROM stashes WHERE id = ? AND (author = ? OR dest = ?)", m.id, nick, nick);
+    this.stashList(ws, nick, m);
   }
 
   idea(ws, nick, m) {

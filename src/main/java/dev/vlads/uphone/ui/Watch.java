@@ -11,19 +11,38 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 /**
  * A smart watch on the wrist while the phone is put away: the real and the game's time, the phone's battery and
- * unread messages, and it flashes for a call or a new message. It stands in the bottom corner on the side of the
- * main hand, opposite the phone's.
+ * unread messages. It is out of the way until its key takes it out, and comes up by itself only while a call rings.
+ * It stands in the bottom corner on the side of the main hand, opposite the phone's.
  */
 public final class Watch {
     private static final float SIZE = 46;
     private static final int SCREEN = 0xFF0A0A0C, WHITE = 0xFFFFFFFF, GREEN = 0xFF1F9D45, BLUE = 0xFF0A6AD0;
 
+    private static final float RISE_MS = 160;
+    /** How far the wrist is raised, 0 to 1, and when that was last reckoned. */
+    private static float raised;
+    private static long seen;
+
     private Watch() {
+    }
+
+    /** The watch's key: out, or away again. A watch switched off in Settings is switched on by asking for it. */
+    public static void toggle() {
+        PhoneConfig cfg = PhoneConfig.get();
+        cfg.watchOut = !cfg.watch || !cfg.watchOut;
+        cfg.watch = true;
+        cfg.save();
     }
 
     public static void hud(GuiGraphicsExtractor g, DeltaTracker delta) {
         Minecraft mc = Minecraft.getInstance();
-        if (!PhoneConfig.get().watch || mc.player == null || mc.gui.screen() != null || mc.gui.hud.isHidden()
+        PhoneConfig cfg = PhoneConfig.get();
+        long now = System.currentTimeMillis();
+        float step = Math.min(RISE_MS, now - seen) / RISE_MS;
+        seen = now;
+        boolean wanted = cfg.watch && (cfg.watchOut || Calls.ringing());
+        raised = Math.max(0, Math.min(1, raised + (wanted ? step : -step)));
+        if (raised <= 0 || !cfg.watch || mc.player == null || mc.gui.screen() != null || mc.gui.hud.isHidden()
                 || Phone.INSTANCE.isOut()) return;
         float k = Draw.k;
         Draw.k = mc.getWindow().getGuiScale();
@@ -33,7 +52,7 @@ public final class Watch {
         // In a narrow window it moves up, clear of the hotbar and the slot beside it.
         float hotbar = 91 + 32;
         if (left ? x + SIZE + 4 > g.guiWidth() / 2f - hotbar : x - 4 < g.guiWidth() / 2f + hotbar) y -= 28;
-        draw(g, x, y);
+        draw(g, x, y + (1 - raised) * (1 - raised) * (g.guiHeight() - y + 12)); // the arm comes up from below
         Draw.k = k;
     }
 

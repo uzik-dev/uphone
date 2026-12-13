@@ -6,6 +6,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
+import dev.vlads.uphone.net.Attachments;
 import dev.vlads.uphone.net.Messenger;
 import dev.vlads.uphone.net.Relay;
 import dev.vlads.uphone.net.Shop;
@@ -13,7 +14,10 @@ import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Emoji;
 import dev.vlads.uphone.ui.Phone;
 import dev.vlads.uphone.ui.TextField;
+import dev.vlads.uphone.video.Clip;
 import dev.vlads.uphone.video.Frames;
+import dev.vlads.uphone.video.LiveTexture;
+import dev.vlads.uphone.video.Track;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.CharacterEvent;
@@ -39,19 +43,24 @@ import java.util.UUID;
  * those who blocked this player. On the open Duo the posts stand in a grid.
  */
 public class FeedApp extends App {
-    private enum Page {FEED, PICK, COMPOSE, PHOTO}
+    private enum Page {FEED, PICK, COMPOSE, PHOTO, COMMENTS}
 
-    private enum Tap {PHOTO, LIKE, DELETE}
+    private enum Tap {PHOTO, LIKE, DELETE, COMMENT}
 
-    private static final float TOP = Phone.STATUS + 40, MARGIN = 10, GAP = 8, HEAD = 22, FOOT = 18, LINE = 10;
+    private static final float ROW_Y = Phone.STATUS + 40, TOP = ROW_Y + Stories.ROW, MARGIN = 10, GAP = 8, HEAD = 22, FOOT = 18, LINE = 10;
     private static final float PICK_Y = 62, FORM_W = 300, PREVIEW_Y = 52, PREVIEW_H = 220, FIELD_Y = 282, POST_Y = 336;
     private static final int MAX_CAPTION = 140, MAX_BYTES = 330_000;
     private static final int RED = 0xFFFF3B30;
 
     /** A post as the relay gave it; {@code photo} is the id its picture is fetched by, like one of a chat. */
-    private record Post(long id, String from, String text, String photo, int w, int h, long ts, int likes, boolean liked) {
+    private record Post(long id, String from, String text, String photo, int w, int h, long ts, int likes, boolean liked,
+                        int comments, int video) {
         Post like(int count, boolean mine) {
-            return new Post(id, from, text, photo, w, h, ts, count, mine);
+            return new Post(id, from, text, photo, w, h, ts, count, mine, comments, video);
+        }
+
+        Post commented(int count) {
+            return new Post(id, from, text, photo, w, h, ts, likes, liked, count, video);
         }
     }
 
@@ -80,9 +89,29 @@ public class FeedApp extends App {
     private long askedAt;
     private Post viewed; // the photo of the PHOTO page
     private final Zoom zoom = new Zoom();
+    private final Comments comments;
+    private final Stories stories;
+    /** The stories' camera, a swipe to the right of the feed. */
+    private final StoryCamera camera;
+    /** A finger on the feed: whether it was a tap or a swipe is known when it is let go. */
+    private boolean touched;
+    private double touchX, touchY;
+    /** The photo being picked goes into a story, not into a post. */
+    private boolean forStory;
+    /** The video of the post on the PHOTO page: its parts put together, and the picture now shown. */
+    private final LiveTexture screen = new LiveTexture(UPhone.id("feed_clip"));
+    private Clip clip;
+    private Track track;
+    private boolean clipBroken;
+    private volatile boolean decoding;
+    private long clipStart;
+    private int shownFrame;
 
     public FeedApp() {
         super("feed");
+        comments = new Comments((id, count) -> posts.replaceAll(p -> p.id == id ? p.commented(count) : p));
+        stories = new Stories(this::say);
+        camera = new StoryCamera(this, stories::post);
         Messenger.HANDLERS.put("feed", this::received);
         Messenger.HANDLERS.put("feed_posted", this::posted);
         Messenger.HANDLERS.put("feed_like", m -> {
@@ -93,7 +122,10 @@ public class FeedApp extends App {
         Messenger.HANDLERS.put("feed_gone", m -> {
             long id = m.get("id").getAsLong();
             posts.removeIf(p -> p.id == id);
-            if (page == Page.PHOTO && viewed != null && viewed.id == id) page = Page.FEED;
+            if (page == Page.PHOTO && viewed != null && viewed.id == id || page == Page.COMMENTS && comments.post() == id) {
+                unfocus();
+                page = Page.FEED;
+            }
         });
         Messenger.HANDLERS.put("feed_error", m -> {
             String code = m.get("code").getAsString();
@@ -108,7 +140,8 @@ public class FeedApp extends App {
     private static Post read(JsonObject o) {
         return new Post(o.get("id").getAsLong(), o.get("from").getAsString(), o.get("text").getAsString(),
                 o.get("photo").getAsString(), o.get("w").getAsInt(), o.get("h").getAsInt(), o.get("ts").getAsLong(),
-                o.get("likes").getAsInt(), o.get("liked").getAsBoolean());
+                o.get("likes").getAsInt(), o.get("liked").getAsBoolean(),
+                o.has("comments") ? o.get("comments").getAsInt() : 0, o.has("video") ? o.get("video").getAsInt() : 0);
     }
 
     private void received(JsonObject m) {
@@ -154,6 +187,7 @@ public class FeedApp extends App {
         askedPageAt = 0;
         liking = 0;
         scroll = 0;
+        stories.reload();
     }
 
     @Override
@@ -161,6 +195,8 @@ public class FeedApp extends App {
         super.open(phone);
         caption.placeholder = tr("uphone.feed.caption");
         asked = 0;
+        if (stories.watching()) stories.close();
+        camera.close();
         reload();
     }
 
@@ -178,33 +214,51 @@ public class FeedApp extends App {
 
     @Override
     public int background() {
-        return page == Page.PHOTO ? 0xFF000000 : Ui.GROUP_BG;
+        return dark() ? 0xFF000000 : Ui.GROUP_BG;
     }
 
     @Override
     public boolean dark() {
-        return page == Page.PHOTO;
+        return page == Page.PHOTO || page == Page.FEED && (stories.watching() || camera.isOpen());
     }
 
     @Override
     public void hidden() {
         unfocus();
+        camera.close();
+        silence();
+    }
+
+    /** The open video's sound stops; it starts again when the video is drawn. */
+    private void silence() {
+        if (track != null) track.stop();
+        track = null;
     }
 
     @Override
     public void unfocus() {
         caption.focus(false);
+        comments.unfocus();
     }
 
     @Override
     public boolean typing() {
-        return caption.focused();
+        return caption.focused() || comments.typing();
     }
 
     @Override
     public boolean back() {
+        if (camera.isOpen()) {
+            camera.back();
+            return true;
+        }
+        if (page == Page.FEED && stories.watching()) {
+            stories.close();
+            return true;
+        }
         if (page == Page.FEED) return false;
         unfocus();
+        silence();
         page = Page.FEED;
         return true;
     }
@@ -214,12 +268,16 @@ public class FeedApp extends App {
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
         switch (page) {
-            case FEED -> renderFeed(g);
+            case FEED -> {
+                if (camera.isOpen()) camera.render(g, mx, my);
+                else renderFeed(g);
+            }
             case PICK -> renderPick(g);
             case COMPOSE -> Ui.column(g, formX(), formW(), () -> renderCompose(g));
             case PHOTO -> renderPhoto(g);
+            case COMMENTS -> Ui.column(g, formX(), formW(), () -> comments.render(g));
         }
-        if (page != Page.PHOTO && note != null && System.currentTimeMillis() - noteAt < 4000) {
+        if (!dark() && note != null && System.currentTimeMillis() - noteAt < 4000) {
             String shown = Draw.fit(note, Phone.W - 40);
             float w = Draw.font().width(shown) + 20;
             Draw.roundRect(g, (Phone.W - w) / 2, Phone.H - 40, w, 20, 10, 0xE6333336);
@@ -250,6 +308,10 @@ public class FeedApp extends App {
 
     private void renderFeed(GuiGraphicsExtractor g) {
         int w = Phone.W;
+        if (stories.watching()) {
+            stories.render(g);
+            return;
+        }
         Ui.largeTitle(g, title(), Ui.LABEL);
         hits.clear();
         List<Post> list = visible();
@@ -266,10 +328,11 @@ public class FeedApp extends App {
             Draw.centered(g, Draw.fit(status, w - 20), w / 2f, 180, Ui.SECONDARY);
         }
         if (!Relay.feed()) return;
+        if (Relay.more()) stories.renderRow(g, ROW_Y);
 
         float cw = cardW(), bottom = Phone.H - 12;
         float[] used = new float[columns()]; // how far down each column is filled
-        g.enableScissor(0, (int) TOP, w, (int) bottom);
+        Draw.clip(g, 0, (int) TOP, w, (int) bottom);
         for (Post p : list) {
             int col = 0;
             for (int i = 1; i < used.length; i++) if (used[i] < used[col]) col = i;
@@ -293,7 +356,7 @@ public class FeedApp extends App {
     }
 
     private void card(GuiGraphicsExtractor g, Post p, float x, float y, float w, float ph, float h, List<FormattedCharSequence> lines) {
-        Draw.roundRect(g, x, y, w, h, 10, Ui.CELL);
+        Draw.roundRect(g, x, y, w, h, Ui.RADIUS, Ui.CELL);
         Avatar.player(g, p.from, x + 7, y + 4, 14, Ui.CELL);
         boolean sure = sure(p);
         float cross = sure ? 70 : 20;
@@ -306,18 +369,19 @@ public class FeedApp extends App {
         }
 
         float py = y + HEAD;
-        Draw.rect(g, x, py, w, ph, 0xFFE5E5EA);
+        Draw.rect(g, x, py, w, ph, Ui.TINT);
         ChatPictures.Picture picture = ChatPictures.get(p.photo);
         if (picture.tex == null) {
             Draw.centered(g, picture.broken ? "✕" : "…", x + w / 2, py + ph / 2 - 4, Ui.SECONDARY);
         } else {
             // cover the box, cutting what sticks out
             float k = Math.max(w / picture.w, ph / picture.h);
-            g.enableScissor(Math.round(x), Math.round(py), Math.round(x + w), Math.round(py + ph));
+            Draw.clip(g, Math.round(x), Math.round(py), Math.round(x + w), Math.round(py + ph));
             Draw.image(g, picture.tex, x + (w - picture.w * k) / 2, py + (ph - picture.h * k) / 2, picture.w * k,
                     picture.h * k, picture.w, picture.h);
             g.disableScissor();
         }
+        if (p.video > 0) play(g, x + w / 2, py + ph / 2, 15);
         hits.add(new Hit(x, py, w, ph, p, Tap.PHOTO));
 
         float fy = py + ph;
@@ -326,11 +390,27 @@ public class FeedApp extends App {
         Draw.text(g, count, x + 24, fy + 6, p.liked ? RED : Ui.SECONDARY);
         Draw.right(g, when(p.ts), x + w - 8, fy + 6, Ui.SECONDARY);
         hits.add(new Hit(x, fy, 34 + Draw.font().width(count), FOOT, p, Tap.LIKE));
+        // A speech bubble and how many comments.
+        float bx = x + 40 + Draw.font().width(count);
+        Draw.roundRect(g, bx, fy + 4, 12, 9, 4, Ui.SECONDARY);
+        Draw.rect(g, bx + 2, fy + 12, 3, 2.5f, Ui.SECONDARY);
+        String said = String.valueOf(p.comments);
+        Draw.text(g, said, bx + 16, fy + 6, Ui.SECONDARY);
+        hits.add(new Hit(bx - 3, fy, 24 + Draw.font().width(said), FOOT, p, Tap.COMMENT));
 
         float ly = fy + FOOT;
         for (FormattedCharSequence line : lines) {
-            g.text(Draw.font(), line, Math.round(x + 8), Math.round(ly), Ui.LABEL, false);
+            g.text(Draw.font(), line, Math.round(x + 8), Math.round(ly), Draw.ink(Ui.LABEL), false);
             ly += LINE;
+        }
+    }
+
+    /** The round "play" mark over a video. */
+    private static void play(GuiGraphicsExtractor g, float cx, float cy, float r) {
+        Draw.circle(g, cx, cy, r, 0x99000000);
+        for (int i = 0; i < r; i++) {
+            float half = (r - i) * 0.55f;
+            Draw.rect(g, cx - r * 0.3f + i * 0.8f, cy - half, 0.8f, 2 * half, 0xFFFFFFFF);
         }
     }
 
@@ -354,8 +434,9 @@ public class FeedApp extends App {
         return asked == p.id && System.currentTimeMillis() - askedAt < 3000;
     }
 
-    private static List<Gallery.Photo> pickable() {
-        return Gallery.photos().stream().filter(p -> !p.video && !p.gif).toList();
+    /** A story takes a photo; a post takes a video too. */
+    private List<Gallery.Photo> pickable() {
+        return Gallery.photos().stream().filter(p -> !p.gif && (!p.video || !forStory)).toList();
     }
 
     // The picker's grid: three across on a narrow screen, more where there is room.
@@ -377,7 +458,8 @@ public class FeedApp extends App {
 
     private void renderPick(GuiGraphicsExtractor g) {
         Draw.text(g, tr("uphone.feed.cancel"), 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.centered(g, tr("uphone.feed.pick"), Phone.W / 2f, Phone.STATUS + 22, Ui.LABEL);
+        String title = forStory ? tr("uphone.story.pick", Stories.friends()) : tr("uphone.feed.pick");
+        Draw.centered(g, Draw.fit(title, Phone.W - 12), Phone.W / 2f, Phone.STATUS + 22, Ui.LABEL);
         List<Gallery.Photo> list = pickable();
         if (list.isEmpty()) {
             Draw.centered(g, tr("uphone.feed.no_photos"), Phone.W / 2f, 180, Ui.SECONDARY);
@@ -386,18 +468,19 @@ public class FeedApp extends App {
         int cols = pickCols();
         float cw = pickW(), ch = pickH();
         pickScroll = Math.max(0, Math.min(pickScroll, pickMax(list.size()))); // the width may have changed
-        g.enableScissor(0, (int) PICK_Y, Phone.W, Phone.H - 12);
+        Draw.clip(g, 0, (int) PICK_Y, Phone.W, Phone.H - 12);
         for (int i = 0; i < list.size(); i++) {
             float x = 4 + i % cols * (cw + 4), y = PICK_Y + i / cols * (ch + 4) - pickScroll;
             if (y < PICK_Y - ch || y > Phone.H) continue;
             Gallery.Photo p = list.get(i);
             Gallery.want(p);
-            Draw.rect(g, x, y, cw, ch, 0xFFE5E5EA);
+            Draw.rect(g, x, y, cw, ch, Ui.TINT);
             if (p.tex == null) continue;
             float k = Math.max(cw / p.w, ch / p.h);
-            g.enableScissor(Math.round(x), Math.round(y), Math.round(x + cw), Math.round(y + ch));
+            Draw.clip(g, Math.round(x), Math.round(y), Math.round(x + cw), Math.round(y + ch));
             Draw.image(g, p.tex, x + (cw - p.w * k) / 2, y + (ch - p.h * k) / 2, p.w * k, p.h * k, p.w, p.h);
             g.disableScissor();
+            if (p.video) play(g, x + cw / 2, y + ch / 2, 10);
         }
         g.disableScissor();
     }
@@ -415,7 +498,7 @@ public class FeedApp extends App {
         int w = Phone.W;
         Draw.text(g, "<", 12, Phone.STATUS + 8, Ui.BLUE);
         Draw.centered(g, tr("uphone.feed.new"), w / 2f, Phone.STATUS + 8, Ui.LABEL);
-        Draw.roundRect(g, 12, PREVIEW_Y, w - 24, PREVIEW_H, 10, 0xFFE5E5EA);
+        Draw.roundRect(g, 12, PREVIEW_Y, w - 24, PREVIEW_H, 10, Ui.TINT);
         if (chosen != null) {
             Gallery.want(chosen);
             if (chosen.tex == null) {
@@ -424,6 +507,10 @@ public class FeedApp extends App {
                 float k = Math.min((w - 32f) / chosen.w, (PREVIEW_H - 8) / chosen.h);
                 Draw.image(g, chosen.tex, (w - chosen.w * k) / 2, PREVIEW_Y + (PREVIEW_H - chosen.h * k) / 2,
                         chosen.w * k, chosen.h * k, chosen.w, chosen.h);
+                if (chosen.video) {
+                    play(g, w / 2f, PREVIEW_Y + PREVIEW_H / 2, 16);
+                    Draw.centered(g, tr("uphone.feed.video_note", Clip.SECONDS), w / 2f, PREVIEW_Y + PREVIEW_H - 14, Ui.SECONDARY);
+                }
             }
         }
         Draw.roundRect(g, 12, FIELD_Y, w - 24, 26, 13, 0xFFFFFFFF);
@@ -432,13 +519,30 @@ public class FeedApp extends App {
         boolean ready = !posting && chosen != null && Relay.feed();
         Draw.roundRect(g, 12, POST_Y, w - 24, 26, 13, ready ? Ui.BLUE : 0xFFC7C7CC);
         Draw.centered(g, tr(posting ? "uphone.feed.posting" : "uphone.feed.post"), w / 2f, POST_Y + 9, 0xFFFFFFFF);
+        if (chosen == null || !chosen.video) return;
+        PhoneConfig cfg = PhoneConfig.get();
+        for (int row = 0; row < 2; row++) {
+            float y = POST_Y + 32 + row * 17;
+            Draw.text(g, Draw.fit(tr(row == 0 ? "uphone.feed.clip_quality" : "uphone.feed.clip_size"), 56), 12, y + 3, Ui.SECONDARY);
+            float each = (w - 80) / 3f;
+            for (int i = 0; i < 3; i++) {
+                boolean on = (row == 0 ? cfg.clipQuality : cfg.clipSize) == i;
+                Draw.roundRect(g, 70 + i * each, y, each - 2, 14, 7, on ? Ui.BLUE : Ui.TINT);
+                Draw.centered(g, Draw.fit(tr("uphone.feed.clip." + row + "." + i), each - 4), 70 + i * each + each / 2 - 1, y + 3,
+                        on ? 0xFFFFFFFF : Ui.LABEL);
+            }
+        }
     }
 
     private void renderPhoto(GuiGraphicsExtractor g) {
         Draw.rect(g, 0, 0, Phone.W, Phone.H, 0xFF000000);
         ChatPictures.Picture p = ChatPictures.get(viewed.photo);
-        if (p.tex != null) {
+        boolean moving = viewed.video > 0 && renderClip(g);
+        if (!moving && p.tex != null) {
             zoom.draw(g, p.tex, p.w, p.h, 0, Phone.STATUS + 24, Phone.W, Phone.H - 2 * (Phone.STATUS + 24));
+            if (viewed.video > 0) {
+                Draw.centered(g, tr(clipBroken ? "uphone.feed.video_broken" : "uphone.feed.loading"), Phone.W / 2f, Phone.H - 70, 0xFFAAAAAA);
+            }
         }
         Draw.text(g, "<", 12, Phone.STATUS + 8, 0xFFFFFFFF);
         Draw.centered(g, Draw.fit(PhoneConfig.nameOf(viewed.from), Phone.W - 60), Phone.W / 2f, Phone.STATUS + 8, 0xFFFFFFFF);
@@ -449,18 +553,80 @@ public class FeedApp extends App {
         }
     }
 
+    /** Plays the post's video over and over; false while it is not here yet. */
+    private boolean renderClip(GuiGraphicsExtractor g) {
+        if (clip == null && !clipBroken) {
+            byte[][] parts = new byte[Math.min(viewed.video, Clip.PARTS)][];
+            boolean all = true;
+            for (int i = 0; i < parts.length; i++) {
+                String id = "f-v" + viewed.id + "." + i;
+                parts[i] = Attachments.get(id);
+                if (parts[i] == null) all = false;
+                if (Attachments.gone(id)) clipBroken = true;
+            }
+            if (all) {
+                try {
+                    clip = Clip.read(parts);
+                    clipStart = System.currentTimeMillis();
+                    shownFrame = -1;
+                } catch (IOException e) {
+                    clipBroken = true;
+                }
+            }
+        }
+        if (clip == null) return false;
+        long played = (System.currentTimeMillis() - clipStart) % (clip.frames.size() * 1000L / clip.fps);
+        if (clip.sound != null) {
+            if (track == null) track = new Track(clip.sound);
+            track.play(played / 1000.0);
+        }
+        int frame = (int) (played * clip.fps / 1000 % clip.frames.size());
+        if (frame != shownFrame && !decoding) {
+            decoding = true;
+            shownFrame = frame;
+            byte[] jpeg = clip.frames.get(frame);
+            Frames.WORKER.execute(() -> {
+                try {
+                    screen.offer(Frames.decodeRemote(jpeg, 640));
+                } catch (IOException | RuntimeException e) {
+                    UPhone.LOG.debug("Bad picture in a video", e);
+                }
+                decoding = false;
+            });
+        }
+        if (!screen.ready()) return false;
+        float top = Phone.STATUS + 24, h = Phone.H - 2 * top;
+        float k = Math.min(Phone.W / (float) screen.width(), h / screen.height());
+        Draw.image(g, screen.id, (Phone.W - screen.width() * k) / 2, top + (h - screen.height() * k) / 2,
+                screen.width() * k, screen.height() * k, screen.width(), screen.height());
+        return true;
+    }
+
     // ---- taps ----
 
     @Override
     public boolean click(double mx, double my) {
         switch (page) {
             case FEED -> {
-                return clickFeed(mx, my);
+                if (camera.isOpen()) camera.press(mx, my);
+                else if (stories.watching()) return clickFeed(mx, my);
+                else {
+                    touched = true;
+                    touchX = mx;
+                    touchY = my;
+                }
             }
             case PICK -> clickPick(mx, my);
             case COMPOSE -> {
                 int x = formX();
                 Ui.column(formW(), () -> clickCompose(mx - x, my));
+            }
+            case COMMENTS -> {
+                int x = formX();
+                Ui.column(formW(), () -> {
+                    if (!comments.click(mx - x, my) && my >= Phone.STATUS && mx - x < 60) back();
+                });
+                phone.click();
             }
             case PHOTO -> {
                 if (my < Phone.STATUS + 24) {
@@ -475,10 +641,26 @@ public class FeedApp extends App {
     }
 
     private boolean clickFeed(double mx, double my) {
+        if (stories.watching()) {
+            stories.click(mx, my);
+            phone.click();
+            return true;
+        }
         if (!Relay.feed()) return false;
+        if (my >= ROW_Y && my < TOP && Relay.more()) {
+            if (stories.clickRow(mx)) {
+                forStory = true;
+                pickScroll = 0;
+                Gallery.refresh();
+                page = Page.PICK;
+            }
+            phone.click();
+            return true;
+        }
         if (my < TOP) {
             if (my < Phone.STATUS) return false;
             if (mx > Phone.W - 40) {
+                forStory = false;
                 pickScroll = 0;
                 Gallery.refresh();
                 page = Page.PICK;
@@ -504,7 +686,16 @@ public class FeedApp extends App {
             case PHOTO -> {
                 viewed = p;
                 zoom.reset();
+                clip = null;
+                silence();
+                clipBroken = false;
+                screen.clear();
                 page = Page.PHOTO;
+            }
+            case COMMENT -> {
+                if (!Relay.more()) return;
+                comments.open(p.id, p.from.equalsIgnoreCase(Messenger.me()));
+                page = Page.COMMENTS;
             }
             case LIKE -> {
                 JsonObject o = Relay.json("feed_like");
@@ -540,6 +731,12 @@ public class FeedApp extends App {
         int col = (int) ((mx - 4) / (pickW() + 4)), row = (int) ((my - PICK_Y + pickScroll) / (pickH() + 4));
         int i = row * cols + col;
         if (col < 0 || col >= cols || i < 0 || i >= list.size()) return;
+        if (forStory) {
+            stories.post(list.get(i).file);
+            page = Page.FEED;
+            phone.click();
+            return;
+        }
         chosen = list.get(i);
         page = Page.COMPOSE;
         phone.click();
@@ -556,6 +753,12 @@ public class FeedApp extends App {
             page = Page.PICK; // another photo; the words stay
         } else if (Draw.inside(mx, my, 12, POST_Y, w - 24, 26)) {
             post();
+        } else if (chosen != null && chosen.video && my >= POST_Y + 32 && my < POST_Y + 66 && mx >= 70 && mx < w - 10) {
+            PhoneConfig cfg = PhoneConfig.get();
+            int i = Math.min(2, (int) ((mx - 70) / ((w - 80) / 3f)));
+            if (my < POST_Y + 49) cfg.clipQuality = i;
+            else cfg.clipSize = i;
+            cfg.save();
         } else {
             return;
         }
@@ -570,6 +773,10 @@ public class FeedApp extends App {
         String sent = nonce = UUID.randomUUID().toString();
         Path file = chosen.file;
         String text = caption.value().strip();
+        if (chosen.video) {
+            postVideo(Gallery.aviOf(file), text, sent);
+            return;
+        }
         Frames.WORKER.execute(() -> {
             try (NativeImage img = Frames.decode(Files.readAllBytes(file), 960)) {
                 float quality = 0.85f;
@@ -597,20 +804,74 @@ public class FeedApp extends App {
         });
     }
 
+    /** The video goes ahead in parts; the post then names how many there are. */
+    private void postVideo(Path avi, String text, String sent) {
+        if (!Relay.more()) {
+            posting = false;
+            say(tr("uphone.feed.old_server"));
+            return;
+        }
+        Frames.WORKER.execute(() -> {
+            try {
+                Clip.Packed video = Clip.pack(avi, PhoneConfig.get().clipQuality, PhoneConfig.get().clipSize);
+                Minecraft.getInstance().execute(() -> {
+                    for (int i = 0; i < video.parts().length; i++) {
+                        JsonObject o = Relay.json("feed_part");
+                        o.addProperty("nonce", sent);
+                        o.addProperty("i", i);
+                        o.addProperty("data", Base64.getEncoder().encodeToString(video.parts()[i]));
+                        if (!Relay.send(o)) posting = false;
+                    }
+                    JsonObject o = Relay.json("feed_post");
+                    o.addProperty("text", text);
+                    o.addProperty("data", Base64.getEncoder().encodeToString(video.poster()));
+                    o.addProperty("w", video.width());
+                    o.addProperty("h", video.height());
+                    o.addProperty("video", video.parts().length);
+                    o.addProperty("nonce", sent);
+                    postingAt = System.currentTimeMillis();
+                    if (!Relay.send(o)) posting = false;
+                });
+            } catch (IOException | RuntimeException e) {
+                UPhone.LOG.warn("Could not post the video {}", avi, e);
+                Minecraft.getInstance().execute(() -> {
+                    posting = false;
+                    say(tr("uphone.feed.error.bad_video"));
+                });
+            }
+        });
+    }
+
     @Override
     public void drag(double mx, double my) {
         if (page == Page.PHOTO) zoom.drag(mx, my);
+        else if (page == Page.FEED && camera.isOpen()) camera.drag(mx, my);
     }
 
     @Override
     public void release(double mx, double my) {
-        if (page == Page.PHOTO) zoom.release(mx, my);
+        boolean was = touched;
+        touched = false;
+        if (page == Page.PHOTO) {
+            zoom.release(mx, my);
+        } else if (page == Page.FEED && camera.isOpen()) {
+            camera.release(mx, my);
+        } else if (page == Page.FEED && was) {
+            double dx = mx - touchX, dy = my - touchY;
+            if (dx > 50 && dx > Math.abs(dy) * 1.5) camera.open(phone);
+            else if (Math.hypot(dx, dy) < 8) clickFeed(touchX, touchY);
+        }
     }
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
         switch (page) {
-            case FEED -> scroll = Math.max(0, Math.min(scrollMax, scroll - (float) amount * 24));
+            case FEED -> {
+                if (camera.isOpen()) camera.wheel(amount);
+                else if (my >= ROW_Y && my < TOP) stories.slide(amount);
+                else scroll = Math.max(0, Math.min(scrollMax, scroll - (float) amount * 24));
+            }
+            case COMMENTS -> comments.scroll(amount);
             case PICK -> pickScroll = Math.max(0, Math.min(pickMax(pickable().size()), pickScroll - (float) amount * 24));
             case PHOTO -> zoom.wheel(mx, my, amount);
             case COMPOSE -> {
@@ -621,6 +882,7 @@ public class FeedApp extends App {
 
     @Override
     public boolean key(KeyEvent event) {
+        if (page == Page.COMMENTS) return comments.key(event);
         if (caption.focused() && (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER)) {
             post();
             return true;
@@ -630,6 +892,6 @@ public class FeedApp extends App {
 
     @Override
     public boolean chr(CharacterEvent event) {
-        return caption.chr(event);
+        return page == Page.COMMENTS ? comments.chr(event) : caption.chr(event);
     }
 }

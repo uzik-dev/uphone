@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
+import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.PhoneModel;
 import dev.vlads.uphone.video.Frames;
 import net.fabricmc.loader.api.FabricLoader;
@@ -116,7 +117,7 @@ public final class Avatars {
 
     /** The part of a picture the player chose: brought nearer {@code zoom} times, with its middle at cx, cy (0 to 1). */
     public void set(Path picture, float zoom, float cx, float cy) {
-        shrink(picture, outW, outH, zoom, cx, cy, jpeg -> {
+        shrink(picture, outW, outH, zoom, cx, cy, false, jpeg -> {
             try {
                 Files.createDirectories(file().getParent());
                 Files.write(file(), jpeg);
@@ -129,13 +130,20 @@ public final class Avatars {
 
     /** The middle of a picture as a JPEG small enough for the relay; {@code done} runs on the game thread. */
     static void shrink(Path picture, int outW, int outH, Consumer<byte[]> done) {
-        shrink(picture, outW, outH, 1, 0.5f, 0.5f, done);
+        shrink(picture, outW, outH, 1, 0.5f, 0.5f, false, done);
     }
 
-    private static void shrink(Path picture, int outW, int outH, float zoom, float cx, float cy, Consumer<byte[]> done) {
+    /** The same, with what is see-through in the picture made white: a JPEG has nothing to see through. */
+    static void shrink(Path picture, int outW, int outH, boolean onWhite, Consumer<byte[]> done) {
+        shrink(picture, outW, outH, 1, 0.5f, 0.5f, onWhite, done);
+    }
+
+    private static void shrink(Path picture, int outW, int outH, float zoom, float cx, float cy, boolean onWhite,
+                               Consumer<byte[]> done) {
         Frames.WORKER.execute(() -> {
             try (NativeImage full = Frames.decode(Files.readAllBytes(picture), zoom > 1 ? 2048 : 1024);
                  NativeImage small = Frames.cutTo(full, outW / (float) outH, zoom, cx, cy, outW, outH)) {
+                if (onWhite) whiten(small);
                 byte[] jpeg = Frames.jpeg(small, 0.85f);
                 for (float quality = 0.65f; jpeg.length > MAX_BYTES && quality > 0.2f; quality -= 0.15f) jpeg = Frames.jpeg(small, quality);
                 byte[] fits = jpeg;
@@ -144,6 +152,15 @@ public final class Avatars {
                 UPhone.LOG.warn("Could not shrink {}", picture, e);
             }
         });
+    }
+
+    private static void whiten(NativeImage img) {
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = 0; x < img.getWidth(); x++) {
+                int p = img.getPixel(x, y);
+                img.setPixel(x, y, Draw.mix(0xFFFFFFFF, p | 0xFF000000, (p >>> 24) / 255f));
+            }
+        }
     }
 
     public void remove() {
@@ -217,10 +234,17 @@ public final class Avatars {
 
     /** A JPEG from elsewhere as a texture, made on the game thread. */
     static void texture(byte[] data, String name, int maxSide, BooleanSupplier wanted, Consumer<Picture> done) {
+        texture(data, name, maxSide, null, wanted, done);
+    }
+
+    /** The same, with something done to the picture before the game gets it. */
+    static void texture(byte[] data, String name, int maxSide, Consumer<NativeImage> shape, BooleanSupplier wanted,
+                        Consumer<Picture> done) {
         if (data.length > MAX_BYTES) return;
         Frames.WORKER.execute(() -> {
             try {
                 NativeImage img = Frames.decodeRemote(data, maxSide);
+                if (shape != null) shape.accept(img);
                 Minecraft.getInstance().execute(() -> {
                     if (!wanted.getAsBoolean()) {
                         img.close();

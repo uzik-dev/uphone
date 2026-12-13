@@ -445,6 +445,416 @@ check((await d.wait((m) => m.t === "number_bought")).number === "3333333", "a se
 
 for (const x of [seller, d, eve]) x.close();
 
+// ---- headphones, stickers and the later charms ----
+const gina = client("Gin_" + run, "token-of-gin-" + run + "-xxxxxxxx");
+const hal = client("Hal_" + run, "token-of-hal-" + run + "-xxxxxxxx");
+// Money for them is lost on a seller's jar that cannot read it.
+let shopkeeper = client("UZIK", bossToken);
+await shopkeeper.connect({ digits: 8, phones: true });
+const early2 = await gina.connect();
+check(early2.shop.e2 === undefined && early2.shop.s1 === undefined && early2.shop.h18 === undefined, "nothing new is sold while the seller's phone is old");
+shopkeeper.close();
+shopkeeper = client("UZIK", bossToken);
+await shopkeeper.connect({ digits: 8, phones: true, wear: true, requests: true });
+const later = await hal.connect();
+check(later.shop.e2 === 250 && later.shop.e6 === 150 && later.shop.e1 === undefined && later.shop.s1 === 50 && later.shop.h18 === 300 && later.shop.h22 === undefined,
+  "headphones, stickers and charms are priced, the wired pair is free");
+check(later.personalCharm.v === 0 && !later.personalCharm.waiting, "no charm of one's own yet");
+
+gina.forget();
+gina.send({ t: "phone", on: false, b: 1, st: [10000 * 1 + 2030] });
+const kitsOf = (m) => m.t === "phones" && m.kits?.[gina.nick.toLowerCase()];
+let kit = (await hal.wait(kitsOf)).kits[gina.nick.toLowerCase()];
+check(kit.b === 1 && kit.s.length === 0, "free headphones show with the phone away, an unpaid sticker does not");
+gina.send({ t: "buy", item: "s1" });
+await gina.wait((m) => m.t === "orders" && m.orders.some((o) => o.item === "s1"));
+shopkeeper.send({ t: "paid", from: gina.nick, item: "s1", sum: 50 });
+await gina.wait((m) => m.t === "owned" && m.items.includes("s1"));
+hal.forget();
+gina.send({ t: "phone", on: true, b: 2, st: [10000 * 1 + 2030, 10000 * 2 + 5050, "x", 99999999] });
+kit = (await hal.wait(kitsOf)).kits[gina.nick.toLowerCase()];
+check(kit.b === 0 && kit.s.length === 1 && kit.s[0] === 12030, "only what was paid for is shown");
+
+gina.send({ t: "personal", kind: "charm", data: jpeg });
+check((await shopWhere(gina, (m) => m.personalCharm.waiting)).personal.waiting === false, "a charm request is its own, not a case request");
+const wanted2 = (await shopWhere(shopkeeper, (m) => m.charmAsks.some((x) => x.nick === gina.nick))).charmAsks.find((x) => x.nick === gina.nick);
+shopkeeper.send({ t: "personal_answer", kind: "charm", nick: gina.nick, v: wanted2.v, ok: true, price: 1000 });
+check((await shopWhere(gina, (m) => m.personalCharm.v > 0)).shop.h22 === 1000, "approved at the seller's price");
+hal.send({ t: "personal_get", kind: "charm", nick: gina.nick });
+check((await hal.wait((m) => m.t === "error")).code === "not_seller", "nobody else sees it before it is paid for");
+hal.forget();
+gina.send({ t: "phone", on: true, h: 22 });
+check((await hal.wait((m) => m.t === "phones")).kits[gina.nick.toLowerCase()] === undefined, "nor is it shown hanging");
+
+// A sticker turned: the number past a million is the turn.
+const turned = 41 * 1_000_000 + 10000 * 1 + 4050; // the one she paid for
+gina.send({ t: "phone", on: false, b: 0, st: [turned, 72 * 1_000_000 + 10000 + 1, 41 * 1_000_000 + 10000 * 2 + 1] });
+kit = (await hal.wait((m) => kitsOf(m) && m.kits[gina.nick.toLowerCase()].s.includes(turned))).kits[gina.nick.toLowerCase()];
+check(kit.s.length === 1, "a turned sticker is passed on; a turn too far and an unpaid one are not");
+// A sticker of one's own: asked for, approved at a price, paid and then shown to others.
+const face = Buffer.from([0xff, 0xd8, 1, 2, 3]).toString("base64");
+gina.send({ t: "personal", kind: "sticker", data: face });
+const asked = await shopkeeper.wait((m) => m.t === "shop" && m.stickerAsks?.some((a) => a.nick === gina.nick));
+check(asked.asks.length === 0 || !asked.asks.some((a) => a.nick === gina.nick), "a sticker's picture is not a case's");
+const want = asked.stickerAsks.find((a) => a.nick === gina.nick);
+shopkeeper.send({ t: "personal_answer", kind: "sticker", nick: gina.nick, v: want.v, ok: true, price: 200 });
+const priced = await gina.wait((m) => m.t === "shop" && m.personalSticker?.v > 0);
+check(priced.shop.s99 === 200, "the approved sticker has the seller's price");
+hal.send({ t: "personal_get", kind: "sticker", nick: gina.nick, ask: false });
+check((await hal.wait((m) => m.t === "error" || (m.t === "personal_data" && m.kind === "sticker"))).t === "error",
+  "an unpaid sticker's picture is nobody else's");
+shopkeeper.send({ t: "paid", from: gina.nick, item: "s99", sum: 200 });
+await gina.wait((m) => m.t === "owned" && m.items.includes("s99"));
+hal.send({ t: "personal_get", kind: "sticker", nick: gina.nick, ask: false });
+const shownSticker = await hal.wait((m) => m.t === "personal_data" && m.kind === "sticker" && m.data);
+check(shownSticker.data === face, "once paid it is shown to others");
+gina.send({ t: "phone", on: false, b: 0, st: [10000 * 99 + 5050] });
+kit = (await hal.wait((m) => kitsOf(m) && m.kits[gina.nick.toLowerCase()].s.includes(995050))).kits[gina.nick.toLowerCase()];
+check(kit.s.length === 1, "and hangs on the back in others' games");
+gina.send({ t: "buy", item: "h22" });
+await gina.wait((m) => m.t === "orders" && m.orders.some((o) => o.item === "h22"));
+shopkeeper.send({ t: "paid", from: gina.nick, item: "h22", sum: 1000 });
+await gina.wait((m) => m.t === "owned" && m.items.includes("h22"));
+hal.send({ t: "personal_get", kind: "charm", nick: gina.nick });
+const shown = await hal.wait((m) => m.t === "personal_data");
+check(shown.data === jpeg && shown.kind === "charm", "once paid for, others fetch the charm to draw it");
+
+// From another server nothing is paid: the order waits for the seller.
+const ivy = client("Ivy_" + run, "token-of-ivy-" + run + "-xxxxxxxx");
+const wi = await ivy.connect({ digits: 8, phones: true, wear: true, requests: true });
+check(wi.requests === true, "the seller's phone takes orders without money");
+const ivys = (m, item) => m.t === "orders" && m.orders.find((o) => o.item === item && o.nick.toLowerCase() === ivy.nick.toLowerCase());
+ivy.send({ t: "buy", item: "c7", away: true });
+check(ivys(await ivy.wait((m) => ivys(m, "c7")), "c7").away === 1, "an order from another server is marked");
+check(ivys(await shopkeeper.wait((m) => ivys(m, "c7")), "c7").away === 1, "the seller sees it as one");
+ivy.forget();
+ivy.send({ t: "buy", item: "n1111111", away: true });
+check((await ivy.wait((m) => m.t === "error")).code === "bad_item", "a number is not ordered without money");
+shopkeeper.send({ t: "grant", nick: ivy.nick, item: "c7" });
+check((await ivy.wait((m) => m.t === "owned" && m.items.includes("c7"))).fresh === "c7", "the seller hands it over for nothing");
+ivy.forget();
+ivy.send({ t: "buy", item: "c9" });
+await ivy.wait((m) => ivys(m, "c9"));
+ivy.send({ t: "buy", item: "c9", away: true });
+check(!ivys(await ivy.wait((m) => ivys(m, "c9")), "c9").away, "money on the way is not turned into a request");
+check((await ivy.wait((m) => m.t === "shop_error")).code === "waiting", "and the player is told it waits already");
+for (const i of [3, 4, 5, 6, 8, 10, 11, 12, 13, 14]) ivy.send({ t: "buy", item: "c" + i, away: true });
+await ivy.wait((m) => ivys(m, "c14"));
+ivy.forget();
+ivy.send({ t: "buy", item: "c15", away: true });
+check((await ivy.wait((m) => m.t === "shop_error")).code === "too_many", "one player's requests are limited");
+shopkeeper.send({ t: "dismiss", nick: ivy.nick, item: "c14" });
+await ivy.wait((m) => m.t === "orders" && !ivys(m, "c14") && ivys(m, "c13"));
+check(true, "a refused request leaves the buyer's list");
+shopkeeper.send({ t: "blocks", nicks: [ivy.nick] });
+await new Promise((r) => setTimeout(r, 300));
+ivy.forget();
+ivy.send({ t: "buy", item: "c16", away: true });
+check(!ivys(await ivy.wait((m) => m.t === "orders"), "c16"), "a blocked player's request is not taken");
+shopkeeper.send({ t: "blocks", nicks: [] });
+
+// A seller's phone too old to show the difference gets no requests.
+shopkeeper.close();
+shopkeeper = client("UZIK", bossToken);
+const older = await shopkeeper.connect({ digits: 8, phones: true, wear: true });
+check(!older.orders.some((o) => o.away), "an old seller's phone is not shown requests as if they were paid");
+const jay = client("Jay_" + run, "token-of-jay-" + run + "-xxxxxxxx");
+check((await jay.connect({ digits: 8, phones: true, wear: true })).requests === false, "an old seller's phone takes none");
+jay.send({ t: "buy", item: "c7", away: true });
+check((await jay.wait((m) => m.t === "error")).code === "bad_item", "and the relay refuses them");
+for (const x of [ivy, jay]) x.close();
+
+for (const x of [shopkeeper, gina, hal]) x.close();
+
+// A paired heart: the relay names a partner only when both named each other.
+const kim = client("Kim_" + run, "token-of-kim-" + run + "-xxxxxxxx");
+const lou = client("Lou_" + run, "token-of-lou-" + run + "-xxxxxxxx");
+await kim.connect();
+await lou.connect();
+const kitOf = (m, x) => m.kits?.[x.nick.toLowerCase()];
+kim.forget();
+kim.send({ t: "phone", on: true, h: 1, a: 2, pr: lou.nick });
+let paired = await kim.wait((m) => m.t === "phones" && kitOf(m, kim));
+check(kitOf(paired, kim).a === 2 && !kitOf(paired, kim).p, "a one-sided partner is told to nobody; the charm's place is");
+kim.forget();
+lou.send({ t: "phone", on: true, h: 2, pr: kim.nick, k: 24 });
+paired = await kim.wait((m) => m.t === "phones" && kitOf(m, lou));
+check(kitOf(paired, lou).p === kim.nick.toLowerCase() && kitOf(paired, kim).p === lou.nick.toLowerCase(), "partners who named each other are told");
+check(paired.styles[lou.nick.toLowerCase()] === 2, "the owner's case is shown on nobody else");
+
+// Stashes of the darknet.
+const where = { server: "play.example", dim: "overworld", x: 10, y: 64, z: -5 };
+kim.send({ t: "stash_add", ...where, note: "у дуба", to: "" });
+let st = await kim.wait((m) => m.t === "stashes");
+check(st.list[0]?.mine && st.list[0].note === "у дуба", "a public stash is left");
+lou.forget();
+lou.send({ t: "stash_list", server: where.server });
+let theirStashes = await lou.wait((m) => m.t === "stashes");
+const spot = theirStashes.list.find((s) => s.note === "у дуба" && s.x === 10);
+check(spot && !spot.mine && !("author" in spot), "another player sees it and not who left it");
+lou.send({ t: "stash_take", server: where.server, id: spot.id });
+theirStashes = await lou.wait((m) => m.t === "stashes");
+check(theirStashes.list.some((s) => s.id === spot.id), "a stranger cannot remove a public one");
+kim.send({ t: "stash_add", ...where, note: "тебе", to: lou.nick });
+await lou.wait((m) => m.t === "stash_new");
+await kim.wait((m) => m.t === "stashes");
+lou.send({ t: "stash_list", server: where.server });
+theirStashes = await lou.wait((m) => m.t === "stashes" && m.list.some((s) => s.forMe));
+lou.send({ t: "stash_take", server: where.server, id: theirStashes.list.find((s) => s.forMe).id });
+theirStashes = await lou.wait((m) => m.t === "stashes" && !m.list.some((s) => s.forMe));
+check(true, "the one it was left for removes it");
+lou.send({ t: "stash_list", server: "other.example" });
+theirStashes = await lou.wait((m) => m.t === "stashes" && m.list.length === 0);
+check(true, "another game server has its own");
+kim.send({ t: "stash_take", server: where.server, id: spot.id });
+for (const x of [kim, lou]) x.close();
+
+{
+// What 1.6 added: shut and cracked phones, comments, videos, stories, radios, debts, health.
+const max = client("Max_" + run, "token-of-max-" + run + "-xxxxxxxx");
+const ned = client("Ned_" + run, "token-of-ned-" + run + "-xxxxxxxx");
+const ola = client("Ola_" + run, "token-of-ola-" + run + "-xxxxxxxx");
+const wm = await max.connect();
+check(wm.more === true, "the relay says it knows the new things");
+await ned.connect();
+await ola.connect();
+
+ned.forget();
+max.send({ t: "phone", on: true, m: 0, f: true, x: 2 });
+const seen = await ned.wait((m) => m.t === "phones" && m.shuts.includes(max.nick.toLowerCase()));
+check(seen.kits[max.nick.toLowerCase()].x === 2, "others are told that a phone is shut and how cracked it is");
+
+const tiny = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
+max.send({ t: "feed_part", nonce: "v1", i: 0, data: Buffer.from("part-zero").toString("base64") });
+max.send({ t: "feed_part", nonce: "v1", i: 1, data: Buffer.from("part-one").toString("base64") });
+max.send({ t: "feed_post", nonce: "v1", text: "clip", data: tiny, w: 100, h: 200, video: 2 });
+const posted = await max.wait((m) => m.t === "feed_posted" && m.nonce === "v1");
+check(posted.post.video === 2, "a video post is made of its parts");
+ned.send({ t: "media", id: "f-v" + posted.post.id + ".1" });
+const part = await ned.wait((m) => m.t === "media" && m.id === "f-v" + posted.post.id + ".1");
+check(Buffer.from(part.data ?? "", "base64").toString() === "part-one", "a part of a video is fetched");
+max.send({ t: "feed_post", nonce: "v2", text: "", data: tiny, video: 1 });
+check((await max.wait((m) => m.t === "feed_error")).code === "failed", "a video that never came is not posted");
+
+ned.send({ t: "feed_comment", id: posted.post.id, text: "  §класс\n  " });
+let cm = await ned.wait((m) => m.t === "feed_comments" && m.id === posted.post.id);
+check(cm.list.length === 1 && cm.list[0].text === "класс", "a comment is left as one clean line");
+const comment = cm.list[0].id;
+ola.send({ t: "feed_comment_delete", id: comment });
+check((await ola.wait((m) => m.t === "feed_error")).code === "not_yours", "a stranger cannot delete it");
+ola.send({ t: "feed", before: 0 });
+const page = await ola.wait((m) => m.t === "feed");
+check(page.posts.find((p) => p.id === posted.post.id)?.comments === 1, "the feed counts comments");
+max.send({ t: "feed_comment_delete", id: comment });
+cm = await max.wait((m) => m.t === "feed_comments" && m.id === posted.post.id);
+check(cm.list.length === 0, "the post's owner removes a comment under it");
+
+max.send({ t: "story_post", data: tiny, w: 10, h: 20, to: [ned.nick] });
+let stories = await max.wait((m) => m.t === "stories");
+const story = stories.list.find((s) => s.from === max.nick);
+check(!!story, "a story is added");
+ned.send({ t: "story_list" });
+stories = await ned.wait((m) => m.t === "stories");
+check(stories.list.some((s) => s.id === story.id && !s.seen), "a named friend sees it");
+ola.send({ t: "story_list" });
+check(!(await ola.wait((m) => m.t === "stories")).list.some((s) => s.id === story.id), "nobody else does");
+ola.send({ t: "media", id: "f-s" + story.id });
+check(!(await ola.wait((m) => m.t === "media" && m.id === "f-s" + story.id)).data, "nor can fetch its photo");
+ned.send({ t: "story_see", id: story.id });
+max.forget();
+max.send({ t: "story_list" });
+check((await max.wait((m) => m.t === "stories")).list.find((s) => s.id === story.id).views === 1, "the owner sees the view");
+max.send({ t: "story_del", id: story.id });
+check(!(await max.wait((m) => m.t === "stories")).list.some((s) => s.id === story.id), "and takes the story down");
+
+max.send({ t: "radio_on", name: "Волна", disc: -1 });
+await max.wait((m) => m.t === "radio_me");
+ned.send({ t: "radio_list" });
+const air = await ned.wait((m) => m.t === "radios");
+check(air.list.some((s) => s.nick === max.nick && s.name === "Волна"), "a station is listed");
+ned.send({ t: "radio_join", nick: max.nick });
+check((await ned.wait((m) => m.t === "radio")).name === "Волна", "one tunes in");
+ned.forget();
+max.sendBytes([6, 1, 2, 3, 4, 5]);
+const sound = await ned.wait((m) => m.t === "bin" && m.bytes[0] === 6);
+const n = sound.bytes[1];
+check(Buffer.from(sound.bytes.slice(2, 2 + n)).toString() === max.nick && sound.bytes.slice(2 + n).join() === "1,2,3,4,5",
+  "the listener gets the sound with the host's name");
+max.send({ t: "radio_off" });
+check((await ned.wait((m) => m.t === "radio" && m.off)).from === max.nick, "and is told when it ends");
+
+max.send({ t: "debt_add", nick: ned.nick, amount: 50, note: "за алмазы", theyOwe: true });
+let dn = await ned.wait((m) => m.t === "debts" && m.list.length);
+check(dn.list[0].state === 0 && !dn.list[0].owed, "a debt one is owed waits for the other to agree");
+check((await ned.wait((m) => m.t === "debt_news")).kind === "new", "who is told of it");
+const debt = dn.list[0].id;
+ola.send({ t: "debt_act", id: debt, op: "close" });
+check((await ola.wait((m) => m.t === "debts")).list.length === 0, "a stranger has no say in it");
+ned.send({ t: "debt_act", id: debt, op: "accept" });
+await ned.wait((m) => m.t === "debts" && m.list[0]?.state === 1);
+max.forget();
+max.send({ t: "debt_act", id: debt, op: "remind" });
+await max.wait((m) => m.t === "debts");
+max.send({ t: "debt_act", id: debt, op: "remind" });
+check((await max.wait((m) => m.t === "debt_error")).code === "reminded", "a reminder is not repeated at once");
+ned.forget();
+ned.send({ t: "debt_act", id: debt, op: "paid" });
+await ned.wait((m) => m.t === "debts" && m.list[0]?.state === 2);
+max.forget();
+max.send({ t: "debt_act", id: debt, op: "close" });
+check(!!(await max.wait((m) => m.t === "debts" && m.list.length === 0)), "the one owed closes it");
+max.send({ t: "debt_add", nick: "Nobody_" + run, amount: 1 });
+check((await max.wait((m) => m.t === "debt_error")).code === "nobody", "no debts with someone who was never here");
+
+max.send({ t: "health", share: true, steps: 120, mined: 30, deaths: 1, to: [ned.nick] });
+await max.wait((m) => m.t === "health_top");
+ned.send({ t: "health", share: false, to: [max.nick] });
+let top = await ned.wait((m) => m.t === "health_top");
+check(top.list.some((r) => r.nick === max.nick && r.steps === 120), "a named friend sees the week's numbers");
+ola.send({ t: "health", share: false, to: [max.nick] });
+check((await ola.wait((m) => m.t === "health_top")).list.length === 0, "a stranger does not");
+max.send({ t: "health", share: false, to: [ned.nick] });
+await max.wait((m) => m.t === "health_top");
+ned.forget();
+ned.send({ t: "health", share: false, to: [] });
+top = await ned.wait((m) => m.t === "health_top");
+check(!top.list.some((r) => r.nick === max.nick), "and sharing can be taken back");
+max.send({ t: "health", share: true, steps: 7, mined: 0, deaths: 0, to: [ned.nick] });
+await max.wait((m) => m.t === "health_top");
+ned.forget();
+ned.send({ t: "health", share: false, steps: 0, mined: 0, deaths: 0, to: [] });
+top = await ned.wait((m) => m.t === "health_top");
+check(top.list.some((r) => r.nick === max.nick && r.steps === 7), "one who shares nothing and names nobody still sees friends");
+
+// Comments are counted apart, so that deleting one gives no new try.
+const writer = client("Uma_" + run, "token-of-uma-" + run + "-xxxxxxxx");
+await writer.connect();
+let written;
+for (let i = 0; i < 30; i++) {
+  writer.send({ t: "feed_comment", id: posted.post.id, text: "c" + i });
+  written = await writer.wait((m) => m.t === "feed_comments" && m.list.some((c) => c.text === "c" + i));
+}
+writer.send({ t: "feed_comment_delete", id: written.list.at(-1).id });
+await writer.wait((m) => m.t === "feed_comments");
+writer.send({ t: "feed_comment", id: posted.post.id, text: "again" });
+check((await writer.wait((m) => m.t === "feed_error")).code === "comment_limit", "a deleted comment gives no new try");
+writer.close();
+
+// Only so many parts of videos wait at once, of all players together: the oldest go.
+const uploaders = [];
+for (let i = 0; i < 11; i++) {
+  const x = client("Vid" + i + "_" + run, "token-of-vid" + i + "-" + run + "-xxxxxxxx");
+  await x.connect();
+  for (let part = 0; part < 4; part++) x.send({ t: "feed_part", nonce: "p", i: part, data: "cGFydA==" });
+  x.send({ t: "ping" });
+  await x.wait((m) => m.t === "pong");
+  uploaders.push(x);
+}
+uploaders[0].send({ t: "feed_post", nonce: "p", text: "", data: tiny, video: 4 });
+check((await uploaders[0].wait((m) => m.t === "feed_error")).code === "failed", "the oldest waiting parts make room");
+uploaders[10].send({ t: "feed_post", nonce: "p", text: "", data: tiny, video: 4 });
+check((await uploaders[10].wait((m) => m.t === "feed_posted")).post.video === 4, "the newest stay");
+for (const x of uploaders) x.close();
+
+// A block ends a radio between the two, whichever of them blocks.
+const pamToken = "token-of-pam-" + run + "-xxxxxxxx", rexToken = "token-of-rex-" + run + "-xxxxxxxx";
+const pam = client("Pam_" + run, pamToken);
+const rex = client("Rex_" + run, rexToken);
+await pam.connect();
+await rex.connect();
+const air_ = async () => {
+  pam.forget();
+  pam.send({ t: "radio_on", name: "Pam", disc: -1 });
+  return pam.wait((m) => m.t === "radio_me");
+};
+const tune = async () => {
+  rex.forget();
+  rex.send({ t: "radio_join", nick: pam.nick });
+  return rex.wait((m) => m.t === "radio" && !m.off);
+};
+const block = async (who, nicks) => {
+  who.forget();
+  who.send({ t: "blocks", nicks });
+  await who.wait((m) => m.t === "online");
+};
+await air_();
+await tune();
+rex.forget();
+await block(pam, [rex.nick]);
+check((await rex.wait((m) => m.t === "radio" && m.off)).from === pam.nick, "a listener the host blocks is taken off");
+rex.forget();
+pam.sendBytes([6, 1, 2, 3]);
+check((await air_()).listeners === 0, "and is not counted");
+check(!(await rex.wait((m) => m.t === "bin", 500).catch(() => null)), "nor hears it");
+await block(pam, []);
+await tune();
+rex.forget();
+await block(rex, [pam.nick]);
+check((await rex.wait((m) => m.t === "radio" && m.off)).from === pam.nick, "a host the listener blocks is left");
+check((await air_()).listeners === 0, "and has that listener no more");
+await block(rex, []);
+
+// A second hello on the same connection ends its radio and its tuning.
+await tune();
+rex.forget();
+pam.send({ t: "hello", nick: pam.nick, token: pamToken, v: 1 });
+check((await rex.wait((m) => m.t === "radio" && m.off)).from === pam.nick, "a second hello of the host ends the radio");
+await pam.wait((m) => m.t === "welcome");
+await air_();
+await tune();
+rex.send({ t: "hello", nick: rex.nick, token: rexToken, v: 1 });
+await rex.wait((m) => m.t === "welcome");
+check((await air_()).listeners === 0, "a second hello of a listener takes them off");
+pam.send({ t: "radio_off" });
+
+// Nothing about a debt passes across a block.
+pam.forget();
+rex.forget();
+pam.send({ t: "debt_add", nick: rex.nick, amount: 5, note: "block", theyOwe: true });
+const owed = (await rex.wait((m) => m.t === "debts" && m.list.length)).list[0].id;
+await rex.wait((m) => m.t === "debt_news");
+rex.send({ t: "debt_act", id: owed, op: "accept" });
+await rex.wait((m) => m.t === "debts" && m.list[0]?.state === 1);
+await block(rex, [pam.nick]);
+rex.send({ t: "debts" });
+check((await rex.wait((m) => m.t === "debts")).list.length === 0, "a debt across a block is not listed");
+rex.forget();
+pam.forget();
+pam.send({ t: "debt_act", id: owed, op: "remind" });
+check((await pam.wait((m) => m.t === "debts")).list.length === 0, "nor to the other one");
+pam.send({ t: "debt_act", id: owed, op: "close" });
+await pam.wait((m) => m.t === "debts");
+check(!(await rex.wait((m) => m.t === "debt_news", 500).catch(() => null)), "no reminder comes through");
+await block(rex, []);
+rex.send({ t: "debts" });
+check((await rex.wait((m) => m.t === "debts")).list.find((d) => d.id === owed)?.state === 1, "and nothing was done to it");
+for (const x of [pam, rex]) x.close();
+
+// A debt counts against the one who wrote it down, not against the one it names.
+const tia = client("Tia_" + run, "token-of-tia-" + run + "-xxxxxxxx");
+await tia.connect();
+const lenders = [];
+for (let i = 0; i < 6; i++) {
+  const x = client("Len" + i + "_" + run, "token-of-len" + i + "-" + run + "-xxxxxxxx");
+  await x.connect();
+  for (let j = 0; j < 5; j++) {
+    x.forget();
+    x.send({ t: "debt_add", nick: tia.nick, amount: j + 1, theyOwe: false });
+    await x.wait((m) => m.t === "debts");
+  }
+  lenders.push(x);
+}
+lenders[0].send({ t: "debt_add", nick: tia.nick, amount: 1, theyOwe: false });
+check((await lenders[0].wait((m) => m.t === "debt_error")).code === "limit", "one player writes only a few with the same other");
+tia.forget();
+tia.send({ t: "debt_add", nick: lenders[0].nick, amount: 9, note: "mine", theyOwe: true });
+const answer = await tia.wait((m) => m.t === "debt_error" || m.t === "debts" && m.list.some((d) => d.note === "mine"));
+check(answer.t === "debts", "what strangers wrote does not use up one's limit");
+for (const x of [tia, ...lenders]) x.close();
+
+for (const x of [max, ned, ola]) x.close();
+
+}
 for (const x of [a, b, c, thief]) x.close();
 console.log(failures ? failures + " check(s) failed" : "all relay checks passed");
 process.exit(failures ? 1 : 0);

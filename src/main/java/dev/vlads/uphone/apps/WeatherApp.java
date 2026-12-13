@@ -158,11 +158,11 @@ public class WeatherApp extends App {
                 Draw.circle(g, cx, cy, 12, 0xFFFFD60A);
             }
             case NIGHT -> {
-                Draw.circle(g, cx, cy, 12, 0xFFF2F2F7);
+                Draw.circle(g, cx, cy, 12, Ui.GROUP_BG);
                 Draw.circle(g, cx + 6, cy - 4, 10, Draw.mix(top(s), bottom(s), 0.4f));
             }
             default -> {
-                cloud(g, cx, cy, 1, 0xFFF2F2F7);
+                cloud(g, cx, cy, 1, Ui.GROUP_BG);
                 int drop = s == Sky.SNOW ? 0xFFFFFFFF : 0xFF7FC4FF;
                 for (int i = -1; i <= 1; i++) Draw.roundRect(g, cx + i * 8 - 1, cy + 12, 2.5f, s == Sky.SNOW ? 2.5f : 6, 1.2f, drop);
                 if (s == Sky.STORM) Draw.roundRect(g, cx + 2, cy + 10, 3, 9, 1, 0xFFFFD60A);
@@ -174,10 +174,10 @@ public class WeatherApp extends App {
         switch (s) {
             case CLEAR -> Draw.circle(g, cx, cy, 6, 0xFFFFD60A);
             case NIGHT -> {
-                Draw.circle(g, cx, cy, 6, 0xFFF2F2F7);
+                Draw.circle(g, cx, cy, 6, Ui.GROUP_BG);
                 Draw.circle(g, cx + 3, cy - 2, 5, 0xFF6B7FAF);
             }
-            default -> cloud(g, cx, cy, 0.45f, 0xFFF2F2F7);
+            default -> cloud(g, cx, cy, 0.45f, Ui.GROUP_BG);
         }
     }
 

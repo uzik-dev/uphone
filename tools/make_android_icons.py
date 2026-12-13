@@ -49,6 +49,13 @@ def phone(d):
     g_phone(d, N)
 
 
+def store(d):
+    line(d, [(40, 36), (40, 28), (45, 23), (55, 23), (60, 28), (60, 36)], 5, BLUE)
+    box(d, 24, 34, 76, 78, BLUE, 10)
+    for x, c in ((37, RED), (50, YELLOW), (63, GREEN)):
+        dot(d, x, 56, 5.5, c)
+
+
 def messages(d):
     box(d, 22, 25, 78, 68, WHITE, 10)
     poly(d, [(22, 55), (22, 80), (42, 66)], WHITE)
@@ -351,19 +358,181 @@ def dice(d):
     ring(d, 68, 36, 9, 2.5, "#e8710a")
 
 
+def browser(d):
+    # Goozle: a globe under a magnifying glass.
+    ring(d, 44, 44, 23, 6, "#6750a4")
+    d.ellipse((p(34), p(23), p(54), p(65)), outline="#00668a", width=int(p(4)))
+    line(d, [(24, 44), (64, 44)], 4, "#00668a")
+    line(d, [(62, 62), (76, 76)], 10, "#9c4234")
+
+
+def storage(d):
+    # A chest: lid, box and a lock.
+    box(d, 22, 30, 78, 46, "#ffcc80", 7)
+    box(d, 24, 48, 76, 74, "#ffb74d", 4)
+    box(d, 22, 45, 78, 49, "#5d4037")
+    box(d, 44, 42, 56, 58, WHITE, 3)
+    dot(d, 50, 50, 2.5, "#5d4037")
+
+
+def debts(d):
+    # Two coins passing each other.
+    dot(d, 39, 40, 18, YELLOW)
+    ring(d, 39, 40, 11, 3, "#e8710a")
+    dot(d, 61, 62, 18, WHITE)
+    ring(d, 61, 62, 11, 3, "#9aa0a6")
+    line(d, [(62, 27), (74, 27), (74, 39)], 4.5, WHITE)
+    line(d, [(38, 75), (26, 75), (26, 63)], 4.5, WHITE)
+
+
+def radio(d):
+    # A mast that sends out waves.
+    line(d, [(50, 46), (37, 80)], 5, WHITE)
+    line(d, [(50, 46), (63, 80)], 5, WHITE)
+    line(d, [(43, 66), (57, 66)], 4, WHITE)
+    dot(d, 50, 41, 7, WHITE)
+    for r in (17, 28):
+        for a, b in ((-40, 40), (140, 220)):
+            d.arc((p(50 - r), p(41 - r), p(50 + r), p(41 + r)), a, b, fill=WHITE, width=int(p(5)))
+
+
+def health(d):
+    # A heart with a pulse across it.
+    dot(d, 38, 41, 15, RED)
+    dot(d, 62, 41, 15, RED)
+    poly(d, [(25, 49), (75, 49), (50, 79)], RED)
+    line(d, [(21, 52), (38, 52), (45, 40), (54, 64), (60, 52), (79, 52)], 4.5, WHITE)
+
+
+def ender(d):
+    # A dark chest with a green eye for a lock.
+    box(d, 22, 28, 78, 46, "#1f4d4a", 7)
+    box(d, 24, 48, 76, 74, "#163b39", 4)
+    box(d, 22, 45, 78, 49, "#0b1f1e")
+    dot(d, 50, 48, 9, "#5fe0a8")
+    box(d, 48, 42, 52, 54, "#0b1f1e", 2)
+
+
+def rename(d):
+    # An anvil with a name tag over it.
+    poly(d, [(20, 52), (80, 52), (80, 60), (64, 62), (58, 70), (68, 72), (68, 80), (32, 80), (32, 72), (42, 70), (38, 62),
+             (26, 60)], WHITE)
+    poly(d, [(32, 30), (42, 20), (72, 20), (72, 40), (42, 40)], YELLOW)
+    dot(d, 42, 30, 3, "#455a64")
+    line(d, [(50, 27), (65, 27)], 4, "#455a64")
+    line(d, [(50, 34), (60, 34)], 4, "#455a64")
+
+
+def villagers(d):
+    # An emerald, the thing they trade in.
+    poly(d, [(50, 18), (72, 33), (72, 67), (50, 82), (28, 67), (28, 33)], "#2fbf71")
+    poly(d, [(50, 28), (63, 38), (63, 62), (50, 72), (37, 62), (37, 38)], "#7ee2a8")
+    poly(d, [(50, 28), (37, 38), (37, 50), (50, 40)], WHITE)
+
+
+def portal(d):
+    # A dark frame with the purple of the other side in it.
+    box(d, 27, 18, 73, 82, "#1b1230", 4)
+    box(d, 37, 28, 63, 72, "#9c4dff", 2)
+    line(d, [(43, 40), (52, 36), (57, 42)], 4, "#d7b8ff")
+    line(d, [(42, 60), (48, 66), (57, 60)], 4, "#d7b8ff")
+
+
+def elytra(d):
+    # Two spread wings.
+    poly(d, [(47, 26), (20, 34), (16, 56), (30, 80), (40, 58), (47, 52)], WHITE)
+    poly(d, [(53, 26), (80, 34), (84, 56), (70, 80), (60, 58), (53, 52)], "#dfe7ee")
+    dot(d, 50, 30, 6, "#f4511e")
+
+
+def potions(d):
+    # A round flask, half full.
+    box(d, 43, 20, 57, 45, WHITE, 3)
+    box(d, 39, 18, 61, 25, "#8d6e63", 2)
+    dot(d, 50, 60, 22, WHITE)
+    d.pieslice((p(33), p(43), p(67), p(77)), 0, 180, fill="#e83e8c")
+    dot(d, 42, 66, 3.5, "#ffd1e6")
+    dot(d, 55, 70, 2.5, "#ffd1e6")
+
+
+def taxi(d):
+    # A car from the side, the sign on its roof.
+    box(d, 43, 25, 57, 34, WHITE, 2)
+    poly(d, [(30, 50), (37, 34), (63, 34), (70, 50)], INK)
+    box(d, 18, 48, 82, 68, INK, 7)
+    poly(d, [(39, 39), (48, 39), (48, 48), (35, 48)], "#c2d7fb")
+    poly(d, [(52, 39), (61, 39), (65, 48), (52, 48)], "#c2d7fb")
+    for x in (32, 68):
+        dot(d, x, 68, 9, INK)
+        dot(d, x, 68, 4, WHITE)
+
+
+def wheel(d):
+    for i, c in enumerate((RED, YELLOW, GREEN, BLUE, "#a142f4", "#fb8c00")):
+        d.pieslice((p(20), p(24), p(80), p(84)), i * 60, i * 60 + 60, fill=c)
+    dot(d, 50, 54, 7, WHITE)
+    poly(d, [(42, 14), (58, 14), (50, 32)], INK)
+
+
+def match(d):
+    for x in (37, 63):
+        dot(d, x, 41, 16, WHITE)
+    poly(d, [(23, 49), (77, 49), (50, 81)], WHITE)
+
+
 # Each app: the colour of its round tile and what lies on it.
+def solitaire(d):
+    box(d, 24, 22, 52, 62, "#cfd8dc", 5)
+    box(d, 40, 34, 74, 80, WHITE, 5)
+    poly(d, [(57, 43), (47, 57), (67, 57)], INK)
+    for x in (52, 62):
+        dot(d, x, 57, 5.4, INK)
+    poly(d, [(57, 57), (52, 70), (62, 70)], INK)
+
+
+def nim(d):
+    for y, count in ((30, 1), (50, 2), (70, 3)):
+        for i in range(count):
+            dot(d, 50 + (i - (count - 1) / 2) * 21, y, 9, WHITE)
+
+
+def bracket(d):
+    for y in (24, 40, 60, 76):
+        line(d, [(22, y), (38, y)], 5, WHITE)
+    for a, b in ((24, 40), (60, 76)):
+        line(d, [(38, a), (38, b)], 5, WHITE)
+        line(d, [(38, (a + b) / 2), (56, (a + b) / 2)], 5, WHITE)
+    line(d, [(56, 32), (56, 68)], 5, WHITE)
+    line(d, [(56, 50), (66, 50)], 5, WHITE)
+    dot(d, 73, 50, 8, YELLOW)
+
+
+def guide(d):
+    box(d, 20, 27, 47, 74, WHITE, 4)
+    box(d, 53, 27, 80, 74, WHITE, 4)
+    for y in (38, 50, 62):
+        line(d, [(27, y), (40, y)], 3.5, "#5d4037")
+        line(d, [(60, y), (73, y)], 3.5, "#5d4037")
+
+
 ART = {
-    "phone": (BLUE, phone), "messages": (BLUE, messages), "video": ("#b2dfdb", video), "contacts": ("#4285f4", contacts),
+    "guide": ("#a1562f", guide),
+    "solitaire": ("#00695c", solitaire), "nim": ("#8d6e63", nim), "bracket": ("#3949ab", bracket),
+    "store": (WHITE, store), "phone": (BLUE, phone), "messages": (BLUE, messages), "video": ("#b2dfdb", video), "contacts": ("#4285f4", contacts),
     "settings": ("#cfd8dc", settings), "calculator": ("#174ea6", calculator), "weather": ("#4fa3f7", weather),
     "compass": (INK, compass), "camera": ("#e8eaed", camera), "photos": (WHITE, photos), "maps": ("#e6f4ea", maps),
     "places": ("#00897b", places), "clock": ("#174ea6", clock), "notes": (YELLOW, notes), "music": ("#e8710a", music),
-    "ideas": (WHITE, ideas), "status": (WHITE, status), "tube": ("#7b1fa2", tube), "youtube": (WHITE, youtube),
+    "ideas": (WHITE, ideas), "status": (WHITE, status), "tube": ("#7b1fa2", tube), "youtube": (WHITE, youtube), "browser": ("#ece6f6", browser),
     "craft": ("#8d6e63", craft), "g2048": ("#f9ab00", g2048), "snake": ("#188038", snake), "mines": ("#b0bec5", mines),
     "bird": ("#81d4fa", bird), "bricks": ("#283046", bricks), "blocks": ("#303f9f", blocks), "stack": ("#262b4a", stack),
     "chess": ("#8d6e63", chess), "tictactoe": ("#f1f3f4", tictactoe), "wallet": ("#188038", wallet),
     "feed": ("#d93f7a", feed),
     "market": ("#e8710a", market), "durak": ("#188038", durak), "uno": ("#4527a0", uno),
     "tamagotchi": ("#ec407a", tamagotchi), "remind": ("#f9ab00", remind), "sos": ("#c5221f", sos),
+    "storage": ("#8d6e63", storage), "debts": ("#188038", debts), "radio": ("#5e35b1", radio), "health": (WHITE, health),
+    "ender": ("#37474f", ender), "rename": ("#546e7a", rename),
+    "villagers": ("#e6f4ea", villagers), "portal": ("#4527a0", portal), "elytra": ("#4fa3f7", elytra),
+    "potions": ("#ece6f6", potions), "taxi": (YELLOW, taxi), "wheel": ("#f1f3f4", wheel), "match": ("#ff4f7b", match),
     "list": (WHITE, todo), "dice": ("#7b1fa2", dice), "seabattle": ("#0b57a4", seabattle), "sling": ("#b3e5fc", sling),
 }
 

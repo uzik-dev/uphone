@@ -74,23 +74,26 @@ final class RinkuPage {
             + "m.removeAttribute('data-uphone-paused');var p=m.play();if(p)p.catch(function(){})})";
     private static final String TEXT_FOCUS = "(function(){var e=document.activeElement;"
             + "while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;"
-            + "if(!e)return false;if(e.isContentEditable)return true;"
-            + "if(e.tagName!=='INPUT'&&e.tagName!=='TEXTAREA')return false;"
-            + "return !e.readOnly&&!e.disabled&&!/^(button|submit|reset|checkbox|radio|range|file|color|image|hidden)$/i.test(e.type)})()";
+            + "if(!e)return 0;if(e.isContentEditable)return 1;"
+            + "if(e.tagName!=='INPUT'&&e.tagName!=='TEXTAREA')return 0;"
+            + "if(e.readOnly||e.disabled||/^(button|submit|reset|checkbox|radio|range|file|color|image|hidden)$/i.test(e.type))return 0;"
+            + "return e.type==='password'?2:1})()";
 
     /** Our browsers: the handlers sit on Rinku's one client, which other mods' browsers share. */
     private static final Set<CefBrowser> OURS = ConcurrentHashMap.newKeySet();
     private static CefClient guarded;
 
     /** What the page says of itself. */
-    record State(boolean textFocus, boolean fullscreen) {
+    record State(boolean textFocus, boolean fullscreen, boolean password) {
     }
 
     /** The width in CSS pixels the site is told it has. */
     private float cssWidth;
     float volume = 1;
     private final RinkuBrowser browser;
-    private final String start, home;
+    private String start;
+    /** The site's first page; null for the browser, whose first page is the app's own. */
+    private final String home;
     private int width, height;
     /** 0 = the browser is being created, 1 = being told it is a phone, 2 = on the site. */
     private int stage;
@@ -159,7 +162,7 @@ final class RinkuPage {
             browser.executeJavaScript(VOLUME + "(" + volume + ")", "", 0);
             browser.executeJavaScript(FILL, "", 0);
             // Back from the first page lands on the empty one the browser started with.
-            if (wentBack && "about:blank".equals(browser.getURL())) home();
+            if (home != null && atBlank()) home();
         }
     }
 
@@ -269,7 +272,8 @@ final class RinkuPage {
         try {
             JsonArray value = JsonParser.parseString(done.join()).getAsJsonObject()
                     .getAsJsonObject("result").getAsJsonArray("value");
-            return new State(value.get(0).getAsBoolean(), value.get(1).getAsBoolean());
+            int field = value.get(0).getAsInt();
+            return new State(field > 0, value.get(1).getAsBoolean(), field == 2);
         } catch (RuntimeException e) {
             return null; // the page was changing and gave no value
         }
@@ -280,6 +284,19 @@ final class RinkuPage {
         wentBack = true;
         browser.goBack();
         return true;
+    }
+
+    /** True after going back past the first page, onto the empty one. */
+    boolean atBlank() {
+        return stage == 2 && wentBack && "about:blank".equals(browser.getURL());
+    }
+
+    /** Opens a web address; before the browser is ready it becomes the first page instead. */
+    void load(String url) {
+        if (!web(url)) return;
+        wentBack = false;
+        if (stage == 2) browser.loadURL(url);
+        else start = url;
     }
 
     void reload() {

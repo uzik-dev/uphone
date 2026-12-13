@@ -57,7 +57,7 @@ final class Pocket {
     static float wrap(GuiGraphicsExtractor g, String text, float x, float y, float width, int color, boolean center) {
         for (var line : Draw.font().split(FormattedText.of(text), Math.max(20, (int) width))) {
             int at = center ? Math.round(x - Draw.font().width(line) / 2f) : Math.round(x);
-            g.text(Draw.font(), line, at, Math.round(y), color, false);
+            g.text(Draw.font(), line, at, Math.round(y), Draw.ink(color), false);
             y += 10;
         }
         return y;
@@ -93,6 +93,30 @@ final class Pocket {
     static Messenger.Chat dm(String nick) {
         for (Messenger.Chat c : Messenger.chats()) if (!c.group() && c.title().equalsIgnoreCase(nick)) return c;
         return null;
+    }
+
+    /** How far the player is from a spot, over the ground. */
+    static long far(double x, double z) {
+        var player = Minecraft.getInstance().player;
+        return player == null ? 0 : Math.round(Math.hypot(x - player.getX(), z - player.getZ()));
+    }
+
+    /** The way to a spot by where the player looks: up is straight ahead. */
+    static String arrow(double x, double z) {
+        var player = Minecraft.getInstance().player;
+        if (player == null) return "";
+        double to = Math.toDegrees(Math.atan2(-(x - player.getX()), z - player.getZ()));
+        int eighth = Math.floorMod((int) Math.round((to - player.getYRot()) / 45), 8);
+        return new String[]{"↑", "↗", "→", "↘", "↓", "↙", "←", "↖"}[eighth];
+    }
+
+    /** An item drawn at any size. */
+    static void item(GuiGraphicsExtractor g, net.minecraft.world.item.ItemStack stack, float x, float y, float scale) {
+        g.pose().pushMatrix();
+        g.pose().translate(x, y);
+        g.pose().scale(scale, scale);
+        g.fakeItem(stack, 0, 0);
+        g.pose().popMatrix();
     }
 
     /** The key of the dimension the player is in, "overworld", or empty outside a world. */

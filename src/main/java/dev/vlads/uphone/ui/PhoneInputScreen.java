@@ -19,7 +19,9 @@ import net.minecraft.network.chat.Component;
  * stays still while the cursor is free.
  */
 public class PhoneInputScreen extends Screen {
-    private boolean pressedOnPhone;
+    private boolean pressedOnPhone, holdingCharm;
+    /** The text box the button went down in, or null. */
+    private Selectable selecting;
     private final long openedAt = System.currentTimeMillis();
 
     public PhoneInputScreen() {
@@ -64,6 +66,7 @@ public class PhoneInputScreen extends Screen {
 
     @Override
     public void removed() {
+        Dangle.letGo();
         Phone.INSTANCE.touchEnded();
     }
 
@@ -79,9 +82,16 @@ public class PhoneInputScreen extends Screen {
             p.toggleFold();
             return true;
         }
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && p.grabCharm(event.x(), event.y())) {
+            holdingCharm = true;
+            return true;
+        }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && p.onPhone(event.x(), event.y())) {
             pressedOnPhone = true;
             p.mouseDown(p.lx(event.x()), p.ly(event.y()));
+            // After the app has had the click: it may just have given that box the keyboard.
+            Selectable box = Selectable.ACTIVE[0];
+            selecting = box != null && box.press(event.x(), event.y(), doubleClick) ? box : null;
             return true;
         }
         // A click beside the phone goes back to looking around.
@@ -91,12 +101,17 @@ public class PhoneInputScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        if (holdingCharm) Phone.INSTANCE.dragCharm(event.x(), event.y());
+        if (selecting != null) selecting.dragTo(event.x(), event.y());
         if (pressedOnPhone) Phone.INSTANCE.mouseDrag(Phone.INSTANCE.lx(event.x()), Phone.INSTANCE.ly(event.y()));
         return true;
     }
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        holdingCharm = false;
+        selecting = null;
+        Dangle.letGo();
         if (pressedOnPhone) {
             pressedOnPhone = false;
             Phone.INSTANCE.mouseDrag(Phone.INSTANCE.lx(event.x()), Phone.INSTANCE.ly(event.y()));
@@ -127,6 +142,10 @@ public class PhoneInputScreen extends Screen {
             }
             if (UPhone.foldKey.matches(event)) {
                 p.toggleFold();
+                return true;
+            }
+            if (UPhone.louderKey.matches(event) || UPhone.quieterKey.matches(event)) {
+                p.volume(UPhone.louderKey.matches(event) ? 10 : -10);
                 return true;
             }
             if (UPhone.lockKey.matches(event)) {

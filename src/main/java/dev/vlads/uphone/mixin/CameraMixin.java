@@ -1,6 +1,7 @@
 package dev.vlads.uphone.mixin;
 
 import dev.vlads.uphone.apps.CameraApp;
+import dev.vlads.uphone.apps.StoryCamera;
 import dev.vlads.uphone.ui.Selfie;
 import net.minecraft.client.Camera;
 import org.spongepowered.asm.mixin.Mixin;
@@ -17,7 +18,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public class CameraMixin {
     @ModifyArg(method = "alignWithEntity", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;getMaxZoom(F)F"), index = 0)
     private float uphone$selfieDistance(float distance) {
-        return Selfie.local() ? Math.min(distance, Selfie.CAMERA) : distance;
+        // With masks the camera stands farther off, so that ears, crowns and a friend fit in.
+        return Selfie.local() ? Math.min(distance, StoryCamera.showing() ? 1.35f : Selfie.CAMERA) : distance;
     }
 
     @Inject(method = "calculateFov", at = @At("RETURN"), cancellable = true)

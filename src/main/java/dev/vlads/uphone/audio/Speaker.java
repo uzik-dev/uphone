@@ -20,6 +20,10 @@ public final class Speaker implements AutoCloseable {
     private volatile boolean closed, finishing;
     private volatile float volume = 1;
     private volatile long played;
+    /** A voice: a quiet one is brought up to a level that is easy to hear. */
+    private volatile boolean level;
+    private float boost = 1;
+    private static final float TARGET = 24000, MAX_BOOST = 6, NOISE = 700;
 
     /** {@code keep}: most frames waiting before old ones are dropped. {@code cushion}: frames to wait for before playing. */
     public Speaker(int rate, int channels, int keep, int cushion) {
@@ -34,7 +38,23 @@ public final class Speaker implements AutoCloseable {
 
     /** A call: 16 kHz mono, at most a second of delay. */
     public static Speaker forCall() {
-        return new Speaker(Mic.RATE, 1, 25, 3);
+        return new Speaker(Mic.RATE, 1, 25, 3).levelled();
+    }
+
+    public Speaker levelled() {
+        level = true;
+        return this;
+    }
+
+    /** Down at once when it gets loud, up slowly, and not at all on background noise. */
+    private float boost(short[] frame) {
+        int peak = 0;
+        for (short s : frame) peak = Math.max(peak, Math.abs(s));
+        if (peak > NOISE) {
+            float wanted = Math.max(1, Math.min(MAX_BOOST, TARGET / peak));
+            boost = wanted < boost ? wanted : boost + (wanted - boost) * 0.15f;
+        }
+        return boost;
     }
 
     public void play(short[] frame) {
@@ -63,7 +83,7 @@ public final class Speaker implements AutoCloseable {
     }
 
     public void volume(float v) {
-        volume = Math.max(0, Math.min(1, v));
+        volume = Math.max(0, Math.min(2, v));
     }
 
     private void run() {
@@ -88,9 +108,9 @@ public final class Speaker implements AutoCloseable {
                 }
                 waiting = false;
                 byte[] bytes = new byte[frame.length * 2];
-                float v = volume;
+                float v = volume * (level ? boost(frame) : 1);
                 for (int i = 0; i < frame.length; i++) {
-                    int s = (int) (frame[i] * v);
+                    int s = Math.max(-32768, Math.min(32767, (int) (frame[i] * v)));
                     bytes[i * 2] = (byte) s;
                     bytes[i * 2 + 1] = (byte) (s >> 8);
                 }

@@ -31,8 +31,11 @@ public final class Anim {
         start = Long.MIN_VALUE;
     }
 
+    /** Set while the game runs slowly: everything is where it is going at once. */
+    static boolean instant;
+
     private float raw() {
-        if (start == Long.MIN_VALUE) return to;
+        if (instant || start == Long.MIN_VALUE) return to;
         float t = Math.min(1, (System.nanoTime() - start) / 1e9f / seconds);
         return from + (to - from) * (inOut ? t * t * (3 - 2 * t) : easeOutCubic(t));
     }
@@ -42,7 +45,7 @@ public final class Anim {
     }
 
     public boolean done() {
-        return start == Long.MIN_VALUE || (System.nanoTime() - start) / 1e9f >= seconds;
+        return instant || start == Long.MIN_VALUE || (System.nanoTime() - start) / 1e9f >= seconds;
     }
 
     public float target() {

@@ -1,6 +1,7 @@
 package dev.vlads.uphone.apps;
 
 import dev.vlads.uphone.PhoneConfig;
+import dev.vlads.uphone.ui.Style;
 import dev.vlads.uphone.ui.Banner;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
@@ -54,12 +55,39 @@ public class ClockApp extends App {
 
     @Override
     public boolean dark() {
-        return true;
+        return !Style.android();
     }
 
     @Override
     public int background() {
-        return 0xFF000000;
+        return Style.android() ? Style.page() : 0xFF000000;
+    }
+
+    // The clock is black on a UPhone and light on Android: the colours of either.
+
+    private static int ink() {
+        return Style.android() ? Style.text() : 0xFFFFFFFF;
+    }
+
+    private static int box() {
+        return Style.android() ? Style.tint() : 0xFF1C1C1E;
+    }
+
+    private static int line() {
+        return Style.android() ? Style.separator() : 0xFF333336;
+    }
+
+    private static int hot() {
+        return Style.android() ? Style.accent() : 0xFFFF9F0A;
+    }
+
+    private static int onHot() {
+        return Style.android() ? 0xFFFFFFFF : 0xFF000000;
+    }
+
+    /** Android keeps its tabs at the bottom. */
+    private static float bottomTabs() {
+        return Phone.H - 52;
     }
 
     private long swTime() {
@@ -69,6 +97,11 @@ public class ClockApp extends App {
     private long tLeft() {
         if (tRunning) return Math.max(0, tEnd - System.currentTimeMillis());
         return tLeftWhenPaused >= 0 ? tLeftWhenPaused : tLength;
+    }
+
+    /** What is left of the running timer in milliseconds, 0 when none runs. */
+    public long timerLeft() {
+        return tRunning ? tLeft() : 0;
     }
 
     private boolean tIdle() {
@@ -94,10 +127,17 @@ public class ClockApp extends App {
         }
         // Tabs.
         float ox = tabsLeft();
-        Draw.roundRect(g, ox + TAB_X[0], TABS_Y, TAB_X[3] - TAB_X[0], 22, 8, 0xFF1C1C1E);
-        Draw.roundRect(g, ox + TAB_X[tab] + 2, TABS_Y + 2, TAB_X[tab + 1] - TAB_X[tab] - 4, 18, 7, 0xFF3A3A3C);
-        for (int i = 0; i < TABS.length; i++)
-            Draw.centered(g, tr("uphone.clock." + TABS[i]), ox + (TAB_X[i] + TAB_X[i + 1]) / 2, TABS_Y + 7, 0xFFFFFFFF);
+        if (Style.android()) {
+            Style.header(g, tr("uphone.clock." + TABS[tab]));
+            String[] names = new String[TABS.length];
+            for (int i = 0; i < TABS.length; i++) names[i] = tr("uphone.clock." + TABS[i]);
+            Style.tabs(g, bottomTabs(), names, tab);
+        } else {
+            Draw.roundRect(g, ox + TAB_X[0], TABS_Y, TAB_X[3] - TAB_X[0], 22, 8, 0xFF1C1C1E);
+            Draw.roundRect(g, ox + TAB_X[tab] + 2, TABS_Y + 2, TAB_X[tab + 1] - TAB_X[tab] - 4, 18, 7, 0xFF3A3A3C);
+            for (int i = 0; i < TABS.length; i++)
+                Draw.centered(g, tr("uphone.clock." + TABS[i]), ox + (TAB_X[i] + TAB_X[i + 1]) / 2, TABS_Y + 7, 0xFFFFFFFF);
+        }
         if (!Ui.broad()) {
             renderTool(g, mx, my, false);
             return;
@@ -130,7 +170,7 @@ public class ClockApp extends App {
                 boolean on = idle && tLength == PRESETS[i] * 60_000L;
                 Draw.roundRect(g, 40, y, w - 80, PRESET_ROW - 8, 10, on ? 0xFFFF9F0A : 0xFF1C1C1E);
                 Draw.centered(g, PRESETS[i] + tr("uphone.clock.min"), w / 2f, y + 9, 1.5f,
-                        on ? 0xFF000000 : idle ? 0xFFFFFFFF : 0xFF8A8A8E);
+                        on ? 0xFF000000 : idle ? 0xFFFFFFFF : Ui.SECONDARY);
             }
         } else {
             alarmList(g, SIDE_Y);
@@ -140,7 +180,7 @@ public class ClockApp extends App {
     private void renderStopwatch(GuiGraphicsExtractor g, double mx, double my, boolean split) {
         int w = Phone.W;
         long t = swTime();
-        Draw.centered(g, String.format("%02d:%02d,%02d", t / 60_000, t / 1000 % 60, t / 10 % 100), w / 2f, BIG_Y, 3.5f, 0xFFFFFFFF);
+        Draw.centered(g, String.format("%02d:%02d,%02d", t / 60_000, t / 1000 % 60, t / 10 % 100), w / 2f, BIG_Y, 3.5f, ink());
         button(g, 50, swRunning ? tr("uphone.clock.lap") : tr("uphone.clock.reset"), 0xFF333336, 0xFFFFFFFF, mx, my);
         button(g, w - 50, swRunning ? tr("uphone.clock.stop") : tr("uphone.clock.start"),
                 swRunning ? 0xFF3A1513 : 0xFF0E2A14, swRunning ? 0xFFFF453A : 0xFF30D158, mx, my);
@@ -150,11 +190,11 @@ public class ClockApp extends App {
     /** The laps, the newest first, from {@code y} down. */
     private void laps(GuiGraphicsExtractor g, float y) {
         int w = Phone.W;
-        for (int i = laps.size() - 1; i >= 0 && y < Phone.H - 20; i--) {
+        for (int i = laps.size() - 1; i >= 0 && y < Phone.H - (Style.android() ? 62 : 20); i--) {
             long prev = i == 0 ? 0 : laps.get(i - 1), lap = laps.get(i) - prev;
-            Draw.rect(g, 16, y - 6, w - 32, 0.5f, 0xFF333336);
-            Draw.text(g, tr("uphone.clock.lap_n", i + 1), 18, y, 0xFFFFFFFF);
-            Draw.right(g, String.format("%02d:%02d,%02d", lap / 60_000, lap / 1000 % 60, lap / 10 % 100), w - 18, y, 0xFFFFFFFF);
+            Draw.rect(g, 16, y - 6, w - 32, 0.5f, line());
+            Draw.text(g, tr("uphone.clock.lap_n", i + 1), 18, y, ink());
+            Draw.right(g, String.format("%02d:%02d,%02d", lap / 60_000, lap / 1000 % 60, lap / 10 % 100), w - 18, y, ink());
             y += 20;
         }
     }
@@ -168,8 +208,8 @@ public class ClockApp extends App {
             for (int i = 0; !split && i < PRESETS.length; i++) {
                 float x = presetX(i);
                 boolean on = tLength == PRESETS[i] * 60_000L;
-                Draw.roundRect(g, x - 15, BTN_Y - 52, 30, 18, 9, on ? 0xFFFF9F0A : 0xFF2C2C2E);
-                Draw.centered(g, PRESETS[i] + tr("uphone.clock.min"), x, BTN_Y - 47, on ? 0xFF000000 : 0xFFFFFFFF);
+                Draw.roundRect(g, x - 15, BTN_Y - 52, 30, 18, 9, on ? hot() : box());
+                Draw.centered(g, PRESETS[i] + tr("uphone.clock.min"), x, BTN_Y - 47, on ? onHot() : ink());
             }
         } else {
             long left = tLeft();
@@ -178,17 +218,17 @@ public class ClockApp extends App {
                     : String.format("%02d:%02d", secs / 60, secs % 60);
             // A ring that empties as time runs out.
             float cy = BIG_Y + 6, r = 58;
-            Draw.circle(g, w / 2f, cy, r, 0xFF2C2C2E);
+            Draw.circle(g, w / 2f, cy, r, box());
             float part = tLength <= 0 ? 0 : (float) left / tLength;
             int steps = 90;
             for (int i = 0; i < steps * part; i++) {
                 double a = -Math.PI / 2 + i * 2 * Math.PI / steps;
-                Draw.circle(g, w / 2f + (float) Math.cos(a) * (r - 3), cy + (float) Math.sin(a) * (r - 3), 3, 0xFFFF9F0A);
+                Draw.circle(g, w / 2f + (float) Math.cos(a) * (r - 3), cy + (float) Math.sin(a) * (r - 3), 3, hot());
             }
-            Draw.circle(g, w / 2f, cy, r - 7, 0xFF000000);
-            Draw.centered(g, text, w / 2f, cy - 8, 2.5f, 0xFFFFFFFF);
+            Draw.circle(g, w / 2f, cy, r - 7, background());
+            Draw.centered(g, text, w / 2f, cy - 8, 2.5f, ink());
         }
-        button(g, 50, tr("uphone.clock.cancel"), 0xFF333336, idle ? 0xFF8A8A8E : 0xFFFFFFFF, mx, my);
+        button(g, 50, tr("uphone.clock.cancel"), 0xFF333336, idle ? Ui.SECONDARY : 0xFFFFFFFF, mx, my);
         button(g, w - 50, tr(tRunning ? "uphone.clock.pause" : tLeftWhenPaused >= 0 ? "uphone.clock.resume" : "uphone.clock.start"),
                 tRunning ? 0xFF3A2A0E : 0xFF0E2A14, tRunning ? 0xFFFF9F0A : 0xFF30D158, mx, my);
     }
@@ -198,8 +238,8 @@ public class ClockApp extends App {
         List<PhoneConfig.Alarm> alarms = PhoneConfig.get().alarms;
         picker(g, new int[]{pickHour, pickMinute}, null);
         boolean full = alarms.size() >= MAX_ALARMS;
-        Draw.roundRect(g, w / 2f - 50, ADD_Y, 100, 22, 11, full ? 0xFF2C2C2E : 0xFFFF9F0A);
-        Draw.centered(g, tr("uphone.clock.add"), w / 2f, ADD_Y + 7, full ? 0xFF8A8A8E : 0xFF000000);
+        Draw.roundRect(g, w / 2f - 50, ADD_Y, 100, 22, 11, full ? box() : hot());
+        Draw.centered(g, tr("uphone.clock.add"), w / 2f, ADD_Y + 7, full ? Ui.SECONDARY : onHot());
         if (!split) alarmList(g, LIST_Y);
     }
 
@@ -207,14 +247,14 @@ public class ClockApp extends App {
         int w = Phone.W;
         List<PhoneConfig.Alarm> alarms = PhoneConfig.get().alarms;
         if (alarms.isEmpty()) {
-            Draw.centered(g, tr("uphone.clock.no_alarms"), w / 2f, top + 14, 0xFF8A8A8E);
-            Draw.centered(g, tr("uphone.clock.real_time"), w / 2f, top + 28, 0xFF8A8A8E);
+            Draw.centered(g, tr("uphone.clock.no_alarms"), w / 2f, top + 14, Ui.SECONDARY);
+            Draw.centered(g, tr("uphone.clock.real_time"), w / 2f, top + 28, Ui.SECONDARY);
         }
         for (int i = 0; i < alarms.size() && i < MAX_ALARMS; i++) {
             PhoneConfig.Alarm a = alarms.get(i);
             float y = top + i * ROW;
-            Draw.rect(g, 12, y, w - 24, 0.5f, 0xFF333336);
-            Draw.text(g, time(a.minute), 14, y + 9, 2, a.at > 0 ? 0xFFFFFFFF : 0xFF8A8A8E);
+            Draw.rect(g, 12, y, w - 24, 0.5f, line());
+            Draw.text(g, time(a.minute), 14, y + 9, 2, a.at > 0 ? ink() : Ui.SECONDARY);
             Ui.toggle(g, w - 72, y + 7, a.at > 0);
             Draw.centered(g, "✕", w - 20, y + 13, 0xFFFF453A);
         }
@@ -222,8 +262,8 @@ public class ClockApp extends App {
 
     private void renderRinging(GuiGraphicsExtractor g, double mx, double my) {
         int w = Phone.W;
-        Draw.centered(g, tr("uphone.clock.alarm"), w / 2f, 80, 0xFFFF9F0A);
-        Draw.centered(g, time(ringMinute), w / 2f, BIG_Y - 10, 3.5f, 0xFFFFFFFF);
+        Draw.centered(g, tr("uphone.clock.alarm"), w / 2f, 80, hot());
+        Draw.centered(g, time(ringMinute), w / 2f, BIG_Y - 10, 3.5f, ink());
         button(g, 50, tr("uphone.clock.snooze"), 0xFF333336, 0xFFFFFFFF, mx, my);
         button(g, w - 50, tr("uphone.clock.stop"), 0xFF3A1513, 0xFFFF453A, mx, my);
     }
@@ -232,11 +272,11 @@ public class ClockApp extends App {
     private static void picker(GuiGraphicsExtractor g, int[] values, String[] units) {
         for (int i = 0; i < values.length; i++) {
             float x = columnX(i, values.length);
-            Draw.centered(g, "▲", x, PICK_Y, 0xFFFF9F0A);
-            Draw.roundRect(g, x - 24, PICK_Y + 14, 48, 34, 9, 0xFF1C1C1E);
-            Draw.centered(g, String.format("%02d", values[i]), x, PICK_Y + 24, 2, 0xFFFFFFFF);
-            Draw.centered(g, "▼", x, PICK_Y + 54, 0xFFFF9F0A);
-            if (units != null) Draw.centered(g, units[i], x, PICK_Y + 68, 0xFF8A8A8E);
+            Draw.centered(g, "▲", x, PICK_Y, hot());
+            Draw.roundRect(g, x - 24, PICK_Y + 14, 48, 34, 9, box());
+            Draw.centered(g, String.format("%02d", values[i]), x, PICK_Y + 24, 2, ink());
+            Draw.centered(g, "▼", x, PICK_Y + 54, hot());
+            if (units != null) Draw.centered(g, units[i], x, PICK_Y + 68, Ui.SECONDARY);
         }
     }
 
@@ -291,6 +331,14 @@ public class ClockApp extends App {
 
     private static void button(GuiGraphicsExtractor g, float cx, String label, int bg, int fg, double mx, double my) {
         boolean hover = Math.hypot(mx - cx, my - BTN_Y) < BTN_R;
+        if (Style.android()) { // the colour of the ink says what the button does
+            boolean stop = fg == 0xFFFF453A, go = fg == 0xFF30D158 || fg == 0xFFFF9F0A;
+            int fill = stop ? Style.danger() : go ? Style.accent() : Style.tint();
+            if (hover) fill = Draw.mix(fill, 0xFF000000, 0.08f);
+            Draw.roundRect(g, cx - 34, BTN_Y - 17, 68, 34, Style.look() == Style.Look.GOOZLE ? 12 : 17, fill);
+            Draw.centered(g, Draw.fit(label, 62), cx, BTN_Y - 4, stop || go ? 0xFFFFFFFF : fg == Ui.SECONDARY ? fg : Style.text());
+            return;
+        }
         Draw.circle(g, cx, BTN_Y, BTN_R, hover ? Draw.mix(bg, 0xFFFFFFFF, 0.1f) : bg);
         Draw.circle(g, cx, BTN_Y, BTN_R - 2, 0xFF000000);
         Draw.circle(g, cx, BTN_Y, BTN_R - 3.5f, hover ? Draw.mix(bg, 0xFFFFFFFF, 0.1f) : bg);
@@ -304,8 +352,9 @@ public class ClockApp extends App {
             return Ui.broad() ? inColumn(w / 2, () -> clickRinging(mx - w / 4, my)) : clickRinging(mx, my);
         }
         float ox = tabsLeft();
-        if (Draw.inside(mx, my, ox + TAB_X[0], TABS_Y, TAB_X[3] - TAB_X[0], 22)) {
-            tab = mx - ox < TAB_X[1] ? 0 : mx - ox < TAB_X[2] ? 1 : 2;
+        boolean android = Style.android();
+        if (android ? my >= bottomTabs() : Draw.inside(mx, my, ox + TAB_X[0], TABS_Y, TAB_X[3] - TAB_X[0], 22)) {
+            tab = android ? Math.max(0, Math.min(2, (int) (mx * 3 / w))) : mx - ox < TAB_X[1] ? 0 : mx - ox < TAB_X[2] ? 1 : 2;
             phone.click();
             return true;
         }

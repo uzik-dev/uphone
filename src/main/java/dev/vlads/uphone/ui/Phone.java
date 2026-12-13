@@ -1,12 +1,15 @@
 package dev.vlads.uphone.ui;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.vlads.uphone.audio.Levels;
 import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.apps.App;
 import dev.vlads.uphone.apps.Apps;
 import dev.vlads.uphone.apps.CameraApp;
 import dev.vlads.uphone.apps.FolderApp;
+import dev.vlads.uphone.apps.Home;
+import dev.vlads.uphone.apps.HomeWidget;
 import dev.vlads.uphone.apps.MessagesApp;
 import dev.vlads.uphone.apps.PhotosApp;
 import dev.vlads.uphone.net.Calls;
@@ -18,8 +21,8 @@ import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.client.resources.language.I18n;
-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.HumanoidArm;
@@ -46,7 +49,8 @@ public final class Phone {
      */
     public static int W = COL;
     public static final int GLASS = 0xFF0A0A0C;
-    private static final int ICON = 40, GRID_TOP = 46, ROW = 64, DOCK_Y = H - 84, DOCK_H = 66, COLS = 4, ROWS = 4;
+    public static final int ICON = 40, GRID_TOP = 44, ROW = 61, DOCK_Y = H - 72, DOCK_H = 58, COLS = Home.COLS;
+    private static final long HOLD_MS = 550;
     /** Room the dock takes when it stands along an edge of the open Duo. */
     private static final int DOCK_W = 56;
 
@@ -61,6 +65,11 @@ public final class Phone {
     /** 0 = in the hand, 1 = at the ear for a voice call. */
     private final Anim ear = new Anim(0.3f, 0);
     private final Anim lock = new Anim(0.38f, 1);
+    /** 0 = the screen is lit, 1 = out. */
+    private final Anim off = new Anim(0.42f, 0, true);
+    /** The power button put the screen out; it stays so until a button or a finger wakes it. */
+    private boolean asleep;
+    private boolean wasDead;
     /** A folding model: 0 = shut, 1 = open. */
     private final Anim fold = new Anim(0.9f, 1, true);
     /** The Duo is folded shut and used through the screen on its cover. */
@@ -78,6 +87,15 @@ public final class Phone {
     private float[] appFrom = {COL / 2f - 20, H / 2f - 20, ICON, ICON};
     private long takenOutAt;
     private int page; // home screen page; -1 is the widgets, left of the first one
+    private final HomeEdit edit = new HomeEdit(this);
+    private final Shade shade = new Shade(this);
+    /** The press began on the status bar: moved down, it brings the shade. */
+    private boolean pulling;
+    /** The press is on the home screen itself: held, it starts arranging. */
+    private boolean homePress;
+    /** What the island or the chip showed last frame, and where. */
+    private App islandApp;
+    private float[] islandRect;
 
     // App switcher: the recently used apps as cards, opened by dragging up from the bottom edge and holding.
     private final Anim sw = new Anim(0.3f, 0);
@@ -85,6 +103,8 @@ public final class Phone {
     private float swScroll, swTarget, swStart;
     private int swCard = -1;
     private long dragStartMs;
+    /** The lock screen's button under the finger: 1 the torch, 2 the camera, 0 neither. */
+    private int lockHold;
     private static final float CARD_SCALE = 0.6f;
     private static final Identifier WHITE = UPhone.id("textures/gui/white.png");
 
@@ -129,12 +149,12 @@ public final class Phone {
      * smoothing of its own, and the body trails behind the display. The whole phone is then flat on the HUD.
      */
     public boolean solid() {
-        return held() && !Shaders.inUse() && !(model == PhoneModel.FLIP && fold.value() < 0.999f)
+        return held() && !Fx.slow() && (!Shaders.inUse() || PhoneConfig.get().shaderPhone) && !(model == PhoneModel.FLIP && fold.value() < 0.999f)
                 && !(model == PhoneModel.DUO && fold.value() > 0.001f && fold.value() < 0.999f);
     }
 
     /** How far the app area (as wide as {@link #COL}) is in from each side of a screen. */
-    private int inset() {
+    int inset() {
         return (model.screenW() - COL) / 2;
     }
 
@@ -142,7 +162,8 @@ public final class Phone {
     private boolean held() {
         Minecraft mc = Minecraft.getInstance();
         // In bed and as a spectator the game draws no hands, so the flat phone stays.
-        boolean hands = mc.player == null || !mc.player.isSleeping() && !mc.player.isSpectator();
+        // Rowing, too, the game keeps the hands to itself.
+        boolean hands = mc.player == null || !mc.player.isSleeping() && !mc.player.isSpectator() && !mc.player.isHandsBusy();
         return hands && mc.options.getCameraType().isFirstPerson() && !Selfie.local() && touch.value() < SOLID_UNTIL;
     }
 
@@ -187,6 +208,9 @@ public final class Phone {
         takenOutAt = System.currentTimeMillis();
         // Locked only after lying in the pocket for the time chosen in Settings.
         if (takenOutAt - pocketedAt >= PhoneConfig.get().autoLock * 1000L) lock.set(1);
+        asleep = false;
+        off.set(1);
+        off.go(0); // the screen comes on from a dot
         cover.reset();
         fold.set(0); // a folding one opens as it comes out; a locked clamshell stays shut
         if (!shut() && !(model == PhoneModel.DUO && closed)) fold.go(1);
@@ -196,6 +220,8 @@ public final class Phone {
     public void putAway() {
         if (!isOut()) return;
         touch(false);
+        edit.stop();
+        shade.reset();
         out.go(0);
         fold.go(0);
         sw.set(0);
@@ -222,18 +248,42 @@ public final class Phone {
     void touchEnded() {
         touch.go(0);
         mouseX = mouseY = Double.NaN;
-        dragging = false;
+        dropPointer();
         cover.cancel();
-        pressedIcon = null;
         if (app != null) app.unfocus();
     }
 
+    /** The press will never be let go of (the screen closed or changed under it): nothing stays held. */
+    private void dropPointer() {
+        dragging = pulling = homePress = false;
+        pressedIcon = null;
+        swCard = dragCard = -1;
+        edit.cancel();
+        shade.cancel();
+    }
+
+    /** An app is being removed from the phone: it is no longer in front or among the recent ones. */
+    public void forget(App gone) {
+        recents.remove(gone);
+        if (app == gone) {
+            app.hidden();
+            app = null;
+            appAnim.set(0);
+        }
+    }
+
     public void openApp(App next, float[] from) {
+        if (!dev.vlads.uphone.apps.Home.has(next)) { // a notification of an app that is not installed: its store page
+            ((dev.vlads.uphone.apps.StoreApp) Apps.STORE).show(next);
+            next = Apps.STORE;
+        }
         if (app != null && app != next) {
             app.hidden();
             if (app.overlay()) appAnim.set(0); // the app grows out of its icon in the folder
         }
         app = next;
+        edit.stop();
+        shade.open(false);
         if (!next.overlay()) { // a folder is not one of the recent apps
             recents.remove(next);
             recents.add(0, next);
@@ -253,6 +303,8 @@ public final class Phone {
 
     private void toHome() {
         sw.go(0);
+        edit.stop();
+        shade.open(false);
         if (app != null) app.hidden();
         appAnim.go(0);
     }
@@ -305,7 +357,9 @@ public final class Phone {
             if (cx + cw / 2 < screenX() - chromeX() || cx - cw / 2 > screenX() - chromeX() + screenSpan()) continue;
             float lift = i == dragCard ? Math.max(0, (float) (dragStartY - dragY)) : 0;
             float x = cx - cw / 2, y = H * Anim.lerp(0.5f, 0.47f, v) - ch / 2 - lift;
-            Draw.roundRect(g, x, y, cw, ch, 14 * cs, ap.background());
+            Draw.night = nightly(ap);
+            Draw.roundRect(g, x, y, cw, ch, 14 * cs, Draw.paper(ap.background()));
+            Draw.night = false;
             float s = 40 * (0.6f + 0.4f * cs);
             if (!ap.drawIcon(g, x + (cw - s) / 2, y + (ch - s) / 2, s, 0xFFFFFFFF)) {
                 Draw.image(g, ap.icon(), x + (cw - s) / 2, y + (ch - s) / 2, s, s, ap.iconSize(), ap.iconSize());
@@ -316,6 +370,7 @@ public final class Phone {
     }
 
     public void unlock() {
+        wake();
         if (lock.target() < 0.5f) return;
         lock.go(0);
         sound(SoundEvents.UI_BUTTON_CLICK.value(), 2f, 0.15f);
@@ -325,8 +380,7 @@ public final class Phone {
     public void toggleFold() {
         if (!isOut() || model != PhoneModel.DUO) return;
         closed = !closed;
-        dragging = false;
-        pressedIcon = null;
+        dropPointer();
         fold.go(closed ? 0 : 1);
         sound(SoundEvents.ARMOR_EQUIP_LEATHER.value(), 1.6f, 0.5f);
     }
@@ -334,6 +388,11 @@ public final class Phone {
     boolean onFoldButton(double gx, double gy) {
         float[] b = foldButton;
         return b != null && isOut() && Draw.inside(gx, gy, b[0], b[1], b[2], b[3]);
+    }
+
+    /** The Duo shut with its key, or a clamshell shut by locking it: others see it folded too. */
+    public boolean folded() {
+        return model == PhoneModel.DUO && closed || model == PhoneModel.FLIP && locked();
     }
 
     /** A clamshell that is locked is folded shut. */
@@ -346,10 +405,26 @@ public final class Phone {
         return model == PhoneModel.DUO && fold.value() >= 0.999f && ear.value() < 0.05f;
     }
 
+    /** A volume button on the side. */
+    public void volume(int by) {
+        if (!isOut()) return;
+        PhoneConfig cfg = PhoneConfig.get();
+        cfg.phoneVolume = Math.max(0, Math.min(100, cfg.phoneVolume + by));
+        cfg.save();
+        Fx.press(by > 0 ? Fx.VOLUME_UP : Fx.VOLUME_DOWN);
+        Fx.showVolume();
+        click();
+    }
+
     /** The lock key and the side button: darkens the screen (a clamshell folds), or wakes it. */
     public void toggleLock() {
         if (!isOut()) return;
-        if (locked()) {
+        Fx.press(Fx.POWER);
+        if (asleep) {
+            wake();
+            return;
+        }
+        if (shut()) { // a clamshell opens
             unlock();
             return;
         }
@@ -358,13 +433,20 @@ public final class Phone {
             Selfie.release(app); // the front camera does not stay on a dark screen
         }
         sw.set(0);
-        lock.go(1);
+        shade.reset();
+        if (model == PhoneModel.FLIP) lock.go(1); // it folds, and its cover screen stays lit
+        else asleep = true;
         cover.reset();
         click();
     }
 
     public boolean locked() {
-        return lock.target() > 0.5f;
+        return asleep || lock.target() > 0.5f;
+    }
+
+    /** Whether the app in front is drawn in the phone's dark theme: one that is light by itself, with the theme on. */
+    private static boolean nightly(App a) {
+        return PhoneConfig.get().darkTheme && a != null && !a.dark();
     }
 
     /** The app is on screen. */
@@ -418,18 +500,51 @@ public final class Phone {
             fold.set(0);
             fold.go(model == PhoneModel.DUO && closed ? 0 : 1);
         }
-        boolean heavy = !locked() && app() instanceof CameraApp || CameraApp.recording() || Calls.state == Calls.State.ACTIVE;
-        Battery.tick(mc, isOut(), heavy);
+        Fx.tick(mc, isOut());
+        boolean heavy = !locked() && app() != null && (app() instanceof CameraApp || Apps.game(app()))
+                || CameraApp.recording() || Calls.state == Calls.State.ACTIVE;
+        Battery.tick(mc, isOut(), isOut() && !dark() && !atEar(), heavy);
         if (Battery.dead()) powerOff();
+        if (Battery.dead() != wasDead) { // it goes out to a dot, and comes back from one
+            wasDead = !wasDead;
+            off.set(wasDead ? 0 : 1);
+            off.go(wasDead ? 1 : 0);
+        }
+        if (asleep && (Calls.ringing() || !isOut())) wake();
+        if (!Battery.dead()) off.go(dark() ? 1 : 0);
+        // Out of sight behind the dark screen, the lock screen takes the place of what was there.
+        if (asleep && off.done()) lock.set(1);
+        if (Calls.ringing() && mc.level != null && mc.level.getGameTime() % 24 == 0) Fx.buzz();
         if (app != null && appAnim.target() == 0 && appAnim.done()) app = null;
         sizeApps(app, wide());
         if (app != null && isOut()) app.tick();
+        // A long press on a button of the lock screen.
+        if (dragging && lockHold > 0 && locked() && System.currentTimeMillis() - dragStartMs >= HOLD_MS
+                && Math.hypot(dragX - dragStartX, dragY - dragStartY) < 8) {
+            dragging = false;
+            click();
+            if (lockHold == 1) {
+                Torch.toggle();
+            } else {
+                unlock();
+                openApp(Apps.CAMERA, null);
+            }
+            lockHold = 0;
+        }
+        // A long press on the home screen: arranging it.
+        if (dragging && homePress && !edit.on && !shut() && !locked() && app() == null && !switching() && !dragFromBottom
+                && shownPage() >= 0 && System.currentTimeMillis() - dragStartMs >= HOLD_MS
+                && Math.hypot(dragX - dragStartX, dragY - dragStartY) < 6) {
+            edit.start(dragX, dragY);
+            pressedIcon = null;
+            click();
+        }
+        if (edit.on && (locked() || !isOut() || shut() || app() != null)) edit.stop();
+        edit.tick();
+        if (locked()) shade.reset();
         cover.tick();
         if (model == PhoneModel.FLIP && isOut()) fold.go(locked() ? 0 : 1); // a clamshell is shut while locked
-        if (touching() && !(mc.gui.screen() instanceof PhoneInputScreen)) {
-            touch.go(0);
-            if (app != null) app.unfocus();
-        }
+        if (touching() && !(mc.gui.screen() instanceof PhoneInputScreen)) touchEnded();
         ear.go(isOut() && !touching() && !shut() && dev.vlads.uphone.net.Calls.inVoice() ? 1 : 0);
     }
 
@@ -442,10 +557,22 @@ public final class Phone {
             Messenger.viewing = null;
         }
         sw.set(0);
-        dragging = false;
-        pressedIcon = null;
+        dropPointer();
         CameraApp.stopRecording();
         Calls.end(); // an incoming one too: it could not be seen or answered
+    }
+
+    /** The screen is out: put out with the power button, or under water. */
+    public boolean dark() {
+        return asleep || Fx.underWater();
+    }
+
+    /** Lights a screen the power button put out: the lock screen is there. */
+    public void wake() {
+        if (!asleep) return;
+        asleep = false;
+        lock.set(1);
+        click();
     }
 
     /** At the ear for a voice call: the display is off and the phone is turned in towards the head. */
@@ -469,19 +596,19 @@ public final class Phone {
     /** A ringtone or a notification: as loud as chosen in Settings. */
     public static void alert(net.minecraft.sounds.SoundEvent event, float pitch, float volume) {
         float v = volume * PhoneConfig.get().ringVolume / 100f;
-        if (v > 0 && !Quiet.holdsSound()) sound(event, pitch, v);
+        if (v > 0 && !PhoneConfig.get().dnd && !Quiet.holdsSound()) sound(event, pitch, v);
     }
 
     public static void sound(net.minecraft.sounds.SoundEvent event, float pitch, float volume) {
         if (PhoneConfig.get().sounds && !PhoneConfig.get().silent) {
-            Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(event, pitch, volume));
+            Minecraft.getInstance().getSoundManager().play(Levels.tone(event, pitch, volume));
         }
     }
 
     /** An alarm rings through silent mode, as on a phone; only the ringer's volume turns it down. */
     public static void alarm(net.minecraft.sounds.SoundEvent event, float pitch) {
         float v = PhoneConfig.get().ringVolume / 100f;
-        if (v > 0) Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(event, pitch, v));
+        if (v > 0) Minecraft.getInstance().getSoundManager().play(Levels.tone(event, pitch, v));
     }
 
     public PhoneModel model() {
@@ -505,7 +632,9 @@ public final class Phone {
         float realH = gh * scale;
         float bodyH = model.bodyH();
         float t = touch.value();
-        float raw = realH * 0.48f / bodyH, held = pixelsFor(raw), raised = pixelsFor(realH * 0.80f / bodyH);
+        float size = PhoneConfig.get().uiScale / 100f, most = realH * 0.97f / bodyH; // never taller than the window
+        float raw = Math.min(most, realH * 0.48f * size / bodyH), held = Math.min(most, pixelsFor(raw));
+        float raised = Math.min(most, pixelsFor(realH * 0.80f * size / bodyH));
         // Held, the phone keeps its size on every window; the crisp half step is used only when it is close to it.
         if (Math.abs(held - raw) > raw * 0.08f) held = raw;
         float turned = turn.value();
@@ -554,12 +683,23 @@ public final class Phone {
         y = Anim.lerp(y, gh - gh * 0.14f - model.bodyW() * unit / 2 - h / 2, turned);
         ox += swayX;
         y += swayY;
+        // Riding, it is held in both hands in the lap, nearer the middle; in a boat it rocks with the water.
+        if (p != null && p.isPassenger()) {
+            float ride = (1 - t) * (1 - turned);
+            ox = Anim.lerp(ox, (gw - w) / 2 + (rightHand ? gw : -gw) * 0.2f, ride);
+            y += gh * 0.05f * ride;
+            if (p.getVehicle() instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat) {
+                y += (float) Math.sin(System.currentTimeMillis() / 420.0) * 3 * ride;
+            }
+        }
+        if (Fx.underWater()) y += (float) Math.sin(System.currentTimeMillis() / 700.0) * 4 + gh * 0.03f * (1 - t);
+        ox += Fx.shake();
         float e = ear.value();
         float earX = (rightHand ? gw * 0.7f : gw * 0.3f) - w / 2, earY = gh * 0.36f - h / 2;
         ox = Anim.lerp(ox, earX, e);
         y = Anim.lerp(y, earY, e);
         ox += extra; // ox is where the shut phone's body is
-        oy = Anim.lerp(gh + 8, y, out.value());
+        oy = Anim.lerp(gh + 8, Math.max(2, y), out.value());
     }
 
     /**
@@ -568,7 +708,7 @@ public final class Phone {
      */
     public float[] grip() {
         float[] r = rect();
-        if (r == null) return null;
+        if (r == null || Fx.slow()) return null;
         boolean right = phoneInRightHand();
         // On its side it is held by the bottom edge, near the end on the hand's side.
         float turned = turn.value();
@@ -619,6 +759,38 @@ public final class Phone {
         return x >= from && x < model.bodyW() + button && y >= 0 && y < model.bodyH();
     }
 
+    // ---- the charm under the cursor ----
+
+    /** The cursor relative to the charm's ring, in body units; null when there is no charm. */
+    private double[] fromRing(double gx, double gy, Dangle.Hang hang) {
+        if (unit <= 0 || PhoneStyle.own().charm() == PhoneStyle.Charm.NONE) return null;
+        double x = (gx - ox) / unit, y = (gy - oy) / unit;
+        double cx = model.bodyW() / 2.0, cy = model.bodyH() / 2.0, roll = turn.value() * Mth.HALF_PI;
+        double dx = x - cx, dy = y - cy, cos = Math.cos(roll), sin = Math.sin(roll);
+        x = cx + dx * cos - dy * sin; // turned back with the phone
+        y = cy + dx * sin + dy * cos;
+        double ringX = phoneInRightHand() ? model.bodyW() + hang.off() - hang.inset()
+                : (wide() ? -model.screenW() : 0) - hang.off() + hang.inset();
+        return new double[]{x - ringX, y - hang.y()};
+    }
+
+    /** Takes hold of the charm if the cursor is on it. */
+    boolean grabCharm(double gx, double gy) {
+        Dangle.Hang hang = Dangle.hang(model, PhoneStyle.own(), body3d);
+        double[] at = fromRing(gx, gy, hang);
+        if (at == null) return false;
+        float[] middle = Dangle.middle(hang, phoneInRightHand() ? 1 : -1);
+        if (Math.hypot(at[0] - middle[0], at[1] - middle[1]) > hang.radius() + 8) return false;
+        dragCharm(gx, gy);
+        return true;
+    }
+
+    void dragCharm(double gx, double gy) {
+        Dangle.Hang hang = Dangle.hang(model, PhoneStyle.own(), body3d);
+        double[] at = fromRing(gx, gy, hang);
+        if (at != null) Dangle.grab(hang, model.bodyH(), phoneInRightHand() ? 1 : -1, turn.value() * Mth.HALF_PI, at[0], at[1]);
+    }
+
     // ---- drawing ----
 
     /** HUD element under the chat: the phone held in the hand, so messages stay readable over it. */
@@ -658,6 +830,7 @@ public final class Phone {
         }
         if (!first && !Selfie.local() && touch.value() <= 0.01f) return; // see onScreen()
         float k0 = Draw.k;
+        dev.vlads.uphone.apps.Ui.restyle();
         turn.go(sideways() ? 1 : 0);
         layout(g.guiWidth(), g.guiHeight());
         body3d = solid(); // then PhoneArm draws the body and the charm with the world
@@ -673,6 +846,13 @@ public final class Phone {
         pose.translate(ox, oy);
         pose.scale(unit, unit);
         boolean landscape = turn.value() > 0.98f && sideways();
+        float[] lean = Fx.leaning();
+        if (!body3d && (lean[0] != 0 || lean[1] != 0)) { // the pressed side gives way: the far one stays put
+            float px = model.bodyW() * (0.5f - 0.5f * Math.signum(lean[0])), py = model.bodyH() * (0.5f - 0.5f * Math.signum(lean[1]));
+            pose.translate(px, py);
+            pose.scale(1 - 0.022f * Math.abs(lean[0]), 1 - 0.014f * Math.abs(lean[1]));
+            pose.translate(-px, -py);
+        }
         pose.pushMatrix();
         pose.translate(model.bodyW() / 2f, model.bodyH() / 2f);
         pose.rotate((float) (-Math.PI / 2) * turn.value());
@@ -695,7 +875,7 @@ public final class Phone {
         if (landscape) {
             float[] corner = turnedCorner();
             pose.translate(corner[0], corner[1]);
-            g.enableScissor(0, 0, H, COL);
+            Draw.clipOut(g, 0, 0, H, COL);
             app().renderLandscape(g, mx, my, H, COL);
             g.disableScissor();
             float[] turnedBody = {model.bodyW() / 2f - model.bodyH() / 2f - corner[0], model.bodyH() / 2f - model.bodyW() / 2f - corner[1],
@@ -705,7 +885,19 @@ public final class Phone {
         pose.popMatrix();
         sizeApps(app, wide()); // the unfolding animation lays out both ways
         drawFoldButton(g);
+        if (atEar()) drawCallPill(g);
         Draw.k = k0;
+    }
+
+    /** While the dark screen is at the ear: who the call is with and for how long. */
+    private void drawCallPill(GuiGraphicsExtractor g) {
+        long s = Math.max(0, (System.currentTimeMillis() - Calls.since) / 1000);
+        String text = Calls.peer + "  " + s / 60 + ":" + String.format("%02d", s % 60);
+        Draw.k = Minecraft.getInstance().getWindow().getGuiScale();
+        float w = Draw.font().width(text) + 24, x = (g.guiWidth() - w) / 2f, y = g.guiHeight() - 74;
+        Draw.roundRect(g, x, y, w, 16, 8, 0xB0000000);
+        Draw.circle(g, x + 9, y + 8, 3, 0xFF34C759);
+        Draw.text(g, text, x + 16, y + 4, 0xFFFFFFFF);
     }
 
     /** Under the raised Duo: a button that opens or shuts it. */
@@ -730,21 +922,40 @@ public final class Phone {
         pose.pushMatrix();
         if (!body3d) {
             model.drawBody(g, color, style);
-            model.drawCharm(g, style, phoneInRightHand());
+            model.drawCharm(g, style, phoneInRightHand(), turn.value() * Mth.HALF_PI, true);
         }
         int in = inset();
         pose.translate(model.side + in, model.top);
+        Draw.snap(g);
+        boolean lit = true;
         if (turn.value() > 0.01f) {
             // Scissor boxes cannot turn with the phone, so the display is plain black while it turns.
             Draw.rect(g, 0, 0, COL, H, 0xFF000000);
         } else if (!atEar() && ear.value() < 0.05f) { // not before it has turned back from the ear
-            g.enableScissor(-in, 0, COL + in, H);
+            Draw.clipOut(g, -in, 0, COL + in, H);
             drawDisplay(g, mx, my);
             g.disableScissor();
+        } else {
+            lit = false; // at the ear the screen is off: the dark glass of the body is all there is
         }
-        float[] body = {-model.side - in, -model.top, model.bodyW(), model.bodyH(), model.frameR - 2.2f};
-        Draw.cornerMask(g, -in, 0, model.screenW(), H, model.screenR, GLASS, body);
+        if (lit) maskCorners(g, -in, 0, model.screenW(), H, -model.side - in, -model.top, model.bodyW(), color, style);
+        if (turn.value() <= 0.01f) Cracks.draw(g, -in, 0, model.screenW(), H);
         pose.popMatrix();
+    }
+
+    /**
+     * Rounds the corners of the display at (x, y). Its square corners reach a little past the glass onto the frame,
+     * so that part is painted like the frame and only what lies on the glass is black. Under a case nothing is
+     * painted on the case's lip. {@code bx, by, bw} is the body.
+     */
+    private void maskCorners(GuiGraphicsExtractor g, float x, float y, float w, float h, float bx, float by, float bw,
+                             int color, PhoneStyle style) {
+        float bh = model.bodyH(), lip = body3d && style.cover() != PhoneStyle.Case.NONE ? 1.5f : 0.4f;
+        float[] frame = {bx + lip, by + lip, bw - 2 * lip, bh - 2 * lip, model.frameR - lip};
+        float edge = body3d ? 3.5f : 2.2f; // how far in from the body's edge the glass starts
+        float[] glass = {bx + edge, by + edge, bw - 2 * edge, bh - 2 * edge, model.frameR - edge};
+        Draw.cornerMask(g, x, y, w, h, model.screenR, Draw.mix(color, 0xFFFFFFFF, body3d ? 0.1f : 0), frame);
+        Draw.cornerMask(g, x, y, w, h, model.screenR, GLASS, glass);
     }
 
     /** The clamshell opening: the lower half lies still and the lid swings up from over it. */
@@ -752,9 +963,12 @@ public final class Phone {
         int bw = model.bodyW(), bh = model.bodyH();
         int mid = bh / 2;
         float up = (float) -Math.cos(Math.PI * f); // -1: folded over the lower half, 1: upright
-        g.enableScissor(-8, mid, bw + 8, bh + 8);
-        drawPhone(g, mx, my, color, style);
-        g.disableScissor();
+        float hidden = up < 0 ? Math.max(0, -up * mid - model.frameR) : 0;
+        if (up > -0.999f) {
+            Draw.clip(g, -8, mid + hidden, bw + 8, bh + 8);
+            drawPhone(g, mx, my, color, style);
+            g.disableScissor();
+        }
         if (Math.abs(up) < 0.03f) return;
         Matrix3x2fStack pose = g.pose();
         pose.pushMatrix();
@@ -767,7 +981,7 @@ public final class Phone {
             model.drawLidLenses(g, color);
         } else {
             pose.translate(0, -mid);
-            g.enableScissor(-8, -8, bw + 8, mid);
+            Draw.clip(g, -8, -8, bw + 8, mid);
             drawPhone(g, mx, my, color, style);
             g.disableScissor();
         }
@@ -779,7 +993,7 @@ public final class Phone {
         int bw = model.bodyW(), bh = model.bodyH(), hinge = model.side;
         float w = (float) -Math.cos(Math.PI * f); // -1: shut, 1: laid open
         sizeApps(app, true);
-        g.enableScissor(hinge, -8, bw + 8, bh + 8);
+        Draw.clip(g, hinge, -8, bw + 8, bh + 8);
         drawOpen(g, -1, -1, color, style);
         g.disableScissor();
         if (Math.abs(w) < 0.03f) return;
@@ -792,7 +1006,7 @@ public final class Phone {
             sizeApps(app, false);
             drawPhone(g, -1, -1, color, style);
         } else {
-            g.enableScissor(-model.screenW() - 8, -8, hinge, bh + 8);
+            Draw.clip(g, -model.screenW() - 8, -8, hinge, bh + 8);
             drawOpen(g, -1, -1, color, style);
             g.disableScissor();
         }
@@ -809,38 +1023,43 @@ public final class Phone {
             model.drawOpen(g, color, style);
             pose.pushMatrix();
             if (!phoneInRightHand()) pose.translate(-sw, 0); // the charm hangs from the outer edge
-            model.drawCharm(g, style, phoneInRightHand());
+            model.drawCharm(g, style, phoneInRightHand(), turn.value() * Mth.HALF_PI, true);
             pose.popMatrix();
         }
         pose.translate(model.side + in, model.top);
-        g.enableScissor((int) x, 0, (int) (x + span), H);
+        Draw.snap(g);
+        Draw.clipOut(g, x, 0, x + span, H);
         if (Battery.dead()) {
             Battery.drawEmpty(g, x, 0, span, H);
         } else {
             float l = lock.value(), a = appAnim.value();
             boolean full = app != null && !app.overlay() && a >= 1 && sw() <= 0.01f; // an app covers everything
             if (l < 1) {
-                if (!full) wallpaper(g, Wallpapers.current(false), x, 0, span, H);
+                if (!full) wallpaper(g, false, x, 0, span, H);
                 drawContent(g, mx, my, 1, true);
+                if (l == 0) barRoom(g, x, span, 11);
                 // The crease of the fold.
                 Draw.rect(g, seam - 6, 0, 12, H, 0x0C000000);
                 Draw.rect(g, seam - 2, 0, 4, H, 0x12000000);
             }
-            if (l > 0) drawLock(g, Wallpapers.current(true), l, x, span);
+            if (l > 0) drawLock(g, l, x, span);
 
             boolean inApp = l <= 0.5f && app != null && !app.overlay() && a >= 0.5f;
-            boolean white = !inApp || app.dark();
+            boolean white = !inApp || app.dark() || nightly(app);
             int ink = white ? 0xFFFFFFFF : 0xFF111111;
             drawOpenStatus(g, ink, inApp);
+            drawIsland(g, x);
+            shade.draw(g, x, span, chromeX());
             pose.pushMatrix();
             pose.translate(chromeX(), 0);
             drawNotices(g);
             pose.popMatrix();
-            homeBar(g, seam, ink);
+            homeBar(g, seam, shade.shown() ? 0xFFFFFFFF : ink);
+            overlays(g, x, span);
         }
         g.disableScissor();
-        float[] body = {x - model.side, -model.top, model.bodyW() + sw, model.bodyH(), model.frameR - 2.2f};
-        Draw.cornerMask(g, x, 0, span, H, model.screenR, GLASS, body);
+        maskCorners(g, x, 0, span, H, x - model.side, -model.top, model.bodyW() + sw, color, style);
+        Cracks.draw(g, x, 0, span, H);
         pose.popMatrix();
     }
 
@@ -853,8 +1072,31 @@ public final class Phone {
         Draw.roundRect(g, cx - 32, H - 8, 64, 3, 1.5f, color);
     }
 
+    /**
+     * The home or lock wallpaper over a box. A wide screen (the Duo) is not filled by zooming into a tall picture:
+     * an own photo is cut to the screen's shape, and a built-in one is laid twice, the second time mirrored.
+     */
+    private static void wallpaper(GuiGraphicsExtractor g, boolean lock, float x, float y, float w, float h) {
+        float want = w / h;
+        Identifier own = want > 0.5f ? Wallpapers.wide(lock, want) : null;
+        if (own != null) {
+            int tw = Wallpapers.wideWidth(want);
+            Draw.region(g, own, x, y, w, h, 0, 0, tw, Wallpapers.H, tw, Wallpapers.H, 0xFFFFFFFF);
+        } else if (want > 1) {
+            piece(g, Wallpapers.current(lock), x, y, w / 2, h);
+            Matrix3x2fStack pose = g.pose();
+            pose.pushMatrix();
+            pose.translate(x + w, y);
+            pose.scale(-1, 1);
+            piece(g, Wallpapers.current(lock), 0, 0, w / 2, h);
+            pose.popMatrix();
+        } else {
+            piece(g, Wallpapers.current(lock), x, y, w, h);
+        }
+    }
+
     /** The picture's middle, cut to the box's shape. */
-    private static void wallpaper(GuiGraphicsExtractor g, Identifier tex, float x, float y, float w, float h) {
+    private static void piece(GuiGraphicsExtractor g, Identifier tex, float x, float y, float w, float h) {
         float want = w / h;
         int tw = Wallpapers.W, th = Wallpapers.H, rw = tw, rh = Math.round(tw / want);
         if (rh > th) {
@@ -905,6 +1147,7 @@ public final class Phone {
         if (l < 1 && (a < 1 || over)) {
             if (widgets) drawWidgets(g, over ? -1 : mx, over ? -1 : my);
             drawHome(g, over ? -1 : mx, over ? -1 : my, over ? 0 : a, dock);
+            if (edit.on && a == 0 && l == 0) edit.draw(g);
         }
         if (a > 0 && app != null) {
             if (app instanceof FolderApp folder) drawFolder(g, folder, Wallpapers.current(false), mx, my, a, dock);
@@ -921,7 +1164,9 @@ public final class Phone {
     /** A message banner and the call overlay, over everything. */
     private void drawNotices(GuiGraphicsExtractor g) {
         boolean bannerHidden = app() instanceof MessagesApp && Messenger.viewing != null && Messenger.viewing.equals(Banner.chatId());
+        Draw.night = PhoneConfig.get().darkTheme;
         if (!bannerHidden) Banner.draw(g, 8, 32, COL - 16);
+        Draw.night = false;
         dev.vlads.uphone.apps.CallOverlay.draw(g, this);
     }
 
@@ -932,21 +1177,34 @@ public final class Phone {
         int in = inset();
         if (Battery.dead()) { // nothing but that
             Battery.drawEmpty(g, -in, 0, model.screenW(), H);
+            if (!off.done()) Fx.screenOff(g, -in, model.screenW(), H, off.value());
             return;
         }
         // Nothing is drawn under a fully open app, so nothing can show through it.
         if (a < 1 || app == null || app.overlay() || l > 0 || sw.value() > 0.01f) {
-            wallpaper(g, Wallpapers.current(false), -in, 0, model.screenW(), H);
+            wallpaper(g, false, -in, 0, model.screenW(), H);
         }
         drawContent(g, mx, my, 0, false);
-        if (l > 0) drawLock(g, Wallpapers.current(true), l, -in, model.screenW());
+        if (l == 0) barRoom(g, -in, model.screenW(), model.android() ? 19 : 11);
+        if (l > 0) drawLock(g, l, -in, model.screenW());
 
-        boolean white = l > 0.5f || a < 0.5f || app == null || app.dark();
+        boolean white = l > 0.5f || a < 0.5f || app == null || app.dark() || nightly(app);
         drawStatusBar(g, white);
+        drawIsland(g, -in);
+        shade.draw(g, -in, model.screenW(), 0);
+        white |= shade.shown();
         drawNotices(g);
         int bar = white ? 0xFFFFFFFF : 0xFF111111;
         if (model.android()) drawNav(g, bar);
         else homeBar(g, COL / 2f, bar);
+        overlays(g, -in, model.screenW());
+    }
+
+    private void barRoom(GuiGraphicsExtractor g, float x, float w, float h) {
+        if (app == null || app.overlay() || app.dark() || app.edgeToEdge() || appAnim.value() < 1 || sw.value() > 0.01f) return;
+        Draw.night = nightly(app);
+        Draw.rect(g, x, H - h, w, h, Draw.paper(app.background()));
+        Draw.night = false;
     }
 
     /** Android's three buttons: back, home, recent apps. */
@@ -986,31 +1244,55 @@ public final class Phone {
         Draw.centered(g, text, cx, y + 4, Draw.withAlpha(0xFFFFFF, a));
     }
 
+    /** The middle of the status bar, and how wide its signal and battery marks are. */
+    private static final float STATUS_Y = 17, SIGNAL_W = 15, BATTERY_W = 24;
+    /** The dot that says the darknet is on. */
+    private static final int DARKNET = 0xFFB078FF;
+
     private void drawStatusBar(GuiGraphicsExtractor g, boolean white) {
         int color = white ? 0xFFFFFFFF : 0xFF000000;
         if (model.android()) {
-            Draw.text(g, clock(), 14, 11, color);
-            if (PhoneConfig.get().silent) bellOff(g, 18 + Draw.font().width(clock()), 14.5f, color);
+            Draw.text(g, clock(), 14, STATUS_Y - 4, color);
+            if (PhoneConfig.get().silent || PhoneConfig.get().dnd) bellOff(g, 18 + Draw.font().width(clock()), STATUS_Y - 0.5f, color);
             model.drawCutout(g);
-            for (int i = 0; i < 9; i++) Draw.rect(g, COL - 36 + i, 19 - i, 1, i + 1, color); // signal
-            Battery.upright(g, COL - 23, 9, color);
+            if (PhoneConfig.get().airplane) plane(g, COL - 32, STATUS_Y, color);
+            else for (int i = 0; i < 9; i++) Draw.rect(g, COL - 36 + i, STATUS_Y + 4 - i, 1, i + 1, color); // signal
+            Battery.upright(g, COL - 23, STATUS_Y - 6, color);
+            if (PhoneConfig.get().darknet) Draw.circle(g, COL - 42, STATUS_Y, 2.5f, DARKNET);
             return;
         }
         int in = inset();
-        Draw.text(g, clock(), 22 - in, 11, color);
-        if (PhoneConfig.get().silent) bellOff(g, 26 - in + Draw.font().width(clock()), 14.5f, color);
+        // A camera in the corner pushes the signal and the battery in.
+        float right = COL + in - (model.cutout == PhoneModel.Cutout.CORNER ? 20 : 0);
+        // The time in the middle of the room left of the island, signal and battery in the middle of the room right of it.
+        float ear = (model.screenW() / 2f - 32) / 2f;
+        float time = -in + ear - Draw.font().width(clock()) / 2f, group = right - ear - (SIGNAL_W + 6 + BATTERY_W) / 2f;
+        if (PhoneConfig.get().darknet) Draw.circle(g, group - 6, STATUS_Y, 2.5f, DARKNET);
+        Draw.text(g, clock(), time, STATUS_Y - 4, color);
+        if (PhoneConfig.get().silent || PhoneConfig.get().dnd) bellOff(g, time + Draw.font().width(clock()) + 4, STATUS_Y - 0.5f, color);
         Matrix3x2fStack pose = g.pose();
         pose.pushMatrix();
         pose.translate(-in, 0);
         model.drawCutout(g);
         pose.popMatrix();
-        // A camera in the corner pushes the signal and the battery in.
-        float right = COL + in - (model.cutout == PhoneModel.Cutout.CORNER ? 20 : 0);
-        signal(g, right - 66, 19.5f, color);
-        Battery.icon(g, right - 44, 10, color);
+        signal(g, group, STATUS_Y + 4.5f, color);
+        Battery.icon(g, group + SIGNAL_W + 6, STATUS_Y - 5, color);
+    }
+
+    private static void plane(GuiGraphicsExtractor g, float cx, float cy, int color) {
+        Draw.roundRect(g, cx - 1, cy - 5, 2, 10, 1, color);
+        for (int i = 0; i < 3; i++) {
+            Draw.rect(g, cx - 1.5f - i * 1.5f, cy - 1 + i * 0.7f, 1.5f, 2, color);
+            Draw.rect(g, cx + i * 1.5f, cy - 1 + i * 0.7f, 1.5f, 2, color);
+        }
+        Draw.rect(g, cx - 2.5f, cy + 3.5f, 5, 1.2f, color);
     }
 
     private static void signal(GuiGraphicsExtractor g, float x, float bottom, int color) {
+        if (PhoneConfig.get().airplane) {
+            plane(g, x + 8, bottom - 4.5f, color);
+            return;
+        }
         for (int i = 0; i < 4; i++) {
             float bh = 3 + i * 2;
             Draw.roundRect(g, x + i * 4, bottom - bh, 3, bh, 0.8f, color);
@@ -1022,16 +1304,16 @@ public final class Phone {
         if (row) {
             float right = COL + inset();
             Draw.right(g, clock(), right - 60, 9, color);
-            if (PhoneConfig.get().silent) bellOff(g, right - 74 - Draw.font().width(clock()), 12.5f, color);
+            if (PhoneConfig.get().silent || PhoneConfig.get().dnd) bellOff(g, right - 74 - Draw.font().width(clock()), 12.5f, color);
             signal(g, right - 54, 17.5f, color);
             Battery.icon(g, right - 33, 8, color);
             return;
         }
-        float cx = COL + inset() - 27;
-        Draw.centered(g, clock(), cx, 12, color);
-        if (PhoneConfig.get().silent) bellOff(g, cx - Draw.font().width(clock()) / 2f - 14, 15.5f, color);
-        signal(g, cx - 14, 33, color);
-        Battery.icon(g, cx + 3, 23.5f, color);
+        float cx = COL + inset() - 35;
+        Draw.centered(g, clock(), cx, 15, color);
+        if (PhoneConfig.get().silent || PhoneConfig.get().dnd) bellOff(g, cx - Draw.font().width(clock()) / 2f - 14, 18.5f, color);
+        signal(g, cx - 14, 36, color);
+        Battery.icon(g, cx + 3, 26.5f, color);
     }
 
     /** A struck-through bell: silent mode. */
@@ -1043,11 +1325,11 @@ public final class Phone {
     }
 
     /** @param x left edge of the screen it covers, w that screen's width: the open Duo's is the whole of both halves */
-    private void drawLock(GuiGraphicsExtractor g, Identifier wall, float l, float x, float w) {
+    private void drawLock(GuiGraphicsExtractor g, float l, float x, float w) {
         Matrix3x2fStack pose = g.pose();
         pose.pushMatrix();
         pose.translate(0, -(1 - l) * H);
-        wallpaper(g, wall, x, 0, w, H);
+        wallpaper(g, true, x, 0, w, H);
         Draw.rect(g, x, 0, w, H, 0x22000000);
         if (model.android()) {
             drawAndroidLock(g);
@@ -1078,16 +1360,41 @@ public final class Phone {
             Draw.text(g, Apps.MESSAGES.title(), card + 46, cy + 11, 0xFFFFFFFF);
             Draw.text(g, Draw.fit(I18n.get("uphone.lock.unread", unread), COL - 82), card + 46, cy + 25, 0xDDFFFFFF);
         }
-        // The torch and the camera: in the two corners, or one over the other on the open Duo's wide screen.
-        boolean broad = w > model.screenW();
-        float camX = x + w - 40, torchX = broad ? camX : x + 40, torchY = broad ? H - 96 : H - 52;
-        Draw.circle(g, torchX, torchY, 18, 0x55000000);
-        Draw.circle(g, camX, H - 52, 18, 0x55000000);
-        Draw.roundRect(g, torchX - 3, torchY - 10, 6, 14, 2, 0xFFFFFFFF);
-        Draw.roundRect(g, camX - 9, H - 57, 18, 12, 3, 0xFFFFFFFF);
-        Draw.circle(g, camX, H - 51, 3.5f, 0xFF333333);
+        drawLockButtons(g, x, w);
         Draw.centered(g, Draw.fit(I18n.get("uphone.lock.tap"), COL - 16), lx, H - 26, 0xCCFFFFFF);
         pose.popMatrix();
+    }
+
+    /** Where the torch and camera buttons of the lock screen are: x, y of each. */
+    private float[][] lockButtons(float x, float w) {
+        // In the two corners, or one over the other on the open Duo's wide screen.
+        boolean broad = w > model.screenW();
+        float y = model.android() ? H - 76 : H - 52, camX = x + w - (model.android() ? 34 : 40);
+        float torchX = broad ? camX : x + (model.android() ? 34 : 40);
+        return new float[][]{{torchX, broad ? y - 44 : y}, {camX, y}};
+    }
+
+    /** Held, not tapped: the torch turns on or off, the camera opens. */
+    private void drawLockButtons(GuiGraphicsExtractor g, float x, float w) {
+        float[][] b = lockButtons(x, w);
+        long held = System.currentTimeMillis() - dragStartMs;
+        for (int i = 0; i < 2; i++) {
+            float cx = b[i][0], cy = b[i][1];
+            boolean lit = i == 0 && Torch.on();
+            float grown = dragging && lockHold == i + 1 ? 4 * Math.min(1, held / (float) HOLD_MS) : 0;
+            Draw.circle(g, cx, cy, 18 + grown, lit ? 0xFFFFFFFF : 0x66000000);
+            int ink = lit ? 0xFF1C1C1E : 0xFFFFFFFF;
+            if (i == 0) {
+                Draw.roundRect(g, cx - 5, cy - 10, 10, 5, 1.5f, ink);
+                Draw.roundRect(g, cx - 3, cy - 6, 6, 16, 2, ink);
+                Draw.circle(g, cx, cy + 1, 1.5f, lit ? 0xFFFFFFFF : 0xFF333333);
+            } else {
+                Draw.roundRect(g, cx - 4, cy - 8, 8, 5, 2, ink);
+                Draw.roundRect(g, cx - 9, cy - 5, 18, 12, 3, ink);
+                Draw.circle(g, cx, cy + 1, 3.5f, lit ? 0xFFFFFFFF : 0xFF333333);
+                Draw.circle(g, cx, cy + 1, 2, ink);
+            }
+        }
     }
 
     /** A big clock in two lines and a fingerprint to touch. */
@@ -1112,6 +1419,7 @@ public final class Phone {
             Draw.circle(g, x, y, r, 0xFFFFFFFF);
             Draw.circle(g, x, y, r - 1.5f, 0xFF3A3A60);
         }
+        drawLockButtons(g, -inset(), model.screenW());
         Draw.centered(g, Draw.fit(I18n.get("uphone.lock.tap"), COL - 16), COL / 2f, H - 40, 0xCCFFFFFF);
         drawNav(g, 0xFFFFFFFF);
     }
@@ -1127,7 +1435,56 @@ public final class Phone {
     }
 
     private int pages() {
-        return Math.max(1, (Apps.grid().size() + COLS * ROWS - 1) / (COLS * ROWS));
+        return Home.pages();
+    }
+
+    /** The home page in view. */
+    int shownPage() {
+        return Math.max(firstPage(), Math.min(page, edit.on ? pages() : pages() - 1));
+    }
+
+    /** Which side the dock of the home screen stands on: 0 along the bottom. */
+    int dockSide() {
+        return wide() ? 1 : 0;
+    }
+
+    /** Arranging the home screen begins, as after a long press on it. */
+    public void startEditing() {
+        edit.start(-100, -100);
+    }
+
+    public void stopEditing() {
+        edit.stop();
+    }
+
+    public void openShade() {
+        shade.open(true);
+    }
+
+    public void closeShade() {
+        shade.open(false);
+    }
+
+    /** The island or the chip, when something goes on behind the app in front. */
+    private void drawIsland(GuiGraphicsExtractor g, float left) {
+        Island.Now now = locked() ? null : Island.now(app());
+        islandApp = now == null ? null : now.app();
+        islandRect = now == null ? null : Island.draw(g, now, model, left);
+    }
+
+    /** Over everything on the screen: the low battery, the volume, brightness, water and the screen going out. */
+    private void overlays(GuiGraphicsExtractor g, float x, float w) {
+        Battery.lowMark(g, x, w, H);
+        Fx.volume(g, x);
+        dim(g, x, w);
+        Fx.screenOff(g, x, w, H, off.value());
+        Fx.drops(g, x, w, H);
+    }
+
+    /** Screen brightness, as the shade sets it. */
+    private static void dim(GuiGraphicsExtractor g, float x, float w) {
+        int brightness = PhoneConfig.get().brightness;
+        if (brightness < 100) Draw.rect(g, x, 0, w, H, Draw.withAlpha(0x000000, (100 - brightness) * 0.0085f));
     }
 
     /** The widgets page stands left of the first one, except on the open Duo, which has its widgets beside it. */
@@ -1136,8 +1493,9 @@ public final class Phone {
     }
 
     /** Turns the home screen by so many pages, as far as there are any. */
-    private void turnPage(int by) {
-        page = Math.max(firstPage(), Math.min(pages() - 1, Math.max(firstPage(), page) + by));
+    public void turnPage(int by) {
+        int last = edit.on ? pages() : pages() - 1; // while arranging there is an empty page after the last one
+        page = Math.max(firstPage(), Math.min(last, Math.max(firstPage(), page) + by));
     }
 
     /** @param dock 0: along the bottom; 1 or -1: down the right or left edge, as on the open Duo */
@@ -1155,27 +1513,30 @@ public final class Phone {
         Draw.k = k * s;
         boolean live = lock.value() == 0 && a == 0;
 
-        page = Math.min(page, pages() - 1);
+        page = Math.min(page, edit.on ? pages() : pages() - 1);
         int lowest = dock == 0 ? -1 : 0, shown = Math.max(lowest, page);
         List<App> grid = Apps.grid();
-        int per = COLS * ROWS;
+        List<int[]> cells = Home.cells();
         if (shown < 0) Widgets.drawPage(g, mx, my, -inset(), model.screenW(), live);
-        for (int i = Math.max(0, shown * per); i < Math.min(grid.size(), (shown + 1) * per); i++) {
-            float[] r = gridRect(i - shown * per, dock);
+        for (int i = 0; i < grid.size(); i++) {
+            if (cells.get(i)[0] != shown || edit.holds(i)) continue;
+            float[] r = placeRect(cells.get(i), dock);
             App ap = grid.get(i);
-            boolean hover = live && Draw.inside(mx, my, r[0], r[1], r[2], r[3]);
-            int tint = hover ? 0xFFDDDDDD : 0xFFFFFFFF;
-            if (!ap.drawIcon(g, r[0], r[1], ICON, tint)) icon(g, ap, r[0], r[1], tint);
-            badge(g, ap, r);
-            Draw.centered(g, Draw.fit(ap.title(), cellWidth(dock) - 4), r[0] + ICON / 2f, r[1] + ICON + 4, 0xFFFFFFFF);
+            boolean hover = live && !edit.on && Draw.inside(mx, my, r[0], r[1], r[2], r[3]);
+            if (edit.on) { // they sway while they can be moved
+                double t = System.currentTimeMillis() / 90.0 + i * 1.9;
+                r = new float[]{r[0] + (float) Math.sin(t) * 0.7f, r[1] + (float) Math.cos(t) * 0.7f, r[2], r[3]};
+            }
+            drawPlace(g, ap, r, hover, dock);
+            if (edit.on) edit.badge(g, ap, r);
         }
         int count = pages() - lowest;
         if (count > 1) {
             for (int p = lowest; p < pages(); p++) {
                 float dx = COL / 2f - dock * DOCK_W / 2f + (p - lowest - (count - 1) / 2f) * 9;
                 int color = p == shown ? 0xFFFFFFFF : 0x77FFFFFF;
-                if (p < 0) Draw.roundRect(g, dx - 2.5f, DOCK_Y - 12.5f, 5, 5, 1.2f, color); // the widgets' mark
-                else Draw.circle(g, dx, DOCK_Y - 10, 2.5f, color);
+                if (p < 0) Draw.roundRect(g, dx - 2.5f, DOCK_Y - 10.5f, 5, 5, 1.2f, color); // the widgets' mark
+                else Draw.circle(g, dx, DOCK_Y - 8, 2.5f, color);
             }
         }
 
@@ -1184,7 +1545,7 @@ public final class Phone {
             float[] first = dockRect(0, dock), last = dockRect(docked.size() - 1, dock);
             Draw.roundRect(g, first[0] - 6, first[1] - 8, ICON + 12, last[1] + ICON - first[1] + 16, 20, 0x40FFFFFF);
         } else if (!model.android()) {
-            Draw.roundRect(g, 10 - inset(), DOCK_Y, model.screenW() - 20, DOCK_H, 26, 0x40FFFFFF);
+            Draw.roundRect(g, 5 - inset(), DOCK_Y, model.screenW() - 10, DOCK_H, 25, 0x59FFFFFF);
         }
         for (int i = 0; i < docked.size(); i++) {
             float[] r = dockRect(i, dock);
@@ -1192,14 +1553,28 @@ public final class Phone {
             icon(g, docked.get(i), r[0], r[1], hover ? 0xFFDDDDDD : 0xFFFFFFFF);
             badge(g, docked.get(i), r);
         }
+        if (edit.on) edit.drawHeld(g);
         Draw.k = k;
         pose.popMatrix();
+    }
+
+    /** One place of the home screen: a widget, or an icon with its badge and name. */
+    void drawPlace(GuiGraphicsExtractor g, App ap, float[] r, boolean hover, int dock) {
+        if (ap instanceof HomeWidget widget) {
+            Widgets.draw(g, -1, -1, new Widgets.Card[]{new Widgets.Card(widget.app(), r)}, false);
+            if (hover) Draw.roundRect(g, r[0], r[1], r[2], r[3], 14, 0x18FFFFFF);
+            return;
+        }
+        int tint = hover ? 0xFFDDDDDD : 0xFFFFFFFF;
+        if (!ap.drawIcon(g, r[0], r[1], ICON, tint)) icon(g, ap, r[0], r[1], tint);
+        badge(g, ap, r);
+        Draw.centered(g, Draw.fit(ap.label(), cellWidth(dock) - 2), r[0] + ICON / 2f, r[1] + ICON + 4, 0xFFFFFFFF);
     }
 
     /** A folder: a pane of glass that grows out of its icon over the home screen. */
     private void drawFolder(GuiGraphicsExtractor g, FolderApp folder, Identifier wall, double mx, double my, float a, int dock) {
         float[] p = folder.pane();
-        Draw.rect(g, -inset(), 0, model.screenW(), H, Draw.withAlpha(0x000000, 0.22f * a));
+        Draw.rect(g, -inset(), 0, model.screenW(), H, Draw.withAlpha(0x000000, 0.55f * a));
         float x = Anim.lerp(appFrom[0], p[0], a), y = Anim.lerp(appFrom[1], p[1], a);
         float w = Anim.lerp(appFrom[2], p[2], a), h = Anim.lerp(appFrom[3], p[3], a);
         float radius = Anim.lerp(appFrom[2] * 0.24f, p[4], a);
@@ -1225,11 +1600,10 @@ public final class Phone {
     private Identifier glass(FolderApp folder, Identifier wall, float[] p, int dock) {
         List<Glass.Piece> pieces = new java.util.ArrayList<>();
         List<App> grid = Apps.grid();
-        int per = COLS * ROWS;
         StringBuilder key = new StringBuilder().append(wall).append(' ').append(folder.id).append(' ').append(p[3]).append(model.android());
-        int shown = Math.max(0, page);
-        for (int i = shown * per; i < Math.min(grid.size(), (shown + 1) * per); i++) {
-            piece(pieces, key, grid.get(i), gridRect(i - shown * per, dock));
+        List<int[]> cells = Home.cells();
+        for (int i = 0; i < grid.size(); i++) {
+            if (cells.get(i)[0] == shownPage()) piece(pieces, key, grid.get(i), placeRect(cells.get(i), dock));
         }
         List<App> docked = Apps.dock();
         for (int i = 0; i < docked.size(); i++) piece(pieces, key, docked.get(i), dockRect(i, dock));
@@ -1239,7 +1613,11 @@ public final class Phone {
 
     private static void piece(List<Glass.Piece> pieces, StringBuilder key, App ap, float[] r) {
         key.append(' ').append(ap.id);
-        if (ap instanceof FolderApp f) {
+        if (ap instanceof HomeWidget) { // squares of glass where the card lies
+            key.append(' ').append(r[0]).append(',').append(r[1]).append(',').append(r[2]);
+            for (float x = r[0]; x < r[0] + r[2]; x += r[3]) pieces.add(new Glass.Piece(null, Math.min(x, r[0] + r[2] - r[3]), r[1], r[3]));
+        } else if (ap instanceof FolderApp f) {
+            for (App inside : f.apps()) key.append(' ').append(inside.id);
             pieces.add(new Glass.Piece(null, r[0], r[1], ICON));
             float cell = ICON * (INSTANCE.model.android() ? 0.23f : 0.27f), gap = ICON * 0.045f, edge = (ICON - 3 * cell - 2 * gap) / 2;
             for (int i = 0; i < Math.min(9, f.apps().size()); i++) {
@@ -1254,15 +1632,18 @@ public final class Phone {
         float left = appX();
         float x = Anim.lerp(appFrom[0], left, a), y = Anim.lerp(appFrom[1], 0, a);
         float w = Anim.lerp(appFrom[2], W, a), h = Anim.lerp(appFrom[3], H, a);
+        Draw.night = nightly(app);
+        int paper = Draw.paper(app.background());
         // A fully open app gets its background as a texture: the corners are masked by the display anyway.
-        if (a >= 1) Draw.image(g, WHITE, left, 0, W, H, 4, 4, app.background());
-        else Draw.roundRect(g, x, y, w, h, Anim.lerp(10, model.screenR, a), app.background());
+        if (a >= 1) Draw.image(g, WHITE, left, 0, W, H, 4, 4, paper);
+        else Draw.roundRect(g, x, y, w, h, Anim.lerp(10, model.screenR, a), paper);
         if (a < 0.35f) {
             float side = Math.min(w, h);
             int fading = Draw.withAlpha(0xFFFFFF, 1 - a / 0.35f);
             if (!app.drawIcon(g, x + (w - side) / 2, y + (h - side) / 2, side, fading)) {
                 Draw.image(g, app.icon(), x + (w - side) / 2, y + (h - side) / 2, side, side, app.iconSize(), app.iconSize(), fading);
             }
+            Draw.night = false;
             return;
         }
         Matrix3x2fStack pose = g.pose();
@@ -1272,8 +1653,9 @@ public final class Phone {
         pose.scale(s, h / H);
         float k = Draw.k;
         Draw.k = k * s;
-        g.enableScissor(0, 0, W, H);
+        Draw.clip(g, 0, 0, W, H);
         app.render(g, a >= 1 ? mx - left : -1, a >= 1 ? my : -1);
+        Draw.night = false;
         g.disableScissor();
         Draw.k = k;
         pose.popMatrix();
@@ -1288,10 +1670,19 @@ public final class Phone {
         return (model.screenW() - (dock == 0 ? 0 : DOCK_W)) / (float) COLS;
     }
 
-    private float[] gridRect(int i, int dock) {
-        int col = i % COLS, row = i / COLS;
-        float cell = cellWidth(dock), left = -inset() + (dock < 0 ? DOCK_W : 0);
-        return new float[]{left + col * cell + (cell - ICON) / 2f, GRID_TOP + row * ROW, ICON, ICON};
+    /** Where a place of the home screen is drawn: {page, column, row, columns} into x, y, width, height. */
+    float[] placeRect(int[] cell, int dock) {
+        float width = cellWidth(dock), left = -inset() + (dock < 0 ? DOCK_W : 0);
+        float x = left + cell[1] * width, y = GRID_TOP + cell[2] * ROW;
+        return cell[3] == 1 ? new float[]{x + (width - ICON) / 2f, y, ICON, ICON}
+                : new float[]{x + 4, y - 3, cell[3] * width - 8, 60};
+    }
+
+    /** The square of the home page under a point of the display: column and row, for something {@code span} wide. */
+    int[] squareAt(double mx, double my, int span, int dock) {
+        float width = cellWidth(dock), left = -inset() + (dock < 0 ? DOCK_W : 0);
+        int column = (int) Math.round((mx - left) / width - span / 2.0), row = (int) Math.floor((my - GRID_TOP + 10) / ROW);
+        return new int[]{Math.max(0, Math.min(COLS - span, column)), Math.max(0, Math.min(Home.ROWS - 1, row))};
     }
 
     private float[] dockRect(int i, int dock) {
@@ -1300,23 +1691,29 @@ public final class Phone {
             float step = ICON + 12, top = (H - Apps.dock().size() * step + 12) / 2;
             return new float[]{dock > 0 ? COL + in - ICON - 12 : -in + 12, top + i * step, ICON, ICON};
         }
-        float gap = (model.screenW() - 20 - 4 * ICON) / 5f;
-        return new float[]{10 - in + gap + i * (ICON + gap), DOCK_Y + (DOCK_H - ICON) / 2f, ICON, ICON};
+        float gap = (model.screenW() - 10 - 4 * ICON) / 5f;
+        return new float[]{5 - in + gap + i * (ICON + gap), DOCK_Y + (DOCK_H - ICON) / 2f, ICON, ICON};
     }
 
     // ---- input, in display units (from PhoneInputScreen) ----
 
     void mouseDown(double mx, double my) {
         sizeApps(app, wide());
-        if (Battery.dead()) return;
+        pulling = homePress = false;
+        Fx.lean((float) (mx - COL / 2f) / (model.screenW() / 2f), (float) (my - H / 2f) / (H / 2f));
+        if (Battery.dead() || Fx.underWater()) return;
         if (shut()) {
             cover.press(mx, my);
             return;
         }
         // The power button on the right side of the body.
         if (!sideways() && mx > COL + inset() + model.side - 4 && my > model.bodyH() * 0.25f - model.top && my < model.bodyH() * 0.4f - model.top) {
-            dragging = false;
+            dropPointer();
             toggleLock();
+            return;
+        }
+        if (asleep) { // the first touch only lights the screen
+            wake();
             return;
         }
         dragging = true;
@@ -1332,6 +1729,14 @@ public final class Phone {
         }
         if (dev.vlads.uphone.apps.CallOverlay.click(this, mx - chromeX(), my)) {
             dragging = false;
+            return;
+        }
+        if (shade.open()) {
+            if (!dragFromBottom) shade.press(mx - chromeX(), my);
+            return;
+        }
+        if (my < STATUS && !locked() && !switching()) {
+            pulling = true;
             return;
         }
         if (switching()) {
@@ -1358,10 +1763,20 @@ public final class Phone {
             dragging = false;
             return;
         }
+        lockHold = 0;
+        if (locked() && !shut()) {
+            float[][] b = lockButtons(screenX(), screenSpan());
+            for (int i = 0; i < b.length; i++) if (Math.hypot(mx - b[i][0], my - b[i][1]) < 20) lockHold = i + 1;
+        }
         if (locked() || dragFromBottom || !appAnim.done()) return; // decided on release
         App open = app();
         if (open != null) {
             open.click(mx - appX(), my);
+            return;
+        }
+        homePress = true;
+        if (edit.on) {
+            edit.press(mx, my);
             return;
         }
         int dock = wide() ? 1 : 0;
@@ -1382,11 +1797,13 @@ public final class Phone {
             return;
         }
         List<App> grid = Apps.grid();
-        int per = COLS * ROWS;
-        for (int i = Math.max(0, shown * per); i < Math.min(grid.size(), (shown + 1) * per); i++) {
-            float[] r = gridRect(i - shown * per, dock);
-            if (Draw.inside(mx, my, r[0], r[1], r[2], r[3] + 14)) {
-                pressedIcon = grid.get(i);
+        List<int[]> cells = Home.cells();
+        for (int i = 0; i < grid.size(); i++) {
+            if (cells.get(i)[0] != shown) continue;
+            float[] r = placeRect(cells.get(i), dock);
+            boolean icon = cells.get(i)[3] == 1;
+            if (Draw.inside(mx, my, r[0], r[1], r[2], r[3] + (icon ? 14 : 0))) {
+                pressedIcon = grid.get(i) instanceof HomeWidget widget ? widget.app() : grid.get(i);
                 pressedRect = r;
                 return;
             }
@@ -1408,6 +1825,19 @@ public final class Phone {
             sizeApps(app, wide());
             dragX = mx;
             dragY = my;
+            if (edit.on) edit.drag(mx, my);
+            if (shade.open()) { // the app under it is not dragged along
+                shade.drag(mx - chromeX(), my);
+                return;
+            }
+            if (pulling) {
+                if (my - dragStartY > 18) {
+                    shade.open(true);
+                    pulling = false;
+                    dragging = false;
+                }
+                return;
+            }
             App open = app();
             if (open != null && !switching() && !locked() && !dragFromBottom) open.drag(mx - appX(), my);
             if (switching() && !dragFromBottom && Math.abs(mx - dragStartX) > Math.abs(my - dragStartY) && Math.abs(mx - dragStartX) > 6) {
@@ -1422,6 +1852,19 @@ public final class Phone {
         dragging = false;
         sizeApps(app, wide());
         double up = dragStartY - dragY, side = dragX - dragStartX;
+        if (pulling) { // a tap on the island or the chip opens what it shows
+            pulling = false;
+            if (islandRect != null && Math.hypot(side, up) < 6
+                    && Draw.inside(dragX, dragY, islandRect[0] - 2, 0, islandRect[2] + 4, STATUS)) {
+                openApp(islandApp, islandRect);
+            }
+            return;
+        }
+        if (shade.open()) {
+            if (dragFromBottom && (up > 20 || Math.abs(up) < 4)) shade.open(false);
+            else if (!dragFromBottom) shade.release(dragX - chromeX(), dragY);
+            return;
+        }
         if (switching()) {
             switcherUp(up, side);
             return;
@@ -1429,8 +1872,15 @@ public final class Phone {
         App open = app();
         if (open != null && !locked() && !dragFromBottom) open.release(dragX - appX(), dragY);
         long held = System.currentTimeMillis() - dragStartMs;
+        if (edit.on && !locked() && open == null) {
+            if (dragFromBottom && (up > 20 || Math.abs(up) < 4)) edit.stop(); // home
+            else if (!dragFromBottom) edit.release(dragX, dragY);
+            return;
+        }
         if (locked()) {
-            if (up > 30 || Math.abs(up) < 4) unlock();
+            boolean onButton = lockHold > 0; // a short tap on the torch or the camera does nothing
+            lockHold = 0;
+            if (up > 30 || Math.abs(up) < 4 && !onButton) unlock();
         } else if (model.android() && dragFromBottom && Math.abs(up) < 4 && Math.abs(side) < 6) {
             navTap(dragX);
         } else if (dragFromBottom && up > 80 && up < 340 && held > 280) {
@@ -1472,13 +1922,22 @@ public final class Phone {
 
     void scroll(double mx, double my, double amount) {
         sizeApps(app, wide());
-        if (Battery.dead()) return;
+        if (Battery.dead() || dark()) return;
         if (switching()) {
             swTarget = Math.max(0, Math.min(recents.size() - 1, Math.round(swTarget) - (int) Math.signum(amount)));
             return;
         }
         if (shut()) cover.scroll(amount);
         if (locked()) return;
+        if (shade.open()) {
+            shade.scroll(amount);
+            return;
+        }
+        if (my < STATUS && amount < 0 && !sideways()) { // on its side the shade would lie unseen under the app
+            dropPointer();
+            shade.open(true);
+            return;
+        }
         App open = app();
         if (open != null) open.scroll(mx - appX(), my, amount);
         else turnPage(-(int) Math.signum(amount));
@@ -1487,7 +1946,7 @@ public final class Phone {
     /** True when the phone used the key (a focused text field, for example). */
     boolean key(KeyEvent event) {
         sizeApps(app, wide());
-        if (Battery.dead()) return false;
+        if (Battery.dead() || Fx.underWater()) return false;
         if (locked()) {
             if (event.key() != InputConstants.KEY_RETURN && event.key() != InputConstants.KEY_UP) return false;
             unlock();

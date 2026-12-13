@@ -11,6 +11,8 @@ public class AvatarRenderStateMixin implements EarState {
     @Unique
     private int uphone$ear;
     @Unique
+    private int uphone$buds;
+    @Unique
     private final ItemStackRenderState uphone$phone = new ItemStackRenderState();
 
     @Override
@@ -21,6 +23,16 @@ public class AvatarRenderStateMixin implements EarState {
     @Override
     public void uphone$setEar(int side) {
         uphone$ear = side;
+    }
+
+    @Override
+    public int uphone$buds() {
+        return uphone$buds;
+    }
+
+    @Override
+    public void uphone$setBuds(int buds) {
+        uphone$buds = buds;
     }
 
     @Override

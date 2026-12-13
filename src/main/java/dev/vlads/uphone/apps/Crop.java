@@ -47,11 +47,11 @@ final class Crop {
         side = Math.min(w - 24, Phone.H - TOP - 130);
         left = (w - side) / 2;
         Gallery.want(photo);
-        Draw.rect(g, left, TOP, side, side, 0xFFE5E5EA);
+        Draw.rect(g, left, TOP, side, side, Ui.TINT);
         if (photo.tex != null) {
             clamp();
             float k = scale();
-            g.enableScissor(Math.round(left), Math.round(TOP), Math.round(left + side), Math.round(TOP + side));
+            Draw.clip(g, Math.round(left), Math.round(TOP), Math.round(left + side), Math.round(TOP + side));
             Draw.image(g, photo.tex, left + side / 2 - cx * photo.w * k, TOP + side / 2 - cy * photo.h * k,
                     photo.w * k, photo.h * k, photo.w, photo.h);
             g.disableScissor();
@@ -62,7 +62,7 @@ final class Crop {
         button(g, w / 2f + 30, y, true);
         float line = y + BUTTON + 10;
         for (var part : Draw.font().split(FormattedText.of(I18n.get("uphone.crop.hint")), w - 24)) {
-            g.text(Draw.font(), part, (w - Draw.font().width(part)) / 2, Math.round(line), Ui.SECONDARY, false);
+            g.text(Draw.font(), part, (w - Draw.font().width(part)) / 2, Math.round(line), Draw.ink(Ui.SECONDARY), false);
             line += 10;
         }
         Draw.roundRect(g, 12, DONE_Y, w - 24, 26, 10, photo.tex == null ? 0xFFC7C7CC : Ui.BLUE);

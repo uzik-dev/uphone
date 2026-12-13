@@ -96,24 +96,29 @@ public final class Frames {
 
     /** Any picture Java can read (PNG, JPEG, GIF, BMP) as an image the game can upload. */
     public static NativeImage decode(byte[] data, int maxSide) throws IOException {
-        return toNative(read(data, 8192), maxSide);
+        return toNative(read(data, 8192, 8192), maxSide);
     }
 
     /** A picture from another player: only JPEG, and small enough that a made-up one cannot fill the memory. */
     public static NativeImage decodeRemote(byte[] data, int maxSide) throws IOException {
+        return toNative(readRemote(data, 2048, 2048), maxSide);
+    }
+
+    /** The same left as a picture, no larger than {@code width} by {@code height}. */
+    public static BufferedImage readRemote(byte[] data, int width, int height) throws IOException {
         if (data.length < 2 || data[0] != (byte) 0xFF || data[1] != (byte) 0xD8) throw new IOException("not a JPEG");
-        return toNative(read(data, 2048), maxSide);
+        return read(data, width, height);
     }
 
     /** The size is checked from the header, before the picture takes any memory. */
-    private static BufferedImage read(byte[] data, int limit) throws IOException {
+    private static BufferedImage read(byte[] data, int width, int height) throws IOException {
         try (ImageInputStream in = ImageIO.createImageInputStream(new ByteArrayInputStream(data))) {
             Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
             if (!readers.hasNext()) throw new IOException("not a picture");
             ImageReader reader = readers.next();
             try {
                 reader.setInput(in);
-                if (reader.getWidth(0) > limit || reader.getHeight(0) > limit) throw new IOException("picture too large");
+                if (reader.getWidth(0) > width || reader.getHeight(0) > height) throw new IOException("picture too large");
                 return reader.read(0);
             } finally {
                 reader.dispose();

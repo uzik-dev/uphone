@@ -42,6 +42,8 @@ public final class Messenger {
     public static final class Chat {
         public final String id;
         public String kind, name;
+        /** Who made the group; empty in a chat between two and on an older relay. */
+        public String owner = "";
         public List<String> members = List.of();
         public final List<Msg> msgs = new ArrayList<>();
         public Msg last;
@@ -80,11 +82,20 @@ public final class Messenger {
     private static final Set<String> HIDDEN = new HashSet<>();
     private static final Map<String, Integer> PHONES = new HashMap<>();
     private static final Map<String, Integer> STYLES = new HashMap<>();
+    /** What a player wears besides the phone itself: headphones now, the chosen charm and the stickers. */
+    public record Kit(int buds, int charm, List<Integer> stickers, int spot, String pair, int cracked) {
+    }
+
+    private static final Kit NO_KIT = new Kit(0, 0, List.of(), 0, "", 0);
+    private static final Map<String, Kit> KITS = new HashMap<>();
     private static String me = "";
-    private static int sentPhone;
+    private static String sentPhone = "";
+    private static long sentPhoneAt;
     /** Called when a message from someone else arrives: chat, message. */
     public static Consumer<Chat> onIncoming = c -> {
     };
+    /** The same for a message in a group that names this player with an @: it comes through a muted group. */
+    public static Consumer<Chat> onMention = c -> onIncoming.accept(c);
     /** Chat id the player is looking at right now, or null. Messages there count as read. */
     public static String viewing;
     /** Chat the relay just created or opened for us and the UI should switch to. */
@@ -166,19 +177,31 @@ public final class Messenger {
         return ONLINE.contains(nick.toLowerCase());
     }
 
-    /** Make * 10 + colour of that player's phone when it is out (and they use the mod), else -1; plus 100 while they are on a selfie or video call, plus 200 with it at the ear. */
+    /** Make * 10 + colour of that player's phone when it is out (and they use the mod), else -1; plus 100 while they are on a selfie or video call, plus 200 with it at the ear, plus 400 folded shut. */
     public static int phoneStyle(String nick) {
         return STYLES.getOrDefault(nick.toLowerCase(), 0);
+    }
+
+    public static Kit kit(String nick) {
+        return KITS.getOrDefault(nick.toLowerCase(), NO_KIT);
     }
 
     public static int phoneLook(String nick) {
         return PHONES.getOrDefault(nick.toLowerCase(), -1);
     }
 
-    /** Tell the relay whether our own phone is out and which one it is; only changes are sent. */
-    public static void setPhoneOut(boolean on, int make, int color, boolean selfie, boolean ear, int style) {
-        int look = on ? 1 + make * 10 + color + (selfie ? 100 : 0) + (ear ? 200 : 0) + style * 1000 : 0;
-        if (look == sentPhone) return;
+    /** Tell the relay whether our own phone is out and which one it is, and what is worn; only changes are sent. */
+    public static void setPhoneOut(boolean on, int make, int color, boolean selfie, boolean ear,
+                                   dev.vlads.uphone.ui.PhoneStyle worn, int buds, boolean shut) {
+        int style = worn.code();
+        int look = on ? 1 + make * 10 + color + (selfie ? 100 : 0) + (ear ? 200 : 0) : 0;
+        String pair = dev.vlads.uphone.PhoneConfig.get().pairNick;
+        int spot = worn.spot().ordinal();
+        int cracked = dev.vlads.uphone.ui.Cracks.level();
+        String said = look + " " + style + " " + buds + " " + worn.stickers() + " " + spot + " " + pair + " " + (on && shut) + " " + cracked;
+        // A sticker being turned changes many times a second, and the relay takes only so many frames: the latest
+        // look goes a little later.
+        if (said.equals(sentPhone) || System.currentTimeMillis() - sentPhoneAt < 700) return;
         JsonObject o = Relay.json("phone");
         o.addProperty("on", on);
         o.addProperty("m", make);
@@ -187,17 +210,39 @@ public final class Messenger {
         o.addProperty("e", ear);
         o.addProperty("k", style / 100);
         o.addProperty("h", style % 100);
-        if (Relay.send(o)) sentPhone = look;
+        o.addProperty("b", buds);
+        o.addProperty("a", spot);
+        o.addProperty("pr", pair);
+        o.addProperty("f", on && shut);
+        o.addProperty("x", cracked);
+        JsonArray stickers = new JsonArray();
+        worn.stickers().forEach(stickers::add);
+        o.add("st", stickers);
+        if (Relay.send(o)) {
+            sentPhone = said;
+            sentPhoneAt = System.currentTimeMillis();
+        }
     }
 
     private static void readPhones(JsonObject o) {
         PHONES.clear();
         STYLES.clear();
+        KITS.clear();
         if (o == null || !o.has("looks")) return;
         for (var e : o.getAsJsonObject("looks").entrySet()) PHONES.put(e.getKey().toLowerCase(), e.getValue().getAsInt());
         if (o.has("ears")) for (var e : o.getAsJsonArray("ears")) PHONES.computeIfPresent(e.getAsString(), (nick, look) -> look + 200);
+        if (o.has("shuts")) for (var e : o.getAsJsonArray("shuts")) PHONES.computeIfPresent(e.getAsString(), (nick, look) -> look + 400);
         if (!o.has("styles")) return; // an older relay
         for (var e : o.getAsJsonObject("styles").entrySet()) STYLES.put(e.getKey().toLowerCase(), e.getValue().getAsInt());
+        if (!o.has("kits")) return;
+        for (var e : o.getAsJsonObject("kits").entrySet()) {
+            JsonObject k = e.getValue().getAsJsonObject();
+            List<Integer> stickers = new ArrayList<>();
+            for (JsonElement sticker : k.getAsJsonArray("s")) stickers.add(sticker.getAsInt());
+            KITS.put(e.getKey().toLowerCase(), new Kit(num(k, "b"), num(k, "h"), stickers,
+                    k.has("a") ? num(k, "a") : 0, k.has("p") ? k.get("p").getAsString() : "",
+                    num(k, "x")));
+        }
     }
 
     public static int unreadTotal() {
@@ -278,6 +323,14 @@ public final class Messenger {
         Relay.send(o);
     }
 
+    /** Any member may add another; the group's own rules are the phones' business. */
+    public static boolean addMember(String chatId, String nick) {
+        JsonObject o = Relay.json("add_member");
+        o.addProperty("chat", chatId);
+        o.addProperty("nick", nick);
+        return Relay.send(o);
+    }
+
     public static void leave(String chatId) {
         JsonObject o = Relay.json("leave");
         o.addProperty("chat", chatId);
@@ -316,6 +369,7 @@ public final class Messenger {
 
     // ---- frames from the relay ----
 
+    /** The line is gone: what was on its way is lost, and nobody is known to be online. */
     static void onDisconnected() {
         for (Chat c : CHATS.values()) {
             c.loadingHistory = false;
@@ -327,6 +381,7 @@ public final class Messenger {
         QUIET.clear();
         PHONES.clear();
         STYLES.clear();
+        KITS.clear();
         Calls.forgetRooms();
         Numbers.clear();
         Locations.clear();
@@ -341,13 +396,14 @@ public final class Messenger {
                 Relay.onFeed(m.has("feed"));
                 Relay.onMarket(m.has("market"));
                 Relay.onTable(m.has("table"));
+                Relay.onMore(m.has("more"));
                 CHATS.clear();
                 readChats(m.getAsJsonArray("chats"));
                 readOnline(m.getAsJsonArray("online"));
                 readPhones(m.getAsJsonObject("phones"));
                 readHidden(m.getAsJsonArray("hidden"));
                 Calls.readRooms(m.getAsJsonObject("rooms"));
-                sentPhone = 0;
+                sentPhone = "";
                 sendBlocks();
                 Avatars.CHAT.welcome(m);
                 Avatars.CASE.welcome(m);
@@ -409,6 +465,7 @@ public final class Messenger {
         c.name = o.has("name") && !o.get("name").isJsonNull() ? o.get("name").getAsString() : null;
         List<String> members = new ArrayList<>();
         for (JsonElement e : o.getAsJsonArray("members")) members.add(e.getAsString());
+        c.owner = str(o, "owner");
         c.members = members;
         c.unread = id.equals(viewing) ? 0 : o.get("unread").getAsInt();
         if (o.has("last") && o.get("last").isJsonObject()) c.last = msg(o.getAsJsonObject("last"), false);
@@ -453,8 +510,25 @@ public final class Messenger {
         if (!mine && !blocked(c) && !blocked(m.from)) {
             if (chatId.equals(viewing)) markReadNow(c);
             else c.unread++;
-            if (!muted(c) && !muted(m.from)) onIncoming.accept(c);
+            boolean named = c.group() && mentions(m.text, me);
+            if (!muted(m.from) && (named || !muted(c))) (named ? onMention : onIncoming).accept(c);
         }
+    }
+
+    /** Whether the text names that player: "@Nick", and not the start of a longer nick. */
+    public static boolean mentions(String text, String nick) {
+        if (nick.isEmpty()) return false;
+        String at = "@" + nick;
+        for (int i = 0; i + at.length() <= text.length(); i++) {
+            if (!text.regionMatches(true, i, at, 0, at.length())) continue;
+            int after = i + at.length();
+            if ((i == 0 || !nickLetter(text.charAt(i - 1))) && (after == text.length() || !nickLetter(text.charAt(after)))) return true;
+        }
+        return false;
+    }
+
+    private static boolean nickLetter(char c) {
+        return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9';
     }
 
     private static void markReadNow(Chat c) {

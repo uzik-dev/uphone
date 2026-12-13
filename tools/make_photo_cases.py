@@ -77,14 +77,18 @@ def patch(img, box):
     d.text((mid, y1 - 33), "REAL ONES ONLY", font=font(24), fill=(238, 238, 236), anchor="mm")
 
 
-def finish(img, box, radius, edge, name):
-    x0, y0, x1, y1 = box
-    img = img.crop(box)
-    # Outside the rounded case there is only the table: the edge colour goes there.
-    mask = Image.new("L", img.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, img.width - 1, img.height - 1), radius, fill=255)
-    base = Image.new("RGB", img.size, edge)
-    base.paste(img, (0, 0), mask)
+def finish(img, box, radius, name, inset=7):
+    """Crops to the case. The phone's own shape cuts the corners, so the picture must reach every one of them: what
+    lies outside the case's rounded outline in the photo (the table, a finger) is replaced by the rim mirrored into it."""
+    a = np.asarray(img.crop(box))
+    h, w = a.shape[:2]
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    edge = inset + radius
+    cx, cy = np.clip(x, edge, w - 1 - edge), np.clip(y, edge, h - 1 - edge)
+    dx, dy = x - cx, y - cy
+    far = np.maximum(np.hypot(dx, dy), 1e-3)
+    pull = np.where(far > radius, np.maximum(2 * radius - far, 0.5 * radius) / far, 1.0)  # mirrored: no streaks
+    base = Image.fromarray(a[np.rint(cy + dy * pull).astype(int), np.rint(cx + dx * pull).astype(int)])
     base.resize((W, H), Image.LANCZOS).convert("RGBA").save(os.path.join(OUT, name + ".png"))
     with open(os.path.join(OUT, name + ".png.mcmeta"), "w", encoding="utf-8", newline="\n") as f:
         f.write('{"texture": {"blur": true, "clamp": true}}\n')
@@ -107,7 +111,7 @@ def chhoko():
         paste(img, side, (left, y), soft=3)
     paste(img, corner, (left, top), soft=5)
     patch(img, (550, 1172, 838, 1350))
-    finish(img, (left, top, right, bottom), 100, (26, 128, 220), "chhoko")
+    finish(img, (left, top, right, bottom), 135, "chhoko")
 
 
 def denim():
@@ -121,7 +125,7 @@ def denim():
     for y in (110, 300, 500, 700):
         paste(img, side, (left, y), soft=3)
     paste(img, corner, (left, top), soft=6)
-    finish(img, (left, top, right, bottom), 96, (214, 210, 203), "denim")
+    finish(img, (left, top, right, bottom), 135, "denim")
 
 
 def main():

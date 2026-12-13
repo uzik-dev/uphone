@@ -7,6 +7,7 @@ import dev.vlads.uphone.net.Messenger;
 import dev.vlads.uphone.net.Numbers;
 import dev.vlads.uphone.net.Relay;
 import dev.vlads.uphone.net.Shop;
+import dev.vlads.uphone.ui.Style;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
 import dev.vlads.uphone.ui.TextField;
@@ -43,7 +44,11 @@ public class ContactsApp extends App {
 
     private static final float SELL_Y = 82, SELLERS_Y = 130;
 
-    private final TextField nick = new TextField(16);
+    /** A nick, or a phone number: room for the longest one with its dashes. */
+    private final TextField nick = new TextField(20);
+    /** The number the relay was last asked about, and when the field last changed. */
+    private String asked = "", typed = "";
+    private long typedAt;
     private final TextField name = new TextField(24);
     private Page page = Page.LIST;
     private PhoneConfig.Contact selected;
@@ -135,6 +140,22 @@ public class ContactsApp extends App {
         return NICK.matcher(who).matches() && !who.equalsIgnoreCase(Messenger.me()) && PhoneConfig.get().contact(who) == null;
     }
 
+    /** The digits of what is typed when it is a phone number and not a nick; else empty. */
+    private String typedNumber() {
+        String s = nick.value().strip();
+        if (!s.matches("\\+?[0-9 ()-]+")) return "";
+        String digits = s.replaceAll("[^0-9]", "");
+        return digits.length() >= 4 ? digits : "";
+    }
+
+    /** Who "add" would add: the nick typed, or the owner of the number typed; empty while that is not known. */
+    private String typedWho() {
+        String number = typedNumber();
+        if (number.isEmpty()) return nick.value();
+        String owner = number.equals(asked) ? Numbers.owner(number) : null;
+        return owner == null ? "" : owner;
+    }
+
     private void add(String who) {
         if (!canAdd(who)) return;
         PhoneConfig.Contact c = new PhoneConfig.Contact();
@@ -170,14 +191,17 @@ public class ContactsApp extends App {
     }
 
     private void renderNothing(GuiGraphicsExtractor g) {
-        Draw.circle(g, Phone.W / 2f, 188, 13, 0xFFE5E5EA);
-        Draw.roundRect(g, Phone.W / 2f - 23, 204, 46, 22, 11, 0xFFE5E5EA);
+        Draw.circle(g, Phone.W / 2f, 188, 13, Ui.TINT);
+        Draw.roundRect(g, Phone.W / 2f - 23, 204, 46, 22, 11, Ui.TINT);
         Draw.centered(g, title(), Phone.W / 2f, 236, Ui.SECONDARY);
     }
 
     private void renderPage(GuiGraphicsExtractor g, double mx, double my) {
         switch (page) {
-            case LIST -> renderList(g, mx, my);
+            case LIST -> {
+                renderList(g, mx, my);
+                if (Style.android()) Style.fab(g, Style.fabX(), Style.fabY());
+            }
             case ADD -> renderAdd(g, mx, my);
             case CARD -> renderCard(g);
             case NUMBERS -> renderNumbers(g, mx, my);
@@ -196,7 +220,7 @@ public class ContactsApp extends App {
 
     private void renderMine(GuiGraphicsExtractor g, double mx, double my) {
         boolean current = page == Page.NUMBERS || page == Page.MARKET || page == Page.BUY;
-        int bg = current || Draw.inside(mx, my, 12, MINE_Y, Phone.W - 24, MINE_H) ? 0xFFE5E5EA : 0xFFF2F2F7;
+        int bg = current || Draw.inside(mx, my, 12, MINE_Y, Phone.W - 24, MINE_H) ? Ui.TINT : Ui.GROUP_BG;
         Draw.roundRect(g, 12, MINE_Y, Phone.W - 24, MINE_H, 10, bg);
         Draw.text(g, tr("uphone.number.mine"), 22, MINE_Y + 7, Ui.SECONDARY);
         Draw.text(g, ownNumber(), 22, MINE_Y + 20, 1.5f, Ui.LABEL);
@@ -215,13 +239,13 @@ public class ContactsApp extends App {
             return;
         }
         coolScroll = Math.max(0, Math.min(coolScroll, cool.size() * COOL_ROW - (COOL_END - COOL_Y)));
-        g.enableScissor(0, (int) COOL_Y, Phone.W, (int) COOL_END);
+        Draw.clip(g, 0, (int) COOL_Y, Phone.W, (int) COOL_END);
         for (int i = 0; i < cool.size(); i++) {
             float y = COOL_Y + i * COOL_ROW - coolScroll;
             if (y < COOL_Y - COOL_ROW || y > COOL_END) continue;
             String number = cool.get(i).number();
             Numbers.State state = Numbers.state(number);
-            if (Draw.inside(mx, my, 0, y, Phone.W, COOL_ROW)) Draw.rect(g, 0, y, Phone.W, COOL_ROW, 0xFFE5E5EA);
+            if (Draw.inside(mx, my, 0, y, Phone.W, COOL_ROW)) Draw.rect(g, 0, y, Phone.W, COOL_ROW, Ui.TINT);
             String shown = Numbers.format(number);
             Draw.text(g, shown, 16, y + 7, Draw.shrink(shown, 1.5f, Phone.W - 100), state == Numbers.State.TAKEN ? Ui.SECONDARY : Ui.LABEL);
             Draw.right(g, stateName(state), Phone.W - 24, y + 10, stateColor(state));
@@ -236,7 +260,7 @@ public class ContactsApp extends App {
             String number = Numbers.format(r.item().substring(1));
             if (!r.nick().equalsIgnoreCase(Messenger.me())) { // who to pay back; the cross once it is done
                 Draw.text(g, Draw.fit(tr("uphone.number.refund_seller", r.nick(), number), Phone.W - 44), 12, y + 6, RED);
-                Draw.circle(g, Phone.W - 18, y + 10, 8, 0xFFE5E5EA);
+                Draw.circle(g, Phone.W - 18, y + 10, 8, Ui.TINT);
                 Draw.centered(g, "×", Phone.W - 17.5f, y + 6, Ui.LABEL);
             } else {
                 String owed = r.payee().isEmpty() ? tr("uphone.number.refund_you", number) : tr("uphone.market.owed", number, r.payee());
@@ -282,12 +306,12 @@ public class ContactsApp extends App {
             return;
         }
         marketScroll = Math.max(0, Math.min(marketScroll, offers.size() * ROW - (H - 14 - SELLERS_Y)));
-        g.enableScissor(0, (int) SELLERS_Y, Phone.W, H - 14);
+        Draw.clip(g, 0, (int) SELLERS_Y, Phone.W, H - 14);
         for (int i = 0; i < offers.size(); i++) {
             float y = SELLERS_Y + i * ROW - marketScroll;
             if (y < SELLERS_Y - ROW || y > H) continue;
             Numbers.Listing l = offers.get(i);
-            int bg = Draw.inside(mx, my, 0, y, Phone.W, ROW) && my >= SELLERS_Y ? 0xFFE5E5EA : 0xFFFFFFFF;
+            int bg = Draw.inside(mx, my, 0, y, Phone.W, ROW) && my >= SELLERS_Y ? Ui.TINT : 0xFFFFFFFF;
             if (bg != 0xFFFFFFFF) Draw.rect(g, 0, y, Phone.W, ROW, bg);
             Avatar.player(g, l.nick(), 16, y + 5, 24, bg);
             String shown = Numbers.format(l.number());
@@ -429,19 +453,21 @@ public class ContactsApp extends App {
 
     private void renderList(GuiGraphicsExtractor g, double mx, double my) {
         Ui.largeTitle(g, title(), Ui.LABEL);
-        Draw.circle(g, Phone.W - 22, Phone.STATUS + 12, 10, 0xFFF2F2F7);
-        Draw.rect(g, Phone.W - 27, Phone.STATUS + 11, 10, 2, Ui.BLUE);
-        Draw.rect(g, Phone.W - 23, Phone.STATUS + 7, 2, 10, Ui.BLUE);
+        if (!Style.android()) {
+            Draw.circle(g, Phone.W - 22, Phone.STATUS + 12, 10, Ui.GROUP_BG);
+            Draw.rect(g, Phone.W - 27, Phone.STATUS + 11, 10, 2, Ui.BLUE);
+            Draw.rect(g, Phone.W - 23, Phone.STATUS + 7, 2, 10, Ui.BLUE);
+        }
         List<PhoneConfig.Contact> list = contacts();
         renderMine(g, mx, my);
         Draw.text(g, tr("uphone.contacts.count", list.size()), 16, LIST_Y - 12, Ui.SECONDARY);
-        g.enableScissor(0, (int) LIST_Y, Phone.W, H - 14);
+        Draw.clip(g, 0, (int) LIST_Y, Phone.W, H - 14);
         for (int i = 0; i < list.size(); i++) {
             float y = LIST_Y + i * ROW - scroll;
             if (y < LIST_Y - ROW || y > H) continue;
             PhoneConfig.Contact c = list.get(i);
             boolean current = page == Page.CARD && c == selected;
-            int bg = current || Draw.inside(mx, my, 0, y, Phone.W, ROW) && my >= LIST_Y ? 0xFFE5E5EA : 0xFFFFFFFF;
+            int bg = current || Draw.inside(mx, my, 0, y, Phone.W, ROW) && my >= LIST_Y ? Ui.TINT : 0xFFFFFFFF;
             if (bg != 0xFFFFFFFF) Draw.rect(g, 0, y, Phone.W, ROW, bg);
             Avatar.player(g, c.nick, 16, y + 5, 24, bg);
             Draw.text(g, Draw.fit(c.shown(), Phone.W - 80), 50, y + 13, Ui.LABEL);
@@ -454,7 +480,7 @@ public class ContactsApp extends App {
     }
 
     private static void field(GuiGraphicsExtractor g, TextField field, float y) {
-        Draw.roundRect(g, 14, y, Phone.W - 28, 24, 9, 0xFFF2F2F7);
+        Draw.roundRect(g, 14, y, Phone.W - 28, 24, 9, Ui.GROUP_BG);
         field.render(g, 24, y + 8, Phone.W - 48, Ui.LABEL, 0xFF9A9AA0);
     }
 
@@ -465,23 +491,38 @@ public class ContactsApp extends App {
         name.placeholder = tr("uphone.contacts.name");
         field(g, nick, 78);
         field(g, name, 108);
-        boolean can = canAdd(nick.value());
+        String number = typedNumber();
+        if (!number.equals(typed)) {
+            typed = number;
+            typedAt = System.currentTimeMillis();
+        }
+        // Asked once the typing pauses, not for every digit.
+        if (!number.isEmpty() && !number.equals(asked) && System.currentTimeMillis() - typedAt > 600 && Numbers.lookup(number)) asked = number;
+        String found = typedWho();
+        boolean can = canAdd(found);
         Draw.roundRect(g, 14, 138, Phone.W - 28, 24, 9, can ? Ui.BLUE : 0xFFC7C7CC);
-        Draw.centered(g, tr("uphone.contacts.add"), Phone.W / 2f, 146, 0xFFFFFFFF);
+        String label = tr("uphone.contacts.add");
+        Draw.centered(g, Draw.fit(number.isEmpty() || found.isEmpty() ? label : label + " " + found, Phone.W - 36),
+                Phone.W / 2f, 146, 0xFFFFFFFF);
+        if (!number.isEmpty() && found.isEmpty()) {
+            boolean nobody = number.equals(asked) && Numbers.owner(number) != null;
+            Draw.centered(g, Draw.fit(tr(!online() ? "uphone.settings.offline" : nobody ? "uphone.contacts.nobody"
+                    : "uphone.contacts.looking"), Phone.W - 16), Phone.W / 2f, 169, Ui.SECONDARY);
+        }
         List<String> others = others();
         if (others.isEmpty()) return;
         Draw.text(g, tr("uphone.contacts.here"), 16, ADD_Y + 20, Ui.SECONDARY);
         float top = ADD_Y + 32;
-        g.enableScissor(0, (int) top, Phone.W, H - 14);
+        Draw.clip(g, 0, (int) top, Phone.W, H - 14);
         for (int i = 0; i < others.size(); i++) {
             float y = top + i * ROW - addScroll;
             if (y < top - ROW || y > H) continue;
             String who = others.get(i);
-            int bg = Draw.inside(mx, my, 0, y, Phone.W, ROW) && my >= top ? 0xFFE5E5EA : 0xFFFFFFFF;
+            int bg = Draw.inside(mx, my, 0, y, Phone.W, ROW) && my >= top ? Ui.TINT : 0xFFFFFFFF;
             if (bg != 0xFFFFFFFF) Draw.rect(g, 0, y, Phone.W, ROW, bg);
             Avatar.player(g, who, 16, y + 5, 24, bg);
             Draw.text(g, Draw.fit(who, Phone.W - 80), 50, y + 13, Ui.LABEL);
-            Draw.circle(g, Phone.W - 24, y + ROW / 2f, 8, 0xFFF2F2F7);
+            Draw.circle(g, Phone.W - 24, y + ROW / 2f, 8, Ui.GROUP_BG);
             Draw.rect(g, Phone.W - 28, y + ROW / 2f - 1, 8, 2, Ui.BLUE);
             Draw.rect(g, Phone.W - 25, y + ROW / 2f - 4, 2, 8, Ui.BLUE);
             Draw.rect(g, 50, y + ROW - 0.5f, Phone.W - 50, 0.5f, Ui.SEPARATOR);
@@ -507,20 +548,20 @@ public class ContactsApp extends App {
         String[] actions = {"message", "call", "video"};
         for (int i = 0; i < 3; i++) {
             float x = 18 + i * ((Phone.W - 36) / 3f) + 2, bw = (Phone.W - 36) / 3f - 4;
-            Draw.roundRect(g, x, 190, bw, 46, 10, 0xFFF2F2F7);
+            Draw.roundRect(g, x, 190, bw, 46, 10, Ui.GROUP_BG);
             Draw.centered(g, tr("uphone.contacts." + actions[i]), x + bw / 2, 209, can(i, who) ? Ui.BLUE : Ui.SECONDARY);
         }
         // Said once under the buttons: it does not fit inside two narrow ones side by side.
         if (!Messenger.online(who)) {
             Draw.centered(g, tr(Messenger.hidFromMe(who) ? "uphone.msg.long_ago" : "uphone.contacts.nophone"), Phone.W / 2f, 238, Ui.SECONDARY);
         }
-        Draw.roundRect(g, 18, 248, Phone.W - 36, 64, 10, 0xFFF2F2F7);
+        Draw.roundRect(g, 18, 248, Phone.W - 36, 64, 10, Ui.GROUP_BG);
         Draw.rect(g, 28, 280, Phone.W - 46, 0.5f, Ui.SEPARATOR);
         Draw.text(g, tr("uphone.msg.mute"), 28, 260, Ui.LABEL);
         Ui.toggle(g, Phone.W - 62, 254, Messenger.muted(who));
         Draw.text(g, tr("uphone.msg.block"), 28, 292, RED);
         Ui.toggle(g, Phone.W - 62, 286, Messenger.blocked(who));
-        Draw.roundRect(g, 18, DELETE_Y, Phone.W - 36, 28, 10, 0xFFF2F2F7);
+        Draw.roundRect(g, 18, DELETE_Y, Phone.W - 36, 28, 10, Ui.GROUP_BG);
         boolean sure = System.currentTimeMillis() - askedAt < 3000;
         Draw.centered(g, tr(sure ? "uphone.contacts.delete_sure" : "uphone.contacts.delete"), Phone.W / 2f, DELETE_Y + 10, RED);
         g.textWithWordWrap(Draw.font(), Component.literal(tr("uphone.contacts.later")), 20, (int) DELETE_Y + 40, Phone.W - 40, Ui.SECONDARY);
@@ -539,7 +580,7 @@ public class ContactsApp extends App {
     private boolean clickPage(Page which, double mx, double my) {
         switch (which) {
             case LIST -> {
-                if (Math.hypot(mx - (Phone.W - 22), my - (Phone.STATUS + 12)) < 13) {
+                if (Style.android() ? Style.onFab(mx, my) : Math.hypot(mx - (Phone.W - 22), my - (Phone.STATUS + 12)) < 13) {
                     nick.set("");
                     name.set("");
                     addScroll = 0;
@@ -573,7 +614,7 @@ public class ContactsApp extends App {
                     nick.focus(false);
                     name.focus(true);
                 } else if (my >= 138 && my < 162) {
-                    add(nick.value());
+                    add(typedWho());
                 } else if (my >= ADD_Y + 32) {
                     List<String> others = others();
                     int i = (int) ((my - ADD_Y - 32 + addScroll) / ROW);
@@ -675,7 +716,7 @@ public class ContactsApp extends App {
     public boolean key(KeyEvent event) {
         if (!typing()) return false;
         if (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER) {
-            if (page == Page.ADD) add(nick.value());
+            if (page == Page.ADD) add(typedWho());
             else if (renaming) rename();
             return true;
         }

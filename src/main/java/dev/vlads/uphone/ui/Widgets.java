@@ -2,6 +2,7 @@ package dev.vlads.uphone.ui;
 
 import dev.vlads.uphone.apps.App;
 import dev.vlads.uphone.apps.Apps;
+import dev.vlads.uphone.apps.Home;
 import dev.vlads.uphone.apps.NotesApp;
 import dev.vlads.uphone.apps.PhotosApp;
 import dev.vlads.uphone.apps.WeatherApp;
@@ -18,6 +19,10 @@ import java.time.format.DateTimeFormatter;
  * Tapping a card opens its app.
  */
 final class Widgets {
+    /** The apps that have a widget, in the order of the widgets page. */
+    static final java.util.List<App> ALL = java.util.List.of(Apps.CLOCK, Apps.WEATHER, Apps.SETTINGS, Apps.MESSAGES,
+            Apps.NOTES, Apps.PHOTOS, Apps.COMPASS, Apps.STATUS);
+
     private static final int PANEL = 0x66101018, WHITE = 0xFFFFFFFF, SOFT = 0xCCFFFFFF, YELLOW = 0xFFFFD60A;
 
     /** One card: the app it opens and where it is: x, y, width, height. */
@@ -27,17 +32,31 @@ final class Widgets {
     private Widgets() {
     }
 
-    /** The widgets page of a screen that starts at {@code left} and is {@code width} wide. */
+    /**
+     * The widgets page of a screen that starts at {@code left} and is {@code width} wide: the clock and the photo
+     * take a whole row, the others stand in pairs. Those of apps that are not installed are left out.
+     */
     private static Card[] page(float left, float width) {
-        float x = left + 12, w = width - 24, half = (w - 8) / 2, second = x + half + 8;
-        return new Card[]{
-                new Card(Apps.CLOCK, new float[]{x, 40, w, 74}),
-                new Card(Apps.WEATHER, new float[]{x, 122, half, 66}),
-                new Card(Apps.SETTINGS, new float[]{second, 122, half, 66}),
-                new Card(Apps.MESSAGES, new float[]{x, 196, half, 66}),
-                new Card(Apps.NOTES, new float[]{second, 196, half, 66}),
-                new Card(Apps.PHOTOS, new float[]{x, 270, w, 66}),
-        };
+        float x = left + 12, w = width - 24, half = (w - 8) / 2, y = 40;
+        java.util.List<Card> cards = new java.util.ArrayList<>();
+        boolean second = false;
+        for (App app : ALL) {
+            if (!Home.has(app)) continue;
+            boolean wide = app == Apps.CLOCK || app == Apps.PHOTOS || app == Apps.WEATHER;
+            float h = app == Apps.CLOCK ? 74 : 66;
+            if (wide && second) {
+                y += 74;
+                second = false;
+            }
+            cards.add(new Card(app, new float[]{second ? x + half + 8 : x, y, wide ? w : half, h}));
+            if (wide) {
+                y += h + 8;
+            } else {
+                if (second) y += 74;
+                second = !second;
+            }
+        }
+        return cards.toArray(Card[]::new);
     }
 
     /** The card at a point of the widgets page, or null. */
@@ -62,6 +81,8 @@ final class Widgets {
             Draw.roundRect(g, x, y, w, h, 14, PANEL);
             if (c.app == Apps.CLOCK) clock(g, x, y, w, h);
             else if (c.app == Apps.WEATHER) weather(g, x, y, w);
+            else if (c.app == Apps.COMPASS) place(g, x, y, w);
+            else if (c.app == Apps.STATUS) experience(g, x, y, w);
             else if (c.app == Apps.SETTINGS) battery(g, x, y, w);
             else if (c.app == Apps.MESSAGES) messages(g, x, y, w);
             else if (c.app == Apps.NOTES) note(g, x, y, w);
@@ -84,10 +105,70 @@ final class Widgets {
         String sky = WeatherApp.widget(g, x + w - 14, y + 15);
         Draw.text(g, Draw.fit(sky, w - 16), x + 8, y + 34, WHITE);
         var level = Minecraft.getInstance().level;
-        if (level != null) {
-            String day = I18n.get("uphone.weather.day") + " " + (level.getOverworldClockTime() / 24000 + 1);
-            Draw.text(g, Draw.fit(day, w - 16), x + 8, y + 48, SOFT);
+        if (level == null) return;
+        long time = level.getOverworldClockTime(), tick = Math.floorMod(time, 24000L);
+        int phase = (int) Math.floorMod(time / 24000, 8L);
+        String day = I18n.get("uphone.weather.day") + " " + (time / 24000 + 1);
+        if (w < 140) { // half a row: the ticks and the moon
+            Draw.text(g, Draw.fit(tick + " " + I18n.get("uphone.widget.ticks"), w - 34), x + 8, y + 48, SOFT);
+            moon(g, x + w - 14, y + 46, 7, phase);
+            return;
         }
+        Draw.text(g, Draw.fit(day, w / 2 - 12), x + 8, y + 48, SOFT);
+        float cx = x + w * 0.72f;
+        moon(g, cx, y + 18, 11, phase);
+        String name = I18n.get("uphone.moon." + phase);
+        Draw.centered(g, name, cx, y + 34, Draw.shrink(name, 1, w / 2 - 10), WHITE);
+        String at = tick + " " + I18n.get("uphone.widget.ticks") + " · " + I18n.get(partOfDay(tick));
+        Draw.centered(g, at, cx, y + 48, Draw.shrink(at, 1, w / 2 - 6), SOFT);
+    }
+
+    /** Morning, day, evening or night, by the game's own ticks. */
+    private static String partOfDay(long tick) {
+        return "uphone.daytime." + (tick < 3000 ? "morning" : tick < 12000 ? "day" : tick < 13800 ? "evening"
+                : tick < 22500 ? "night" : "morning");
+    }
+
+    /** The moon as the game counts its phases: 0 full, 4 new, waning first and waxing after. */
+    private static void moon(GuiGraphicsExtractor g, float cx, float cy, int r, int phase) {
+        Draw.circle(g, cx, cy, r, 0x40FFFFFF);
+        float turn = (float) Math.cos(phase * Math.PI / 4);
+        for (int row = -r; row < r; row++) {
+            float half = (float) Math.sqrt(Math.max(0, r * r - (row + 0.5f) * (row + 0.5f)));
+            float from = phase <= 4 ? -half : -half * turn, to = phase <= 4 ? half * turn : half;
+            if (to - from > 0.4f) Draw.rect(g, cx + from, cy + row, to - from, 1, 0xFFF4EDC8);
+        }
+    }
+
+    /** Where the player stands: the block, the dimension and the biome. */
+    private static void place(GuiGraphicsExtractor g, float x, float y, float w) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null) return;
+        var at = mc.player.blockPosition();
+        Draw.text(g, Draw.fit("X " + at.getX() + "  Z " + at.getZ(), w - 12), x + 8, y + 7, WHITE);
+        Draw.text(g, "Y " + at.getY(), x + 8, y + 19, SOFT);
+        Draw.text(g, Draw.fit(dimension(mc.level.dimension().identifier()), w - 12), x + 8, y + 32, YELLOW);
+        String biome = mc.level.getBiome(at).unwrapKey()
+                .map(k -> I18n.get("biome." + k.identifier().getNamespace() + "." + k.identifier().getPath())).orElse("?");
+        Draw.text(g, Draw.fit(biome, w - 12), x + 8, y + 45, SOFT);
+    }
+
+    static String dimension(net.minecraft.resources.Identifier id) {
+        String key = "uphone.dimension." + id.getPath();
+        return id.getNamespace().equals("minecraft") && net.minecraft.locale.Language.getInstance().has(key) ? I18n.get(key) : id.getPath();
+    }
+
+    /** The level and how far the next one is. */
+    private static void experience(GuiGraphicsExtractor g, float x, float y, float w) {
+        var p = Minecraft.getInstance().player;
+        if (p == null) return;
+        Draw.text(g, Draw.fit(I18n.get("uphone.status.level"), w - 16), x + 8, y + 7, SOFT);
+        Draw.text(g, String.valueOf(p.experienceLevel), x + 8, y + 19, 2, 0xFF80FF20);
+        float room = w - 16, full = room * Math.max(0, Math.min(1, p.experienceProgress));
+        Draw.roundRect(g, x + 8, y + 39, room, 6, 3, 0x44FFFFFF);
+        if (full > 0) Draw.roundRect(g, x + 8, y + 39, Math.max(6, full), 6, 3, 0xFF7ACB1C);
+        int need = p.getXpNeededForNextLevel();
+        Draw.text(g, Draw.fit(Math.round(p.experienceProgress * need) + " / " + need + " XP", w - 16), x + 8, y + 48, SOFT);
     }
 
     private static void battery(GuiGraphicsExtractor g, float x, float y, float w) {

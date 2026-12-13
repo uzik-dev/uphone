@@ -56,7 +56,7 @@ public class CompassApp extends App {
             pose.pushMatrix();
             pose.translate(cx, CY);
             pose.rotate((float) Math.toRadians(deg - heading));
-            Draw.rect(g, -0.6f, -RADIUS, 1.2f, major ? 9 : 5, deg == 0 ? 0xFFFF453A : major ? 0xFFFFFFFF : 0xFF8A8A8E);
+            Draw.rect(g, -0.6f, -RADIUS, 1.2f, major ? 9 : 5, deg == 0 ? 0xFFFF453A : major ? 0xFFFFFFFF : Ui.SECONDARY);
             pose.popMatrix();
         }
         String[] letters = {tr("uphone.compass.n"), tr("uphone.compass.e"), tr("uphone.compass.s"), tr("uphone.compass.w")};
@@ -69,7 +69,7 @@ public class CompassApp extends App {
             if (deg % 90 == 0) continue;
             double a = Math.toRadians(deg - heading);
             float x = cx + (float) Math.sin(a) * (RADIUS + 12), y = CY - (float) Math.cos(a) * (RADIUS + 12);
-            Draw.centered(g, String.valueOf(deg), x, y - 3, 0xFF8A8A8E);
+            Draw.centered(g, String.valueOf(deg), x, y - 3, Ui.SECONDARY);
         }
         // Fixed marker at the top and a cross in the middle.
         Draw.roundRect(g, cx - 1, CY - RADIUS - 14, 2, 12, 1, 0xFFFFFFFF);
@@ -87,6 +87,6 @@ public class CompassApp extends App {
         BlockPos p = mc.player.blockPosition();
         Draw.centered(g, "X " + p.getX() + "   Y " + p.getY() + "   Z " + p.getZ(), cx, 336, 0xFFFFFFFF);
         String dim = mc.level == null ? "" : mc.level.dimension().identifier().getPath();
-        Draw.centered(g, tr("uphone.compass.dim." + dim), cx, 352, 0xFF8A8A8E);
+        Draw.centered(g, tr("uphone.compass.dim." + dim), cx, 352, Ui.SECONDARY);
     }
 }

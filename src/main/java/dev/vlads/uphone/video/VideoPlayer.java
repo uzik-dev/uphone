@@ -20,6 +20,7 @@ public final class VideoPlayer {
     private final int fps;
     private final AtomicBoolean busy = new AtomicBoolean();
     private final int frames;
+    private Track track;
     private volatile boolean closed;
     private boolean playing;
     private long start;
@@ -52,6 +53,8 @@ public final class VideoPlayer {
             Avi.Reader avi = new Avi.Reader(file);
             frames = avi.frames();
             fps = avi.fps;
+            short[] pcm = avi.sound();
+            if (pcm != null) track = new Track(pcm);
             source = new Source() {
                 public NativeImage frame(int i) throws IOException {
                     return Frames.decode(avi.frame(i), 720);
@@ -74,7 +77,13 @@ public final class VideoPlayer {
         if (playing) {
             if (at >= frames - 1) at = 0;
             start = System.nanoTime() - at * 1_000_000_000L / fps;
+        } else if (track != null) {
+            track.stop();
         }
+    }
+
+    public boolean sound() {
+        return track != null;
     }
 
     /** 0..1 through the video. */
@@ -93,6 +102,9 @@ public final class VideoPlayer {
             if (at >= frames - 1) {
                 at = Math.max(0, frames - 1);
                 playing = false;
+                if (track != null) track.stop();
+            } else if (track != null) {
+                track.play((System.nanoTime() - start) / 1e9);
             }
         }
         if (at != shown && frames > 0 && busy.compareAndSet(false, true)) {
@@ -127,6 +139,7 @@ public final class VideoPlayer {
     public void close() {
         closed = true;
         playing = false;
+        if (track != null) track.stop();
         Frames.WORKER.execute(() -> {
             try {
                 source.close();

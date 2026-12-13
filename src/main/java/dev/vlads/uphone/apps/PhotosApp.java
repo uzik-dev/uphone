@@ -12,6 +12,9 @@ import dev.vlads.uphone.ui.PhoneModel;
 import dev.vlads.uphone.video.Frames;
 import dev.vlads.uphone.video.LiveTexture;
 import dev.vlads.uphone.video.VideoPlayer;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.resources.Identifier;
 
@@ -30,20 +33,48 @@ import java.util.Locale;
 public class PhotosApp extends App {
     private static long listedAt;
 
-    /** The newest picture, cut to a rounded box (the open Duo's home screen); false while there is none to show. */
+    /**
+     * The chosen picture, or else the newest, cut to a rounded box (a widget, and the open Duo's home screen); false
+     * while there is none to show.
+     */
     public boolean widget(GuiGraphicsExtractor g, float x, float y, float w, float h, float radius) {
         if (System.currentTimeMillis() - listedAt > 5000) {
             listedAt = System.currentTimeMillis();
             Gallery.refresh();
         }
         if (Gallery.photos().isEmpty()) return false;
-        Gallery.Photo p = Gallery.photos().getFirst();
+        String chosen = PhoneConfig.get().widgetPhoto;
+        // A long card with no picture picked for it shows the last few side by side.
+        if (chosen.isEmpty() && w > h * 1.8f && Gallery.photos().size() > 1) {
+            int n = Math.min(3, Gallery.photos().size());
+            float each = (w - (n - 1) * 2) / n;
+            boolean drawn = false;
+            for (int i = 0; i < n; i++) {
+                Gallery.Photo last = Gallery.photos().get(i);
+                Gallery.want(last);
+                if (last.tex == null) continue;
+                cropped(g, last, x + i * (each + 2), y, each, h, radius);
+                drawn = true;
+            }
+            return drawn;
+        }
+        Gallery.Photo p = Gallery.photos().stream().filter(o -> name(o).equals(chosen)).findFirst()
+                .orElse(Gallery.photos().getFirst());
         Gallery.want(p);
         if (p.tex == null) return false;
+        cropped(g, p, x, y, w, h, radius);
+        return true;
+    }
+
+    /** The middle of a picture, cut to the box's shape. */
+    private static void cropped(GuiGraphicsExtractor g, Gallery.Photo p, float x, float y, float w, float h, float radius) {
         float want = w / h, have = (float) p.w / p.h;
         float du = have > want ? want / have : 1, dv = have > want ? 1 : have / want;
         PhoneModel.picture(g, p.tex, x, y, w, h, radius, (1 - du) / 2, (1 - dv) / 2, (1 + du) / 2, (1 + dv) / 2);
-        return true;
+    }
+
+    private static String name(Gallery.Photo p) {
+        return p.file.getFileName().toString();
     }
 
     private static final float GRID_Y = 80, GAP = 2;
@@ -71,6 +102,12 @@ public class PhotosApp extends App {
     /** What became of the last UDrop, shown on its button for a moment. */
     private String dropNote = "";
     private long dropNoteAt;
+
+    /** The marker over the open photo, the marking of players on it, and the list of who can be marked. */
+    private PhotoEditor editor;
+    private boolean tagging;
+    private Sheet sheet;
+    private static final float TOOL_Y = Phone.STATUS + 22;
 
     public PhotosApp() {
         this("photos", false);
@@ -115,6 +152,10 @@ public class PhotosApp extends App {
     }
 
     private void close() {
+        if (editor != null) editor.unfocus();
+        editor = null;
+        tagging = false;
+        sheet = null;
         if (player != null) player.close();
         player = null;
         open = null;
@@ -182,14 +223,14 @@ public class PhotosApp extends App {
         float c = cell();
         int cols = cols();
         scroll = Math.min(scroll, maxScroll()); // the grid is shorter after the Duo opens
-        g.enableScissor(0, (int) GRID_Y, Phone.W, Phone.H);
+        Draw.clip(g, 0, (int) GRID_Y, Phone.W, Phone.H);
         for (int i = 0; i < photos.size(); i++) {
             float x = (i % cols) * (c + GAP), y = GRID_Y + (i / cols) * (c + GAP) - scroll;
             if (y + c < GRID_Y || y > Phone.H) continue;
             Gallery.Photo p = photos.get(i);
             Gallery.want(p);
             if (p.tex == null) {
-                Draw.rect(g, x, y, c, c, 0xFFE5E5EA);
+                Draw.rect(g, x, y, c, c, Ui.TINT);
                 continue;
             }
             float s = Math.min(p.w, p.h);
@@ -223,10 +264,21 @@ public class PhotosApp extends App {
         int iw = shown != null ? player.width() : open.w, ih = shown != null ? player.height() : open.h;
         if (shown == null) shown = open.tex;
         if (shown == null) return;
-        float top = Phone.STATUS + 24, room = (droppable() ? DROP_Y - 6 : BUTTON_Y - 14) - top;
+        if (editor != null) {
+            editor.draw(g, mx, my, full.ready() ? full.id : shown, full.ready() ? full.width() : iw,
+                    full.ready() ? full.height() : ih);
+            return;
+        }
+        float top = Phone.STATUS + (player == null ? 40 : 24), room = (droppable() ? DROP_Y - 6 : BUTTON_Y - 14) - top;
         if (player == null) {
             if (full.ready()) zoom.draw(g, full.id, full.width(), full.height(), 0, top, Phone.W, room);
             else zoom.draw(g, shown, iw, ih, 0, top, Phone.W, room);
+            tools(g);
+            if (zoom.scale() == 1) tags(g, iw, ih, top, room);
+            if (sheet != null) {
+                sheet.draw(g, mx, my);
+                return;
+            }
         } else {
             float w = Phone.W, h = w * ih / iw;
             if (h > room) {
@@ -253,7 +305,7 @@ public class PhotosApp extends App {
             button(g, 0, wallpaperSet ? tr("uphone.photos.wallpaper_done") : tr("uphone.photos.wallpaper"), 0xFFFFFFFF, mx, my);
         } else {
             int s = player.seconds();
-            Draw.text(g, String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60), 20, BUTTON_Y + 8, 0xFF8A8A8E);
+            Draw.text(g, String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60), 20, BUTTON_Y + 8, Ui.SECONDARY);
         }
         boolean sure = asking();
         button(g, 1, tr(sure ? "uphone.photos.delete_sure" : "uphone.photos.delete"), 0xFFFF453A, mx, my);
@@ -264,9 +316,91 @@ public class PhotosApp extends App {
             return;
         }
         float x = dropX(), w = dropW();
+        boolean chosen = name(open).equals(PhoneConfig.get().widgetPhoto);
+        float wx = x + w + 6;
+        Draw.roundRect(g, wx, DROP_Y, w, BUTTON_H, 12, Draw.inside(mx, my, wx, DROP_Y, w, BUTTON_H) ? 0xFF48484A : 0xFF2C2C2E);
+        Draw.centered(g, Draw.fit(tr(chosen ? "uphone.photos.widget_done" : "uphone.photos.widget"), w - 8), wx + w / 2,
+                DROP_Y + 8, chosen ? 0xFF34C759 : 0xFFFFFFFF);
         Draw.roundRect(g, x, DROP_Y, w, BUTTON_H, 12, Draw.inside(mx, my, x, DROP_Y, w, BUTTON_H) ? 0xFF48484A : 0xFF2C2C2E);
         boolean noted = System.currentTimeMillis() - dropNoteAt < 3000;
-        Draw.centered(g, Draw.fit(noted ? dropNote : tr("uphone.drop.button"), w - 8), Phone.W / 2f, DROP_Y + 8, Ui.BLUE);
+        Draw.centered(g, Draw.fit(noted ? dropNote : tr("uphone.drop.button"), w - 8), x + w / 2, DROP_Y + 8, Ui.BLUE);
+    }
+
+    private void tools(GuiGraphicsExtractor g) {
+        float w = (Phone.W - 24) / 2f;
+        for (int i = 0; i < 2; i++) {
+            float x = 8 + i * (w + 8);
+            boolean on = i == 1 && tagging;
+            Draw.roundRect(g, x, TOOL_Y, w, 15, 7.5f, on ? 0xFF0A84FF : 0xFF2C2C2E);
+            Draw.centered(g, Draw.fit(tr(i == 0 ? "uphone.photos.draw" : on ? "uphone.photos.tag_where" : "uphone.photos.tag"),
+                    w - 6), x + w / 2, TOOL_Y + 3.5f, 0xFFFFFFFF);
+        }
+    }
+
+    /** Where the fitted picture is in the box: x, y, width, height. */
+    private static float[] fitted(int iw, int ih, float top, float room) {
+        float k = Math.min(Phone.W / (float) iw, room / ih);
+        return new float[]{(Phone.W - iw * k) / 2, top + (room - ih * k) / 2, iw * k, ih * k};
+    }
+
+    /** The picture's place as drawn last, for taps while marking. */
+    private float[] box;
+
+    private void tags(GuiGraphicsExtractor g, int iw, int ih, float top, float room) {
+        box = fitted(iw, ih, top, room);
+        for (PhotoTags.Tag t : PhotoTags.of(open.file)) {
+            float cx = box[0] + t.x() * box[2], y = box[1] + t.y() * box[3];
+            float w = Draw.font().width(t.nick()) * 0.8f + 8;
+            Draw.circle(g, cx, y, 2, 0xFFFFFFFF);
+            Draw.roundRect(g, cx - w / 2, y + 3, w, 11, 5.5f, 0xCC000000);
+            Draw.centered(g, t.nick(), cx, y + 5.5f, 0.8f, 0xFFFFFFFF);
+        }
+    }
+
+    /** A tap on the picture while marking: an existing mark is taken off, elsewhere a player is chosen for the spot. */
+    private void tag(double mx, double my) {
+        if (box == null || !Draw.inside(mx, my, box[0], box[1], box[2], box[3])) {
+            tagging = false;
+            return;
+        }
+        Gallery.Photo photo = open;
+        for (PhotoTags.Tag t : PhotoTags.of(photo.file)) {
+            if (Math.abs(mx - box[0] - t.x() * box[2]) < 18 && Math.abs(my - box[1] - t.y() * box[3] - 6) < 9) {
+                PhotoTags.remove(photo.file, t);
+                return;
+            }
+        }
+        float x = (float) ((mx - box[0]) / box[2]), y = (float) ((my - box[1]) / box[3]);
+        var mc = Minecraft.getInstance();
+        java.util.Set<String> names = new java.util.LinkedHashSet<>();
+        names.add(mc.getUser().getName());
+        names.addAll(Drop.nearby());
+        if (mc.getConnection() != null) {
+            for (var info : mc.getConnection().getListedOnlinePlayers()) names.add(info.getProfile().name());
+        }
+        Sheet s = new Sheet(tr("uphone.photos.tag_who"));
+        names.stream().limit(9).forEach(n -> s.item(n, () -> PhotoTags.add(photo.file, new PhotoTags.Tag(n, x, y))));
+        sheet = s;
+    }
+
+    @Override
+    public boolean typing() {
+        return editor != null && editor.typing();
+    }
+
+    @Override
+    public void unfocus() {
+        if (editor != null) editor.unfocus();
+    }
+
+    @Override
+    public boolean key(KeyEvent event) {
+        return editor != null && editor.key(event);
+    }
+
+    @Override
+    public boolean chr(CharacterEvent event) {
+        return editor != null && editor.chr(event);
     }
 
     /** A still picture can be handed to a player nearby; the relay takes no videos. */
@@ -275,11 +409,11 @@ public class PhotosApp extends App {
     }
 
     private static float dropW() {
-        return Math.min(Phone.W - 16, 180);
+        return (Math.min(Phone.W - 16, 190) - 6) / 2f; // two side by side: to a player, to the widget
     }
 
     private static float dropX() {
-        return (Phone.W - dropW()) / 2;
+        return (Phone.W - 2 * dropW() - 6) / 2;
     }
 
     private static float sheetW() {
@@ -303,7 +437,7 @@ public class PhotosApp extends App {
             Draw.centered(g, Draw.fit(why, w - 12), Phone.W / 2f, list + 12, Ui.SECONDARY);
         } else {
             dropScroll = Math.min(dropScroll, Math.max(0, (nearby.size() - DROP_ROWS) * DROP_ROW));
-            g.enableScissor((int) x, (int) list, (int) (x + w), (int) bottom);
+            Draw.clip(g, (int) x, (int) list, (int) (x + w), (int) bottom);
             for (int i = 0; i < nearby.size(); i++) {
                 float row = list + i * DROP_ROW - dropScroll;
                 if (row < list - DROP_ROW || row > bottom) continue;
@@ -364,8 +498,29 @@ public class PhotosApp extends App {
     @Override
     public boolean click(double mx, double my) {
         if (open != null) {
-            if (my < Phone.STATUS + 24) close();
-            else if (dropping) {
+            if (my < Phone.STATUS + 22) {
+                if (editor != null || sheet != null) back();
+                else close();
+            } else if (editor != null) {
+                editor.press(mx, my, this::show);
+                return true;
+            } else if (sheet != null) {
+                if (!sheet.click(mx, my)) {
+                    sheet = null;
+                    tagging = false;
+                }
+            } else if (!dropping && !choosingScreen && player == null && my >= TOOL_Y && my < TOOL_Y + 15) {
+                if (mx >= Phone.W / 2f) {
+                    tagging = !tagging;
+                    zoom.reset();
+                } else {
+                    tagging = false;
+                    zoom.reset();
+                    editor = new PhotoEditor(open);
+                }
+            } else if (tagging && my < (droppable() ? DROP_Y : BUTTON_Y - 10)) {
+                tag(mx, my);
+            } else if (dropping) {
                 clickDrop(mx, my);
             } else if (choosingScreen) {
                 if (my >= BUTTON_Y && my < BUTTON_Y + BUTTON_H) {
@@ -379,6 +534,7 @@ public class PhotosApp extends App {
                     if (asking()) {
                         Gallery.Photo gone = open;
                         close();
+                        PhotoTags.forget(gone.file);
                         Gallery.delete(gone);
                     } else {
                         askedAt = System.currentTimeMillis();
@@ -390,6 +546,10 @@ public class PhotosApp extends App {
                 dropping = true;
                 dropScroll = 0;
                 nearby = Drop.nearby();
+            } else if (droppable() && Draw.inside(mx, my, dropX() + dropW() + 6, DROP_Y, dropW(), BUTTON_H)) {
+                PhoneConfig cfg = PhoneConfig.get(); // a second tap gives the widget back to the newest
+                cfg.widgetPhoto = name(open).equals(cfg.widgetPhoto) ? "" : name(open);
+                cfg.save();
             } else if (player == null) {
                 zoom.press(mx, my); // a tap or a drag: told apart when let go
                 return true;
@@ -430,19 +590,27 @@ public class PhotosApp extends App {
     @Override
     public boolean back() {
         if (open == null) return false;
-        if (dropping) dropping = false;
+        if (sheet != null || tagging) {
+            sheet = null;
+            tagging = false;
+        } else if (editor != null) {
+            editor.unfocus();
+            editor = null;
+        } else if (dropping) dropping = false;
         else close();
         return true;
     }
 
     @Override
     public void drag(double mx, double my) {
-        if (open != null && player == null) zoom.drag(mx, my);
+        if (editor != null) editor.drag(mx, my);
+        else if (open != null && player == null) zoom.drag(mx, my);
     }
 
     @Override
     public void release(double mx, double my) {
-        if (open != null && player == null) zoom.release(mx, my);
+        if (editor != null) editor.release();
+        else if (open != null && player == null) zoom.release(mx, my);
     }
 
     @Override
@@ -452,7 +620,7 @@ public class PhotosApp extends App {
             dropScroll = Math.max(0, Math.min(max, dropScroll - (float) amount * 20));
             return true;
         }
-        if (open != null) return player == null && zoom.wheel(mx, my, amount);
+        if (open != null) return player == null && editor == null && zoom.wheel(mx, my, amount);
         scroll = Math.max(0, Math.min(maxScroll(), scroll - (float) amount * 30));
         return true;
     }

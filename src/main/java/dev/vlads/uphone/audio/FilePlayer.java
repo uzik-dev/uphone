@@ -39,6 +39,9 @@ public final class FilePlayer implements AutoCloseable {
     private short[] block = new short[Mic.FRAME];
     private int blockFilled, weight;
     private long sum, shared;
+    /** Set for the music the player listens to; ringtones stay as they are. */
+    public volatile boolean equalize;
+    private final Equalizer equalizer = new Equalizer();
 
     /** {@code heard} gets the blocks on the player's own thread, each when its time has come. */
     public FilePlayer(Path file, float volume, Consumer<short[]> heard) {
@@ -157,6 +160,7 @@ public final class FilePlayer implements AutoCloseable {
             Thread.sleep(20);
         }
         if (speaker.done()) throw new InterruptedException(); // stopped, or the sound card gave up: read no more
+        if (equalize) equalizer.apply(piece, channels, rate);
         resample(piece);
         speaker.play(piece);
         share();

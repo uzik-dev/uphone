@@ -41,6 +41,11 @@ public class MapsApp extends App {
     }
 
     @Override
+    public boolean edgeToEdge() {
+        return true;
+    }
+
+    @Override
     public void open(Phone phone) {
         super.open(phone);
         sharePage = false;
@@ -243,12 +248,12 @@ public class MapsApp extends App {
             String why = Relay.status() != Relay.Status.ONLINE ? tr("uphone.maps.offline") : tr("uphone.maps.nobody");
             int y = (int) CARD_Y + 26;
             for (var line : Draw.font().split(net.minecraft.network.chat.FormattedText.of(why), (int) cw - 28)) {
-                g.text(Draw.font(), line, 20, y, Ui.SECONDARY, false);
+                g.text(Draw.font(), line, 20, y, Draw.ink(Ui.SECONDARY), false);
                 y += 11;
             }
             return;
         }
-        g.enableScissor(6, (int) CARD_Y + 6, 6 + (int) cw, H - 16);
+        Draw.clip(g, 6, (int) CARD_Y + 6, 6 + (int) cw, H - 16);
         for (int i = 0; i < friends.size(); i++) {
             Friend f = friends.get(i);
             float y = CARD_Y + 8 + i * ROW - scroll;
@@ -280,7 +285,7 @@ public class MapsApp extends App {
         Draw.text(g, tr("uphone.maps.who"), 16, Phone.STATUS + 26, 2, Ui.LABEL);
         int y0 = Phone.STATUS + 48;
         for (var line : Draw.font().split(net.minecraft.network.chat.FormattedText.of(tr("uphone.maps.privacy")), Phone.W - 32)) {
-            g.text(Draw.font(), line, 16, y0, Ui.SECONDARY, false);
+            g.text(Draw.font(), line, 16, y0, Draw.ink(Ui.SECONDARY), false);
             y0 += 10;
         }
         List<String> people = people();
@@ -288,8 +293,8 @@ public class MapsApp extends App {
             Draw.centered(g, tr("uphone.call.empty"), Phone.W / 2f, 200, Ui.SECONDARY);
             return;
         }
-        g.enableScissor(0, (int) PEOPLE_Y, Phone.W, H - 12);
-        Draw.roundRect(g, 12, PEOPLE_Y - peopleScroll, Phone.W - 24, people.size() * 36, 11, Ui.CELL);
+        Draw.clip(g, 0, (int) PEOPLE_Y, Phone.W, H - 12);
+        Draw.roundRect(g, 12, PEOPLE_Y - peopleScroll, Phone.W - 24, people.size() * 36, Ui.RADIUS, Ui.CELL);
         for (int i = 0; i < people.size(); i++) {
             float y = PEOPLE_Y + i * 36 - peopleScroll;
             if (y < PEOPLE_Y - 36 || y > H) continue;

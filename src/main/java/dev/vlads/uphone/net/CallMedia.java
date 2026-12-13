@@ -5,6 +5,7 @@ import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.apps.Apps;
 import dev.vlads.uphone.audio.Adpcm;
+import dev.vlads.uphone.audio.Levels;
 import dev.vlads.uphone.audio.Mic;
 import dev.vlads.uphone.audio.Speaker;
 import dev.vlads.uphone.ui.Phone;
@@ -12,7 +13,6 @@ import dev.vlads.uphone.ui.Selfie;
 import dev.vlads.uphone.video.Frames;
 import dev.vlads.uphone.video.LiveTexture;
 import net.minecraft.client.Minecraft;
-import net.minecraft.sounds.SoundSource;
 
 import java.io.IOException;
 
@@ -38,6 +38,8 @@ public final class CallMedia {
     /** The own camera is switched off in this video call; the other side's, as it said. */
     public static volatile boolean cameraOff, peerCameraOff;
     private static long cameraOffSentAt;
+    /** The painted background of a video call, 0 for the world itself: the own one, and what the other side said. */
+    public static volatile int background, peerBackground;
     /** When the last picture from the other side arrived. */
     public static volatile long peerPictureAt;
     /** For tests: voice frames and pictures received. */
@@ -85,7 +87,7 @@ public final class CallMedia {
         if (now && !active) start();
         else if (!now && active) stop();
         SvcCall.tick(mc);
-        float volume = speakerMuted ? 0 : mc.options.getFinalSoundSourceVolume(SoundSource.VOICE) * PhoneConfig.get().callVolume / 100f;
+        float volume = speakerMuted ? 0 : Levels.voice(PhoneConfig.get().callVolume);
         Speaker s = speaker;
         if (s != null) s.volume(volume);
         synchronized (VOICES) {
@@ -121,7 +123,7 @@ public final class CallMedia {
 
     /** Microphone thread. */
     private static void heard(short[] frame) {
-        if (!active || micMuted || SvcCall.carries()) return;
+        if (!active || micMuted || SvcCall.carries() || !dev.vlads.uphone.ui.Talk.open()) return;
         long sum = 0;
         for (short s : frame) sum += (long) s * s;
         quiet = Math.sqrt(sum / (double) frame.length) < QUIET ? quiet + 1 : 0;
@@ -137,6 +139,10 @@ public final class CallMedia {
     static void receive(byte[] data) {
         if (data.length > 0 && data[0] == MUSIC) {
             Broadcast.receive(data); // a phone playing nearby, in a call or not
+            return;
+        }
+        if (data.length > 0 && (data[0] == 6 || data[0] == 7)) {
+            Radio.receive(data); // a station tuned in to, in a call or not
             return;
         }
         if (data.length > 0 && data[0] == SvcCall.OFFER) {
@@ -199,7 +205,8 @@ public final class CallMedia {
 
     /** Called when the world is drawn: in a video call that is what the other side sees. */
     public static void worldDrawn() {
-        if (!active || !Calls.video || videoBusy || !Phone.INSTANCE.isOut()) return;
+        // With a painted background up no pictures go: the other phone draws the scene and the player itself.
+        if (!active || !Calls.video || videoBusy || background > 0 || !Phone.INSTANCE.isOut()) return;
         long now = System.nanoTime();
         if (cameraOff) {
             if (now - cameraOffSentAt > 1_000_000_000L) {

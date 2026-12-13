@@ -166,7 +166,7 @@ final class FlipCover {
     void draw(GuiGraphicsExtractor g, double mouseX, double mouseY) {
         double mx = lidX(mouseX), my = lidY(mouseY);
         float w = width(), h = height();
-        g.enableScissor((int) EDGE, (int) EDGE, (int) (w - EDGE), (int) (h - EDGE));
+        Draw.clip(g, (int) EDGE, (int) EDGE, (int) (w - EDGE), (int) (h - EDGE));
         if (Battery.dead()) {
             Battery.drawEmpty(g, EDGE, EDGE, w - 2 * EDGE, h - 2 * EDGE);
             g.disableScissor();
@@ -591,7 +591,7 @@ final class FlipCover {
         double cx = width() / 2;
         if (ringing()) {
             if (Math.hypot(x - (cx - 44), y - CALL_Y) <= ANSWER_R + 3) {
-                Calls.end();
+                Calls.decline();
             } else if (Math.hypot(x - (cx + 44), y - CALL_Y) <= ANSWER_R + 3) {
                 Calls.accept();
                 if (Calls.video) { // the picture needs the big screen

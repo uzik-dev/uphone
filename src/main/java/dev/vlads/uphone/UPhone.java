@@ -30,6 +30,14 @@ public class UPhone implements ClientModInitializer {
     public static KeyMapping lockKey;
     /** Opens and shuts the Duo. */
     public static KeyMapping foldKey;
+    /** Puts the headphones on and takes them off. */
+    public static KeyMapping budsKey;
+    /** Takes the watch out to look at and puts it away. */
+    public static KeyMapping watchKey;
+    /** Held to be heard: in a call with push-to-talk on, and on one's own radio. */
+    public static KeyMapping talkKey;
+    /** The volume buttons on the side of the phone. */
+    public static KeyMapping louderKey, quieterKey;
 
     public static Identifier id(String path) {
         return Identifier.fromNamespaceAndPath(MOD_ID, path);
@@ -41,13 +49,21 @@ public class UPhone implements ClientModInitializer {
         touchKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.touch", InputConstants.KEY_LALT, CATEGORY));
         lockKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.lock", InputConstants.KEY_J, CATEGORY));
         foldKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.fold", InputConstants.KEY_K, CATEGORY));
+        budsKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.buds", InputConstants.KEY_H, CATEGORY));
+        watchKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.watch", InputConstants.KEY_U, CATEGORY));
+        talkKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.talk", InputConstants.KEY_B, CATEGORY));
+        louderKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.louder", InputConstants.KEY_EQUALS, CATEGORY));
+        quieterKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.quieter", InputConstants.KEY_MINUS, CATEGORY));
         SpecialModelRenderers.ID_MAPPER.put(id("phone"), PhoneItemRenderer.Unbaked.MAP_CODEC);
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, id("phone"), Phone::hud); // chat stays readable
         HudElementRegistry.addLast(id("phone_touch"), Phone::hudTouch);
         HudElementRegistry.addLast(id("banner"), Banner::hud);
+        HudElementRegistry.addLast(id("flight"), dev.vlads.uphone.apps.FlightAssist::hud);
+        HudElementRegistry.addLast(id("waypoint"), dev.vlads.uphone.ui.Waypoint::hud);
         net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback.EVENT.register((type, renderer, helper, context) -> {
             if (renderer instanceof net.minecraft.client.renderer.entity.player.AvatarRenderer<?> avatar) {
                 helper.register(new dev.vlads.uphone.ui.PhoneEarLayer(avatar));
+                helper.register(new dev.vlads.uphone.ui.BudsLayer(avatar));
             }
         });
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, id("watch"), dev.vlads.uphone.ui.Watch::hud);
@@ -57,6 +73,7 @@ public class UPhone implements ClientModInitializer {
                     dev.vlads.uphone.net.SvcCall.stop();
                 });
         Messenger.onIncoming = Banner::incoming;
+        Messenger.onMention = Banner::mentioned;
         dev.vlads.uphone.net.Calls.init();
         dev.vlads.uphone.net.Avatars.init();
         dev.vlads.uphone.net.Shop.init();
@@ -64,6 +81,16 @@ public class UPhone implements ClientModInitializer {
         dev.vlads.uphone.net.Broadcast.init();
         dev.vlads.uphone.net.Attachments.init();
         dev.vlads.uphone.net.Locations.init();
+        dev.vlads.uphone.net.Stashes.init();
+        dev.vlads.uphone.net.Radio.init();
+        dev.vlads.uphone.apps.Stock.init();
+        dev.vlads.uphone.apps.VillagersApp.init();
+        dev.vlads.uphone.apps.HomeShare.init();
+        dev.vlads.uphone.apps.ChatSync.init();
+        dev.vlads.uphone.apps.ColorOffers.init();
+        dev.vlads.uphone.apps.CallExtras.init();
+        dev.vlads.uphone.apps.NimApp.init();
+        dev.vlads.uphone.apps.BracketApp.init();
 
         for (var c : FabricLoader.getInstance().getEntrypointContainers("uphone", UPhoneApi.Entrypoint.class)) {
             try {
@@ -73,19 +100,27 @@ public class UPhone implements ClientModInitializer {
             }
         }
         Apps.all(); // fixes the order once every addon is in
+        dev.vlads.uphone.apps.Home.keepDataApps();
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             Relay.tick(mc);
             dev.vlads.uphone.net.Broadcast.tick(mc);
+            dev.vlads.uphone.ui.Talk.tick(mc);
             dev.vlads.uphone.net.Calls.tick(mc);
+            dev.vlads.uphone.net.Radio.tick(mc);
             dev.vlads.uphone.net.Locations.tick(mc);
+            dev.vlads.uphone.apps.HomeShare.tick();
             Phone phone = Phone.INSTANCE;
             phone.tick();
+            dev.vlads.uphone.ui.Cracks.tick(mc);
+            dev.vlads.uphone.ui.Torch.tick(mc);
             Messenger.setPhoneOut(phone.isOut(), phone.looks() / 10, phone.looks() % 10, dev.vlads.uphone.ui.Selfie.local(),
-                    phone.atEar(), dev.vlads.uphone.ui.PhoneStyle.own().code());
+                    phone.atEar(), dev.vlads.uphone.ui.PhoneStyle.own(), dev.vlads.uphone.ui.Buds.worn().ordinal(),
+                    phone.folded());
             Apps.tickAll();
             dev.vlads.uphone.ui.Quiet.tick(mc);
             dev.vlads.uphone.ui.BreakWarning.tick(mc);
+            dev.vlads.uphone.ui.Waypoint.tick(mc);
             Banner.tick(mc);
             dev.vlads.uphone.audio.Ringtones.tick();
             while (openKey.consumeClick()) {
@@ -95,8 +130,22 @@ public class UPhone implements ClientModInitializer {
                 }
                 if (mc.gui.screen() == null && mc.player != null) phone.toggle();
             }
+            while (budsKey.consumeClick()) {
+                if (mc.gui.screen() == null && mc.player != null) {
+                    dev.vlads.uphone.ui.Buds.wear(!dev.vlads.uphone.PhoneConfig.get().headphones);
+                }
+            }
+            while (watchKey.consumeClick()) {
+                if (mc.gui.screen() == null && mc.player != null) dev.vlads.uphone.ui.Watch.toggle();
+            }
             while (foldKey.consumeClick()) {
                 if (mc.gui.screen() == null && mc.player != null) phone.toggleFold();
+            }
+            while (louderKey.consumeClick()) {
+                if (mc.gui.screen() == null && mc.player != null) phone.volume(10);
+            }
+            while (quieterKey.consumeClick()) {
+                if (mc.gui.screen() == null && mc.player != null) phone.volume(-10);
             }
             while (lockKey.consumeClick()) {
                 if (mc.gui.screen() == null && mc.player != null) phone.toggleLock();

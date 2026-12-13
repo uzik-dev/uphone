@@ -147,7 +147,7 @@ public class IdeasApp extends App {
         Ui.largeTitle(g, title(), Ui.LABEL);
         int y0 = Phone.STATUS + 40;
         for (FormattedCharSequence line : wrap(tr("uphone.ideas.about"))) {
-            g.text(Draw.font(), line, 16, y0, Ui.SECONDARY, false);
+            g.text(Draw.font(), line, 16, y0, Draw.ink(Ui.SECONDARY), false);
             y0 += 10;
         }
         Draw.roundRect(g, 12, FIELD_Y, w - 24, 26, 13, 0xFFFFFFFF);
@@ -178,7 +178,7 @@ public class IdeasApp extends App {
             return;
         }
         scrollList(0, top); // after unfolding there is more room than the old scroll allows for
-        g.enableScissor(0, (int) top, w, Phone.H - 12);
+        Draw.clip(g, 0, (int) top, w, Phone.H - 12);
         float y = top - scroll;
         for (Idea i : ideas) {
             float h = cardH(i);
@@ -191,17 +191,17 @@ public class IdeasApp extends App {
                 Draw.text(g, Draw.fit(head, w - 2 * PAD - 46), 12 + PAD + 10, y + PAD, color);
                 if (!own(i)) { // the author answers other players' ideas, and does not remove them
                 } else if (sure(i)) Draw.right(g, tr("uphone.ideas.delete_sure"), w - 12 - PAD, y + PAD, 0xFFFF3B30);
-                else Draw.right(g, "✕", w - 12 - PAD, y + PAD, 0xFF8A8A8E);
+                else Draw.right(g, "✕", w - 12 - PAD, y + PAD, Ui.SECONDARY);
                 float ly = y + PAD + 12;
                 for (FormattedCharSequence line : wrap(i.text)) {
-                    g.text(Draw.font(), line, 12 + (int) PAD, Math.round(ly), Ui.LABEL, false);
+                    g.text(Draw.font(), line, 12 + (int) PAD, Math.round(ly), Draw.ink(Ui.LABEL), false);
                     ly += LINE;
                 }
                 if (!i.reply.isEmpty()) {
                     ly += 6;
                     Draw.rect(g, 12 + PAD, ly - 4, 2, wrap(i.reply).size() * LINE, color);
                     for (FormattedCharSequence line : wrap(i.reply)) {
-                        g.text(Draw.font(), line, 12 + (int) PAD + 6, Math.round(ly), 0xFF3C3C43, false);
+                        g.text(Draw.font(), line, 12 + (int) PAD + 6, Math.round(ly), Draw.ink(0xFF3C3C43), false);
                         ly += LINE;
                     }
                 }
@@ -213,10 +213,10 @@ public class IdeasApp extends App {
 
     private static int color(String status) {
         return switch (status) {
-            case "accepted" -> 0xFF0A84FF;
+            case "accepted" -> Ui.BLUE;
             case "done" -> 0xFF34C759;
             case "declined" -> 0xFFFF3B30;
-            default -> 0xFF8A8A8E;
+            default -> Ui.SECONDARY;
         };
     }
 

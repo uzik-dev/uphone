@@ -62,6 +62,13 @@ public class HumanoidModelMixin<S extends HumanoidRenderState> {
         arm.xRot = -0.95f + state.xRot * 0.0174533f * 0.3f;
         arm.yRot = left ? 0.42f : -0.42f;
         arm.zRot = 0;
+        if (player.isPassenger()) { // riding or in a boat: in both hands, lower, over the knees
+            ModelPart other = left ? self.rightArm : self.leftArm;
+            arm.xRot = other.xRot = -0.7f;
+            arm.yRot = left ? 0.3f : -0.3f;
+            other.yRot = -arm.yRot * 1.6f;
+            other.zRot = 0;
+        }
     }
 
     /**

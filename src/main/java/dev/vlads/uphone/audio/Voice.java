@@ -1,8 +1,5 @@
 package dev.vlads.uphone.audio;
 
-import net.minecraft.client.Minecraft;
-import net.minecraft.sounds.SoundSource;
-
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -90,9 +87,8 @@ public final class Voice {
         stop();
         short[] pcm = Adpcm.decode(data, 0);
         if (pcm.length == 0) return;
-        speaker = new Speaker(Mic.RATE, 1, Integer.MAX_VALUE, 1);
-        speaker.volume(Minecraft.getInstance().options.getFinalSoundSourceVolume(SoundSource.VOICE)
-                * dev.vlads.uphone.PhoneConfig.get().callVolume / 100f);
+        speaker = new Speaker(Mic.RATE, 1, Integer.MAX_VALUE, 1).levelled();
+        speaker.volume(Levels.voice(dev.vlads.uphone.PhoneConfig.get().callVolume));
         for (int i = 0; i < pcm.length; i += Mic.FRAME) speaker.play(Arrays.copyOfRange(pcm, i, Math.min(pcm.length, i + Mic.FRAME)));
         speaker.finish();
         playing = id;

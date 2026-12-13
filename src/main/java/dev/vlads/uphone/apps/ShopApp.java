@@ -29,9 +29,27 @@ public class ShopApp extends App {
     private enum Tab {CASES, NUMBERS, PERSONAL, ORDERS}
 
     private static final float TAB_Y = 62, LIST_Y = 88, END = Phone.H - 26;
-    private static final float CASE_ROW = 38, NUMBER_ROW = 28, ASK_ROW = 100, ORDER_ROW = 40, FORM_H = 78;
-    private static final int RED = 0xFFFF3B30, GREEN = 0xFF34C759, GREY = 0xFFE5E5EA;
-    private static final int PERSONAL_PRICE = 500;
+    private static final float CASE_ROW = 38, NUMBER_ROW = 28, ASK_ROW = 100, ORDER_ROW = 52, FORM_H = 78;
+    private static final int RED = 0xFFFF3B30, GREEN = 0xFF34C759, GREY = Ui.TINT;
+    /** What a new request's price starts at: a charm from a picture is the dearest thing sold. */
+    private static final int PERSONAL_PRICE = 500, CHARM_PRICE = 1000, STICKER_PRICE = 200;
+
+    /** A waiting picture: for a case, a charm or a sticker. */
+    private record Request(Personal of, Personal.Ask ask) {
+        String key() {
+            return (of == Personal.CHARM ? "h " : of == Personal.STICKER ? "s " : "c ") + ask.nick();
+        }
+
+        int usual() {
+            return of == Personal.CHARM ? CHARM_PRICE : of == Personal.STICKER ? STICKER_PRICE : PERSONAL_PRICE;
+        }
+    }
+
+    private static List<Request> requests() {
+        List<Request> all = new ArrayList<>();
+        for (Personal p : List.of(Personal.CASE, Personal.CHARM, Personal.STICKER)) p.asks().forEach(a -> all.add(new Request(p, a)));
+        return all;
+    }
 
     private Tab tab = Tab.CASES;
     private float scroll;
@@ -46,7 +64,7 @@ public class ShopApp extends App {
     /** Lists as last drawn: a click means the row that was seen. */
     private List<PhoneStyle.Case> cases = List.of();
     private List<Numbers.Cool> numbers = List.of();
-    private List<Personal.Ask> asks = List.of();
+    private List<Request> asks = List.of();
     private List<Shop.Order> orders = List.of();
 
     public ShopApp() {
@@ -153,18 +171,18 @@ public class ShopApp extends App {
             if (t == tab) Draw.roundRect(g, x, TAB_Y + 2, width, 16, 6, Ui.CELL);
             Draw.centered(g, Draw.fit(tr("uphone.admin.tab." + t.name().toLowerCase(java.util.Locale.ROOT)), width - 2),
                     x + width / 2, TAB_Y + 6, Ui.LABEL);
-            int waiting = t == Tab.PERSONAL ? Personal.asks().size() : t == Tab.ORDERS ? Shop.orders().size() : 0;
+            int waiting = t == Tab.PERSONAL ? requests().size() : t == Tab.ORDERS ? Shop.orders().size() : 0;
             if (waiting > 0) Draw.circle(g, x + width - 3, TAB_Y + 3, 3, RED);
         }
         cases = new ArrayList<>(List.of(PhoneStyle.Case.values())).stream()
                 .filter(c -> c != PhoneStyle.Case.NONE && c != PhoneStyle.Case.PERSONAL).toList();
         numbers = Numbers.cool();
-        asks = Personal.asks();
+        asks = requests();
         orders = Shop.orders();
         float top = listTop();
         scroll = Math.max(0, Math.min(scroll, contentHeight() - (END - top)));
         if (tab == Tab.NUMBERS) Ui.column(g, 0, columnWidth(), () -> form(g));
-        g.enableScissor(0, (int) top, W, (int) END);
+        Draw.clip(g, 0, (int) top, W, (int) END);
         switch (tab) {
             case CASES -> drawCases(g, top);
             case NUMBERS -> drawNumbers(g, top);
@@ -189,7 +207,7 @@ public class ShopApp extends App {
             PhoneStyle.Case c = cases.get(i);
             String item = "c" + c.ordinal();
             boolean gone = Shop.gone(item);
-            Draw.roundRect(g, 6, y + 1, W - 12, CASE_ROW - 3, 9, Ui.CELL);
+            Draw.roundRect(g, 6, y + 1, W - 12, CASE_ROW - 3, Ui.RADIUS, Ui.CELL);
             SettingsApp.caseSwatch(g, c, 12, y + 2);
             Draw.text(g, Draw.fit(tr("uphone.case." + c.name().toLowerCase(java.util.Locale.ROOT)), 82), 40, y + (gone ? 8 : 14),
                     gone ? Ui.SECONDARY : Ui.LABEL);
@@ -235,19 +253,22 @@ public class ShopApp extends App {
         if (asks.isEmpty()) Draw.centered(g, tr("uphone.admin.no_asks"), Phone.W / 2f, 180, Ui.SECONDARY);
         each(g, top, asks.size(), ASK_ROW, (i, y) -> {
             int W = Phone.W;
-            Personal.Ask a = asks.get(i);
-            Draw.roundRect(g, 6, y + 1, W - 12, ASK_ROW - 5, 10, Ui.CELL);
-            Avatars.Picture picture = Personal.preview(a);
+            Request r = asks.get(i);
+            Personal.Ask a = r.ask();
+            boolean charm = r.of() == Personal.CHARM, sticker = r.of() == Personal.STICKER;
+            Draw.roundRect(g, 6, y + 1, W - 12, ASK_ROW - 5, Ui.RADIUS, Ui.CELL);
+            Avatars.Picture picture = r.of().preview(a);
             Draw.roundRect(g, 12, y + 6, 40, 83, 8, GREY);
-            if (picture != null) Draw.image(g, picture.tex(), 12, y + 6, 40, 83, picture.w(), picture.h());
+            if (picture != null) Draw.image(g, picture.tex(), 12, y + (charm || sticker ? 28 : 6), 40, charm || sticker ? 40 : 83, picture.w(), picture.h());
             Draw.text(g, Draw.fit(a.nick(), W - 76), 60, y + 10, Ui.LABEL);
-            if (a.had()) Draw.text(g, Draw.fit(tr("uphone.admin.replaces"), W - 70), 60, y + 24, Ui.SECONDARY);
+            String what = tr(charm ? "uphone.settings.charm" : sticker ? "uphone.sticker" : "uphone.settings.case");
+            Draw.text(g, Draw.fit(a.had() ? what + " · " + tr("uphone.admin.replaces") : what, W - 70), 60, y + 24, Ui.SECONDARY);
             Draw.text(g, tr("uphone.admin.price"), 60, y + 43, Ui.SECONDARY);
-            priceBox(g, 126, y + 38, 56, a.nick(), asked.getOrDefault(a.nick(), PERSONAL_PRICE));
+            priceBox(g, 126, y + 38, 56, r.key(), asked.getOrDefault(r.key(), r.usual()));
             Draw.roundRect(g, 60, y + 66, 84, 22, 9, GREEN);
             Draw.centered(g, Draw.fit(tr("uphone.admin.approve"), 80), 102, y + 73, 0xFFFFFFFF);
-            Draw.roundRect(g, 150, y + 66, 32, 22, 9, armed("ask " + a.nick()) ? RED : GREY);
-            Draw.centered(g, "×", 166.5f, y + 73, armed("ask " + a.nick()) ? 0xFFFFFFFF : Ui.LABEL);
+            Draw.roundRect(g, 150, y + 66, 32, 22, 9, armed("ask " + r.key()) ? RED : GREY);
+            Draw.centered(g, "×", 166.5f, y + 73, armed("ask " + r.key()) ? 0xFFFFFFFF : Ui.LABEL);
         });
     }
 
@@ -256,13 +277,18 @@ public class ShopApp extends App {
         each(g, top, orders.size(), ORDER_ROW, (i, y) -> {
             int W = Phone.W;
             Shop.Order o = orders.get(i);
-            Draw.roundRect(g, 8, y, W - 16, ORDER_ROW - 4, 10, Ui.CELL);
+            Draw.roundRect(g, 8, y, W - 16, ORDER_ROW - 4, Ui.RADIUS, Ui.CELL);
             // What the player was asked to pay; a personal case has a price of its own for each.
-            int cost = o.price() > 0 ? o.price() : o.item().equals(Shop.PERSONAL) ? 0 : Shop.price(o.item());
-            String sum = cost > 0 ? " · " + cost : "";
-            Draw.text(g, Draw.fit(o.nick() + sum, W - 100), 16, y + 8, Ui.LABEL);
+            boolean own = o.item().equals(Shop.PERSONAL) || o.item().equals(Shop.CUSTOM_CHARM) || o.item().equals(Shop.CUSTOM_STICKER);
+            int cost = o.price() > 0 ? o.price() : own ? 0 : Shop.price(o.item());
+            Draw.text(g, Draw.fit(o.nick(), W - 100), 16, y + 8, Ui.LABEL);
             Draw.text(g, Draw.fit(o.item().equals(Shop.PERSONAL) ? tr("uphone.personal.title") : SettingsApp.itemName(o.item()), W - 100),
                     16, y + 21, Ui.SECONDARY);
+            // Money to wait for, or none: and somebody "elsewhere" who is on this very server could have paid.
+            boolean here = o.away() && Shop.onShopServer() && Shop.here(o.nick());
+            String sum = here ? tr("uphone.shop.away_here") : o.away() ? tr("uphone.shop.away")
+                    : cost > 0 ? tr("uphone.shop.price", cost) : "";
+            Draw.text(g, Draw.fit(sum, W - 32), 16, y + 34, here ? RED : o.away() ? 0xFF2563EB : Ui.SECONDARY);
             Draw.roundRect(g, W - 80, y + 8, 46, 20, 8, GREEN);
             Draw.centered(g, tr("uphone.shop.give"), W - 57, y + 14, 0xFFFFFFFF);
             Draw.circle(g, W - 21, y + 18, 10, GREY);
@@ -388,27 +414,29 @@ public class ShopApp extends App {
     private boolean clickAsk(double mx, double at) {
         int i = (int) (at / ASK_ROW);
         if (i < 0 || i >= asks.size()) return false;
-        Personal.Ask a = asks.get(i);
+        Request r = asks.get(i);
+        Personal.Ask a = r.ask();
         double y = at - i * ASK_ROW;
+        int cost = asked.getOrDefault(r.key(), r.usual());
         if (y >= 38 && y < 56 && mx >= 126) {
-            if (editing.equals(a.nick())) commit();
-            else edit(a.nick(), asked.getOrDefault(a.nick(), PERSONAL_PRICE));
+            if (editing.equals(r.key())) commit();
+            else edit(r.key(), cost);
             return true;
         }
         if (y < 66 || y >= 88) return false;
         if (mx >= 60 && mx < 144) {
             // Only a picture that was seen is approved.
-            if (Personal.preview(a) == null) return false;
-            if (editing.equals(a.nick())) commit();
-            return Personal.answer(a, true, asked.getOrDefault(a.nick(), PERSONAL_PRICE));
+            if (r.of().preview(a) == null) return false;
+            if (editing.equals(r.key())) commit();
+            return r.of().answer(a, true, asked.getOrDefault(r.key(), r.usual()));
         }
         if (mx < 150) return false;
-        if (!armed("ask " + a.nick())) {
-            arm("ask " + a.nick());
+        if (!armed("ask " + r.key())) {
+            arm("ask " + r.key());
             return true;
         }
         armed = "";
-        return Personal.answer(a, false, 0);
+        return r.of().answer(a, false, 0);
     }
 
     private boolean clickOrder(double mx, double at) {

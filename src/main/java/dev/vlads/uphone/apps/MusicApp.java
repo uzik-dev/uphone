@@ -1,5 +1,7 @@
 package dev.vlads.uphone.apps;
 
+import dev.vlads.uphone.audio.Levels;
+import dev.vlads.uphone.audio.PhoneSound;
 import dev.vlads.uphone.Library;
 import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
@@ -37,18 +39,20 @@ public class MusicApp extends App {
             new Track("11", SoundEvents.MUSIC_DISC_11), new Track("5", SoundEvents.MUSIC_DISC_5),
             new Track("Pigstep", SoundEvents.MUSIC_DISC_PIGSTEP), new Track("Otherside", SoundEvents.MUSIC_DISC_OTHERSIDE),
             new Track("Relic", SoundEvents.MUSIC_DISC_RELIC), new Track("Creator", SoundEvents.MUSIC_DISC_CREATOR)};
-    private static final float TOP = 76, ROW = 34, BAR_H = 46, HEAR_H = 40;
-    /** Where the discs start: under the switch for hearing others. */
-    private static final float DISCS_Y = TOP + HEAR_H + 10;
+    private static final float TOP = 76, ROW = 34, BAR_H = 46, HEAR_H = 40, OUT_H = 42;
+    /** The choice of headphones or speaker on top, then the switch for hearing others. */
+    private static final float HEAR_Y = TOP + OUT_H + 8;
+    /** Where the discs start: under those two. */
+    private static final float DISCS_Y = HEAR_Y + HEAR_H + 10;
     /** Where the own files start: under the discs and their heading. */
     private static final float OWN_Y = DISCS_Y + TRACKS.length * ROW + 24;
     /** Where the own files' rows start on the right half of the open Duo. */
     private static final float SIDE_Y = TOP + 14;
 
     /** The own disc, in the phone's music volume, which can change while it plays. */
-    private static final class OwnDisc extends AbstractTickableSoundInstance {
+    private static final class OwnDisc extends AbstractTickableSoundInstance implements PhoneSound {
         OwnDisc(SoundEvent event) {
-            super(event, SoundSource.UI, SoundInstance.createUnseededRandom());
+            super(event, SoundSource.RECORDS, SoundInstance.createUnseededRandom());
             relative = true;
             attenuation = SoundInstance.Attenuation.NONE;
             volume = musicVolume();
@@ -88,6 +92,45 @@ public class MusicApp extends App {
     @Override
     public int background() {
         return Ui.GROUP_BG;
+    }
+
+    /** The equaliser's menu, or null. */
+    private Sheet sheet;
+
+    private static int band(int db, int by) {
+        return Math.max(-12, Math.min(12, db + by));
+    }
+
+    private void equalizer() {
+        PhoneConfig cfg = PhoneConfig.get();
+        Sheet s = new Sheet(() -> tr("uphone.music.eq_title", cfg.eqLow, cfg.eqMid, cfg.eqHigh));
+        String[] names = {"low_up", "low_down", "mid_up", "mid_down", "high_up", "high_down"};
+        for (int i = 0; i < names.length; i++) {
+            int which = i / 2, by = i % 2 == 0 ? 3 : -3;
+            s.step(tr("uphone.music.eq." + names[i]), () -> {
+                if (which == 0) cfg.eqLow = band(cfg.eqLow, by);
+                else if (which == 1) cfg.eqMid = band(cfg.eqMid, by);
+                else cfg.eqHigh = band(cfg.eqHigh, by);
+                cfg.save();
+            });
+        }
+        s.step(tr("uphone.music.eq.reset"), () -> {
+            cfg.eqLow = cfg.eqMid = cfg.eqHigh = 0;
+            cfg.save();
+        });
+        sheet = s;
+    }
+
+    @Override
+    public void hidden() {
+        sheet = null;
+    }
+
+    @Override
+    public boolean back() {
+        if (sheet == null) return false;
+        sheet = null;
+        return true;
     }
 
     @Override
@@ -136,12 +179,7 @@ public class MusicApp extends App {
     }
 
     private static float musicVolume() {
-        return Math.max(0, Math.min(100, PhoneConfig.get().musicVolume)) / 100f;
-    }
-
-    /** For an own file: the game's records volume and the phone's. */
-    private static float volume() {
-        return Minecraft.getInstance().options.getFinalSoundSourceVolume(SoundSource.RECORDS) * musicVolume();
+        return Math.max(0, Math.min(100, PhoneConfig.get().musicVolume)) / 100f * Levels.phone();
     }
 
     @Override
@@ -149,7 +187,7 @@ public class MusicApp extends App {
         if (Minecraft.getInstance().level == null) {
             if (file != null || playing != null) stop();
         } else if (file != null) {
-            file.volume(volume());
+            file.volume(musicVolume());
         }
         Broadcast.playing(!active() ? Broadcast.NOTHING : file != null ? Broadcast.FILE : playingIndex);
     }
@@ -180,7 +218,7 @@ public class MusicApp extends App {
     }
 
     private static void playMark(GuiGraphicsExtractor g, float cx, float cy, boolean now) {
-        Draw.circle(g, cx, cy, 10, now ? 0xFFFF2D55 : 0xFFF2F2F7);
+        Draw.circle(g, cx, cy, 10, now ? 0xFFFF2D55 : Ui.GROUP_BG);
         if (now) Draw.rect(g, cx - 3.5f, cy - 3.5f, 7, 7, 0xFFFFFFFF);
         else {
             Draw.rect(g, cx - 2.5f, cy - 4, 2, 8, 0xFFFF2D55);
@@ -204,17 +242,17 @@ public class MusicApp extends App {
             scroll = clamped(scroll, DISCS_Y + TRACKS.length * ROW - end);
             ownScroll = clamped(ownScroll, SIDE_Y + (own().size() + 1) * ROW - end);
             Ui.column(g, 0, half, () -> {
-                g.enableScissor(0, (int) TOP, half, Phone.H - 14);
+                Draw.clip(g, 0, (int) TOP, half, Phone.H - 14);
                 drawDiscs(g);
                 g.disableScissor();
             });
             Ui.column(g, half, half, () -> {
-                g.enableScissor(0, (int) TOP, half, Phone.H - 14);
+                Draw.clip(g, 0, (int) TOP, half, Phone.H - 14);
                 drawOwn(g, SIDE_Y - ownScroll);
                 g.disableScissor();
             });
         } else {
-            g.enableScissor(0, (int) TOP, w, Phone.H - 14);
+            Draw.clip(g, 0, (int) TOP, w, Phone.H - 14);
             drawDiscs(g);
             drawOwn(g, OWN_Y - scroll);
             g.disableScissor();
@@ -227,18 +265,29 @@ public class MusicApp extends App {
             Draw.circle(g, w - 30, Phone.H - 14 - BAR_H + 19, 11, 0xFFFF2D55);
             Draw.rect(g, w - 34, Phone.H - 14 - BAR_H + 15, 8, 8, 0xFFFFFFFF);
         }
+        Draw.roundRect(g, w - 44, Phone.STATUS + 4, 32, 16, 8, Ui.TINT);
+        Draw.centered(g, "EQ", w - 28, Phone.STATUS + 8, 0xFFFF2D55);
+        if (sheet != null) sheet.draw(g, mx, my);
     }
 
     /** The switch for hearing others and the game's discs. */
     private void drawDiscs(GuiGraphicsExtractor g) {
         int w = Phone.W;
-        float hy = TOP - scroll;
-        Draw.roundRect(g, 12, hy, w - 24, HEAR_H, 11, Ui.CELL);
-        shrunk(g, tr("uphone.music.hear"), 20, hy + 10, w - 78, Ui.LABEL);
-        Ui.toggle(g, w - 52, hy + 4, PhoneConfig.get().hearOthers);
+        float oy = TOP - scroll;
+        boolean buds = PhoneConfig.get().headphones;
         boolean online = Relay.status() == Relay.Status.ONLINE;
-        shrunk(g, tr(online ? "uphone.music.shared" : "uphone.music.offline"), 20, hy + 27, w - 40, Ui.SECONDARY);
-        Draw.roundRect(g, 12, DISCS_Y - scroll, w - 24, TRACKS.length * ROW, 11, Ui.CELL);
+        Draw.roundRect(g, 12, oy, w - 24, OUT_H, Ui.RADIUS, Ui.CELL);
+        float half = (w - 32) / 2f;
+        Draw.roundRect(g, buds ? 16 + half : 16, oy + 4, half, 20, 7, 0xFFB9DBFF);
+        Draw.centered(g, Draw.fit(tr("uphone.music.speaker"), half - 4), 16 + half / 2, oy + 10, Ui.LABEL);
+        Draw.centered(g, Draw.fit(tr("uphone.music.headphones"), half - 4), 16 + half * 1.5f, oy + 10, Ui.LABEL);
+        String who = buds ? "uphone.music.only_you" : online ? "uphone.music.shared" : "uphone.music.offline";
+        Draw.centered(g, Draw.fit(tr(who), w - 32), w / 2f, oy + 29, Ui.SECONDARY);
+        float hy = HEAR_Y - scroll;
+        Draw.roundRect(g, 12, hy, w - 24, HEAR_H, Ui.RADIUS, Ui.CELL);
+        shrunk(g, tr("uphone.music.hear"), 20, hy + 15, w - 78, Ui.LABEL);
+        Ui.toggle(g, w - 52, hy + 9, PhoneConfig.get().hearOthers);
+        Draw.roundRect(g, 12, DISCS_Y - scroll, w - 24, TRACKS.length * ROW, Ui.RADIUS, Ui.CELL);
         for (int i = 0; i < TRACKS.length; i++) {
             float y = DISCS_Y + i * ROW - scroll;
             boolean now = i == playingIndex;
@@ -254,7 +303,7 @@ public class MusicApp extends App {
         int w = Phone.W;
         List<Path> files = own();
         Draw.text(g, tr("uphone.music.own").toUpperCase(Phone.locale()), 24, oy - 13, Ui.SECONDARY);
-        Draw.roundRect(g, 12, oy, w - 24, (files.size() + 1) * ROW, 11, Ui.CELL);
+        Draw.roundRect(g, 12, oy, w - 24, (files.size() + 1) * ROW, Ui.RADIUS, Ui.CELL);
         for (int i = 0; i < files.size(); i++) {
             float y = oy + i * ROW;
             boolean now = files.get(i).equals(playingFile);
@@ -269,6 +318,11 @@ public class MusicApp extends App {
         Draw.centered(g, tr("uphone.music.add"), w / 2f, oy + files.size() * ROW + 13, Ui.BLUE);
     }
 
+    @Override
+    public void removed() {
+        stop();
+    }
+
     private void stop() {
         if (playing != null) Minecraft.getInstance().getSoundManager().stop(playing);
         playing = null;
@@ -280,7 +334,8 @@ public class MusicApp extends App {
 
     private void play(Path track) {
         Minecraft.getInstance().getMusicManager().stopPlaying(); // not both at once
-        file = new FilePlayer(track, volume(), Broadcast::audio);
+        file = new FilePlayer(track, musicVolume(), Broadcast::audio);
+        file.equalize = true;
         playingFile = lastFile = track;
     }
 
@@ -297,6 +352,16 @@ public class MusicApp extends App {
 
     @Override
     public boolean click(double mx, double my) {
+        if (sheet != null) {
+            if (!sheet.click(mx, my)) sheet = null;
+            phone.click();
+            return true;
+        }
+        if (Draw.inside(mx, my, Phone.W - 46, Phone.STATUS + 2, 36, 20)) {
+            equalizer();
+            phone.click();
+            return true;
+        }
         if (active() && my > Phone.H - 14 - BAR_H) {
             stop();
             phone.click();
@@ -311,8 +376,16 @@ public class MusicApp extends App {
         double x = right ? mx - w : mx;
         float at = right ? (float) my + ownScroll - SIDE_Y + OWN_Y : (float) my + scroll;
         if (right ? at < OWN_Y : broad && at >= OWN_Y) return false;
+        if (at < HEAR_Y) {
+            if (!Draw.inside(x, at, 12, TOP, w - 24, 26)) return false;
+            boolean buds = x >= w / 2f;
+            if (buds == PhoneConfig.get().headphones) return false;
+            dev.vlads.uphone.ui.Buds.wear(buds);
+            phone.click();
+            return true;
+        }
         if (at < DISCS_Y) {
-            if (!Draw.inside(x, at, 12, TOP, w - 24, HEAR_H)) return false;
+            if (!Draw.inside(x, at, 12, HEAR_Y, w - 24, HEAR_H)) return false;
             PhoneConfig cfg = PhoneConfig.get();
             cfg.hearOthers = !cfg.hearOthers;
             cfg.save();

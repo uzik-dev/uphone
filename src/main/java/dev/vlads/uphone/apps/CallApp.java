@@ -7,6 +7,7 @@ import dev.vlads.uphone.net.SvcCall;
 import dev.vlads.uphone.net.Numbers;
 import dev.vlads.uphone.net.Relay;
 import dev.vlads.uphone.PhoneConfig;
+import dev.vlads.uphone.ui.Style;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
 import dev.vlads.uphone.ui.Selfie;
@@ -44,6 +45,8 @@ public class CallApp extends App {
     private final boolean video;
     private float scroll;
     private boolean swapped;
+    /** When the background was last switched: its name shows for a moment. */
+    private long backgroundAt;
     private RemotePlayer fake;
     private String fakeFor = "";
     /** The keypad is on screen, and what has been typed on it. */
@@ -81,6 +84,11 @@ public class CallApp extends App {
     @Override
     public void hidden() {
         Selfie.release(this);
+    }
+
+    @Override
+    public void backgroundTick() {
+        if (video) CallExtras.tick(); // one of the two apps looks after the call
     }
 
     private List<String> people() {
@@ -141,7 +149,7 @@ public class CallApp extends App {
         for (int i = 0; i < KEYS.length; i++) {
             if (KEYS[i].isEmpty()) continue;
             float cx = keyX(i), cy = keyY(i);
-            Draw.circle(g, cx, cy, KEY_R, hit(mx, my, cx, cy, KEY_R) ? 0xFFD1D1D6 : 0xFFF2F2F7);
+            Draw.circle(g, cx, cy, KEY_R, hit(mx, my, cx, cy, KEY_R) ? 0xFFD1D1D6 : Ui.GROUP_BG);
             Draw.centered(g, KEYS[i], cx, cy - 8, 2, Ui.LABEL);
         }
         boolean known = nick != null && !nick.isEmpty() && !isMe(nick);
@@ -206,8 +214,8 @@ public class CallApp extends App {
     private void renderList(GuiGraphicsExtractor g, double mx, double my) {
         int w = Phone.W;
         Ui.largeTitle(g, title(), Ui.LABEL);
-        if (!video) { // the keypad: nine dots
-            Draw.circle(g, w - 22, Phone.STATUS + 12, 10, 0xFFF2F2F7);
+        if (!video && !Style.android()) { // the keypad: nine dots
+            Draw.circle(g, w - 22, Phone.STATUS + 12, 10, Ui.GROUP_BG);
             for (int i = 0; i < 9; i++) Draw.circle(g, w - 26 + i % 3 * 4, Phone.STATUS + 8 + i / 3 * 4, 1.4f, Ui.BLUE);
         }
         List<String> list = people();
@@ -217,11 +225,11 @@ public class CallApp extends App {
         int cols = cols();
         float cw = w / (float) cols; // of one column
         scroll = Math.min(scroll, maxScroll()); // the list is shorter in two columns
-        g.enableScissor(0, (int) LIST_Y, w, Phone.H - 14);
+        Draw.clip(g, 0, (int) LIST_Y, w, Phone.H - 14);
         for (int i = 0; i < groups.size() + list.size(); i++) {
             float x = i % cols * cw, y = LIST_Y + i / cols * ROW - scroll;
             if (y < LIST_Y - ROW || y > Phone.H) continue;
-            int bg = Draw.inside(mx, my, x, y, cw, ROW) && my >= LIST_Y ? 0xFFE5E5EA : 0xFFFFFFFF;
+            int bg = Draw.inside(mx, my, x, y, cw, ROW) && my >= LIST_Y ? Ui.TINT : 0xFFFFFFFF;
             if (bg != 0xFFFFFFFF) Draw.rect(g, x, y, cw, ROW, bg);
             if (i < groups.size()) {
                 Messenger.Chat c = groups.get(i);
@@ -239,6 +247,10 @@ public class CallApp extends App {
             Draw.rect(g, x + 54, y + ROW - 0.5f, cw - 54, 0.5f, Ui.SEPARATOR);
         }
         g.disableScissor();
+        if (!video && Style.android()) { // the keypad button floats over the list
+            int ink = Style.fabBase(g, Style.fabX(), Style.fabY());
+            for (int i = 0; i < 9; i++) Draw.circle(g, Style.fabX() - 6 + i % 3 * 6, Style.fabY() - 6 + i / 3 * 6, 2, ink);
+        }
         if (list.isEmpty() && groups.isEmpty()) Draw.centered(g, tr("uphone.call.empty"), w / 2f, 200, Ui.SECONDARY);
     }
 
@@ -275,7 +287,11 @@ public class CallApp extends App {
             default -> time((System.currentTimeMillis() - Calls.since) / 1000);
         };
         Draw.centered(g, status, w / 2f, 68, SOFT);
+        if (st == Calls.State.ACTIVE) CallExtras.signal(g, 10, Phone.STATUS + 3);
         String via = st == Calls.State.ACTIVE ? voiceChat() : null;
+        if (via == null && st == Calls.State.ACTIVE && dev.vlads.uphone.PhoneConfig.get().pushToTalk) {
+            via = dev.vlads.uphone.ui.Talk.held() ? tr("uphone.call.talking") : tr("uphone.call.hold", dev.vlads.uphone.ui.Talk.keyName());
+        }
         if (via != null) Draw.centered(g, Draw.fit(via, w - 16), w / 2f, 82, SOFT);
         if (CallMedia.microphoneMissing()) Draw.centered(g, tr("uphone.call.no_mic"), w / 2f, group ? h - 160 : 232, 0xFFFFB340);
 
@@ -298,11 +314,15 @@ public class CallApp extends App {
         }
     }
 
-    /** The line saying the voice goes through Simple Voice Chat, with the key to hold if it needs one; else null. */
+    /**
+     * The line saying the voice goes through Simple Voice Chat, with the key to hold if it needs one; else null. The
+     * phone's own push-to-talk does not work there, and one who has it on is told so.
+     */
     private static String voiceChat() {
         if (!SvcCall.carries()) return null;
         String key = SvcCall.talkKey();
-        return key == null ? tr("uphone.call.svc") : tr("uphone.call.svc_ptt", key);
+        if (key != null) return tr("uphone.call.svc_ptt", key);
+        return tr(PhoneConfig.get().pushToTalk ? "uphone.call.svc_open" : "uphone.call.svc");
     }
 
     /** Everyone in the group call, three in a row (six on the open Duo); a green name and dot mark who is talking. */
@@ -345,7 +365,9 @@ public class CallApp extends App {
         // top shade for the labels
         Draw.rect(g, 0, 0, w, 62, 0x55000000);
         Draw.text(g, Draw.fit(PhoneConfig.nameOf(Calls.peer), sx - 20), 14, 36, 0xFFFFFFFF);
-        Draw.text(g, time((System.currentTimeMillis() - Calls.since) / 1000), 14, 48, 0xFFDDE3F5);
+        String lasted = time((System.currentTimeMillis() - Calls.since) / 1000);
+        Draw.text(g, lasted, 14, 48, 0xFFDDE3F5);
+        CallExtras.signal(g, 22 + Draw.font().width(lasted), 48);
         String via = voiceChat();
         if (via != null) Draw.text(g, Draw.fit(via, sx - 20), 14, 66, 0xFFDDE3F5);
         if (CallMedia.microphoneMissing()) Draw.text(g, tr("uphone.call.no_mic"), 14, via == null ? 66 : 76, 0xFFFFB340);
@@ -367,6 +389,23 @@ public class CallApp extends App {
         button(g, x(2), BUTTON_Y, VR, CallMedia.cameraOff ? 0xFFFFFFFF : 0x44FFFFFF, "camera", mx, my);
         button(g, x(3), BUTTON_Y, VR, Selfie.local() ? 0xFFFFFFFF : 0x44FFFFFF, "flip", mx, my);
         button(g, x(4), BUTTON_Y, VR, RED, "end", mx, my);
+
+        // The background switch: a little picture of what is up, or of the hills when the world shows.
+        float bx = bgX(), by = bgY();
+        Draw.circle(g, bx, by, 12, Draw.inside(mx, my, bx - 12, by - 12, 24, 24) ? 0xAA000000 : 0x77000000);
+        Backdrop.draw(g, CallMedia.background == 0 ? 1 : CallMedia.background, bx - 6.5f, by - 6.5f, 13, 13);
+        if (CallMedia.background == 0) slash(g, bx, by, 0.55f);
+        if (System.currentTimeMillis() - backgroundAt < 2000) {
+            Draw.centered(g, tr("uphone.call.bg." + CallMedia.background), Math.min(main / 2, w / 2f), BUTTON_Y - R - 20, 0xFFFFFFFF);
+        }
+    }
+
+    private static float bgX() {
+        return Ui.broad() ? Phone.W / 2f - 18 : Phone.W - 8 - SELF_W / 2f;
+    }
+
+    private static float bgY() {
+        return Ui.broad() ? 46 : SELF_Y + SELF_H + 17;
     }
 
     /** The strip of buttons of a video call: the whole width of a phone, the middle of the open Duo. */
@@ -379,6 +418,13 @@ public class CallApp extends App {
     }
 
     private void peer(GuiGraphicsExtractor g, float x, float y, float w, float h) {
+        if (CallMedia.peerBackground > 0 && !CallMedia.peerCameraOff) {
+            Backdrop.draw(g, CallMedia.peerBackground, x, y, w, h);
+            LivingEntity scene = peerEntity();
+            if (scene != null) face(g, scene, x, y, w, h);
+            else Avatar.player(g, Calls.peer, x + w * 0.3f, y + h * 0.4f, w * 0.4f, 0x00000000);
+            return;
+        }
         if (CallMedia.peerCameraOff) {
             Avatar.player(g, Calls.peer, x + w * 0.3f, y + h * 0.4f, w * 0.4f, 0xFF26335A);
             return;
@@ -397,7 +443,9 @@ public class CallApp extends App {
             Avatar.player(g, Messenger.me(), x + w * 0.3f, y + h * 0.4f, w * 0.4f, 0xFF26335A);
             return;
         }
-        if (CallMedia.OWN.ready()) {
+        if (CallMedia.background > 0) {
+            Backdrop.draw(g, CallMedia.background, x, y, w, h);
+        } else if (CallMedia.OWN.ready()) {
             fill(g, CallMedia.OWN, x, y, w, h);
             return;
         }
@@ -409,7 +457,7 @@ public class CallApp extends App {
     private static void fill(GuiGraphicsExtractor g, LiveTexture t, float x, float y, float w, float h) {
         float tw = t.width(), th = t.height();
         float s = Math.max(w / tw, h / th);
-        g.enableScissor(Math.round(x), Math.round(y), Math.round(x + w), Math.round(y + h));
+        Draw.clip(g, Math.round(x), Math.round(y), Math.round(x + w), Math.round(y + h));
         Draw.image(g, t.id, x + (w - tw * s) / 2, y + (h - th * s) / 2, tw * s, th * s, t.width(), t.height());
         g.disableScissor();
     }
@@ -499,7 +547,7 @@ public class CallApp extends App {
         org.joml.Vector2f a = pose.transformPosition(x, y, new org.joml.Vector2f());
         org.joml.Vector2f b = pose.transformPosition(x + w, y + h, new org.joml.Vector2f());
         int x0 = Math.round(a.x), y0 = Math.round(a.y), x1 = Math.round(b.x), y1 = Math.round(b.y);
-        g.enableScissor(Math.round(x), Math.round(y), Math.round(x + w), Math.round(y + h)); // scissors go through the pose themselves
+        Draw.clip(g, Math.round(x), Math.round(y), Math.round(x + w), Math.round(y + h)); // scissors go through the pose themselves
         int scale = Math.max(4, Math.round((x1 - x0) * frameScale));
         InventoryScreen.extractEntityInInventoryFollowsMouse(g, x0, y0, x1, y1, scale, frameY, (x0 + x1) / 2f, (y0 + y1) / 2f, e);
         g.disableScissor();
@@ -520,7 +568,12 @@ public class CallApp extends App {
             else if (hit(mx, my, x(2), BUTTON_Y, VR)) CallMedia.cameraOff = !CallMedia.cameraOff;
             else if (hit(mx, my, x(3), BUTTON_Y, VR)) Selfie.flip(this);
             else if (hit(mx, my, x(4), BUTTON_Y, VR)) Calls.end();
-            else {
+            else if (hit(mx, my, bgX(), bgY(), 13)) {
+                CallMedia.background = (CallMedia.background + 1) % (Backdrop.COUNT + 1);
+                CallMedia.OWN.clear();
+                backgroundAt = System.currentTimeMillis();
+                CallExtras.sayBackground();
+            } else {
                 float[] self = selfBox();
                 if (!Draw.inside(mx, my, self[0], self[1], self[2], self[3])) return true;
                 swapped = !swapped;
@@ -530,7 +583,7 @@ public class CallApp extends App {
         }
         if (Calls.busy()) {
             if (Calls.state == Calls.State.INCOMING) {
-                if (hit(mx, my, w * 0.28f, h - 100, 24)) Calls.end();
+                if (hit(mx, my, w * 0.28f, h - 100, 24)) Calls.decline();
                 else if (hit(mx, my, w * 0.72f, h - 100, 24)) Calls.accept();
                 else return true;
             } else if (Calls.state == Calls.State.ACTIVE) {
@@ -544,7 +597,7 @@ public class CallApp extends App {
             return true;
         }
         if (dialing) return clickDial(mx, my);
-        if (!video && Math.hypot(mx - (w - 22), my - (Phone.STATUS + 12)) < 13) {
+        if (!video && (Style.android() ? Style.onFab(mx, my) : Math.hypot(mx - (w - 22), my - (Phone.STATUS + 12)) < 13)) {
             dialing = true;
             digits = asked = "";
             phone.click();

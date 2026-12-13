@@ -1,5 +1,6 @@
 package dev.vlads.uphone.apps;
 
+import dev.vlads.uphone.audio.Levels;
 import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.net.Calls;
@@ -14,7 +15,6 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.FormattedText;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
 
@@ -29,23 +29,26 @@ import net.minecraft.util.FormattedCharSequence;
  * focus.
  */
 public class BrowserApp extends App {
-    private static final boolean RINKU = FabricLoader.getInstance().isModLoaded("rinku");
-    private static final float TOP = Phone.STATUS, BAR_Y = Phone.H - 50, VIEW_H = BAR_Y - TOP;
+    static final boolean RINKU = FabricLoader.getInstance().isModLoaded("rinku");
+    private static final float BAR_Y = Phone.H - 50;
     /** The phone keeps the strip under this for its home gesture. */
     private static final float BAR_END = Phone.H - 22;
-    private static final int BUTTONS = 4, BAR = 0xFF141416, ICON_COLOR = 0xFFE5E5EA;
+    private static final int BUTTONS = 4, BAR = 0xFF141416, ICON_COLOR = Ui.TINT;
     /** Ticks off screen after which the browser is closed. */
     private static final int CLOSE_AFTER = 20 * 60;
 
     private final String home;
     private boolean fullscreen, scrolling;
     private long pagedAt;
-    private RinkuPage page;
-    private String lastUrl;
-    private boolean broken;
+    RinkuPage page;
+    String lastUrl;
+    boolean broken;
     private int away;
     // The keyboard.
-    private boolean keyboard, fieldFocused, afterTap;
+    boolean keyboard;
+    private boolean fieldFocused, afterTap;
+    /** The page's focus is in a password field. */
+    boolean password;
     private int askIn, tapWait;
     // The finger on the page, in display units.
     private boolean pressed;
@@ -54,6 +57,29 @@ public class BrowserApp extends App {
     public BrowserApp(String id, String home) {
         super(id);
         this.home = home;
+    }
+
+    /** Where the page's picture starts and ends on the upright phone; the rest is the app's own bars. */
+    float viewTop() {
+        return Phone.STATUS;
+    }
+
+    float viewBottom() {
+        return BAR_Y;
+    }
+
+    private float viewHeight() {
+        return viewBottom() - viewTop();
+    }
+
+    /** What to open when there is no page yet; null while there is nothing to open. */
+    String start() {
+        return lastUrl != null ? lastUrl : home;
+    }
+
+    /** True while something of the app's own has the keyboard, so the page must not take it. */
+    boolean ownField() {
+        return false;
     }
 
     @Override
@@ -106,15 +132,17 @@ public class BrowserApp extends App {
     }
 
     private void tickPage() {
-        if (Minecraft.getInstance().player == null) {
+        // Flight mode takes the pages off the network too.
+        if (Minecraft.getInstance().player == null || PhoneConfig.get().airplane) {
             close();
             return;
         }
         boolean seen = seen();
         if (page == null) {
-            if (!seen || !RinkuPage.ready()) return;
+            String url = start();
+            if (url == null || !seen || !RinkuPage.ready()) return;
             int w = pageWidth();
-            page = new RinkuPage(lastUrl != null ? lastUrl : home, home, w, pageHeight(w), cssWidth());
+            page = new RinkuPage(url, home, w, pageHeight(w), cssWidth());
         }
         if (seen) {
             away = 0;
@@ -140,7 +168,7 @@ public class BrowserApp extends App {
     }
 
     /** Full screen is shown on its side. The open Duo's screen is wide as it is: the page stays as it lies. */
-    private boolean turned() {
+    boolean turned() {
         return fullscreen && !Ui.broad();
     }
 
@@ -155,7 +183,7 @@ public class BrowserApp extends App {
     }
 
     private int pageHeight(int width) {
-        return Math.round(turned() ? width * Phone.W / (float) Phone.H : width * VIEW_H / Phone.W);
+        return Math.round(turned() ? width * Phone.W / (float) Phone.H : width * viewHeight() / Phone.W);
     }
 
     /** The width in CSS pixels the site is told it has: a phone's, upright or on its side, or the open Duo's. */
@@ -165,7 +193,7 @@ public class BrowserApp extends App {
 
     private static float volume() {
         float own = Math.max(0, Math.min(100, PhoneConfig.get().webVolume)) / 100f;
-        return own * Minecraft.getInstance().options.getFinalSoundSourceVolume(SoundSource.MASTER);
+        return own * Levels.phone();
     }
 
     private void keyboardTick() {
@@ -188,8 +216,9 @@ public class BrowserApp extends App {
             fullscreen = state.fullscreen();
             boolean field = state.textFocus();
             // Only a change or a tap decides, so that a keyboard closed by hand stays closed.
-            if (touching && (afterTap || field != fieldFocused)) setKeyboard(field);
+            if (touching && !ownField() && (afterTap || field != fieldFocused)) setKeyboard(field);
             fieldFocused = field;
+            password = state.password();
             afterTap = false;
         }
         if (--askIn <= 0) {
@@ -198,7 +227,7 @@ public class BrowserApp extends App {
         }
     }
 
-    private void setKeyboard(boolean on) {
+    void setKeyboard(boolean on) {
         if (keyboard == on) return;
         keyboard = on;
         var input = Minecraft.getInstance().textInputManager();
@@ -206,10 +235,10 @@ public class BrowserApp extends App {
         else input.stopTextInput(this);
     }
 
-    private void close() {
+    void close() {
         if (page == null) return;
         unfocus();
-        fieldFocused = afterTap = false;
+        fieldFocused = afterTap = password = false;
         tapWait = 0;
         String url = page.url();
         if (url != null) lastUrl = url;
@@ -224,6 +253,7 @@ public class BrowserApp extends App {
         broken = true;
         pressed = false;
         fullscreen = false;
+        password = false;
         setKeyboard(false);
         RinkuPage old = page;
         page = null;
@@ -236,7 +266,7 @@ public class BrowserApp extends App {
     }
 
     /** A call into the browser from drawing or input: an incompatible Rinku must not take the game down. */
-    private void safely(Runnable call) {
+    void safely(Runnable call) {
         try {
             call.run();
         } catch (RuntimeException | LinkageError e) {
@@ -262,10 +292,10 @@ public class BrowserApp extends App {
             int w = pageWidth(), h = pageHeight(w);
             if (turned()) { // full screen, but the phone is not turned: keep the picture's shape
                 float tall = Phone.W * Phone.W / (float) Phone.H;
-                Draw.rect(g, 0, TOP, Phone.W, VIEW_H, 0xFF000000);
-                Draw.image(g, picture, 0, TOP + (VIEW_H - tall) / 2, Phone.W, tall, w, h);
+                Draw.rect(g, 0, viewTop(), Phone.W, viewHeight(), 0xFF000000);
+                Draw.image(g, picture, 0, viewTop() + (viewHeight() - tall) / 2, Phone.W, tall, w, h);
             } else {
-                Draw.image(g, picture, 0, TOP, Phone.W, VIEW_H, w, h);
+                Draw.image(g, picture, 0, viewTop(), Phone.W, viewHeight(), w, h);
             }
         } else {
             safely(() -> drawState(g));
@@ -285,35 +315,46 @@ public class BrowserApp extends App {
         Draw.centered(g, "✕", 17, 13, 0xFFFFFFFF);
     }
 
+    /** The colour of the messages shown while there is no page. */
+    int ink() {
+        return 0xFFFFFFFF;
+    }
+
+    String needRinku() {
+        return "uphone.browser.need_rinku";
+    }
+
     /** What is shown while there is no page. */
-    private void drawState(GuiGraphicsExtractor g) {
-        if (!RINKU) {
-            message(g, tr("uphone.browser.need_rinku"), 180, 0xFFFFFFFF);
+    void drawState(GuiGraphicsExtractor g) {
+        if (PhoneConfig.get().airplane) {
+            message(g, tr("uphone.browser.airplane"), 180, ink());
+        } else if (!RINKU) {
+            message(g, tr(needRinku()), 180, ink());
         } else if (broken || RinkuPage.failed()) {
-            message(g, tr("uphone.browser.failed"), 180, 0xFFFFFFFF);
+            message(g, tr("uphone.browser.failed"), 180, ink());
         } else if (RinkuPage.ready()) {
-            message(g, tr("uphone.browser.loading"), 190, 0xFF8A8A8E);
+            message(g, tr("uphone.browser.loading"), 190, Ui.SECONDARY);
         } else if (RinkuPage.downloading()) {
             float done = RinkuPage.progress();
-            float y = message(g, tr("uphone.browser.downloading", Math.round(done * 100)), 160, 0xFFFFFFFF) + 8;
+            float y = message(g, tr("uphone.browser.downloading", Math.round(done * 100)), 160, ink()) + 8;
             Draw.roundRect(g, 24, y, Phone.W - 48, 5, 2.5f, 0xFF3A3A3C);
             Draw.roundRect(g, 24, y, (Phone.W - 48) * done, 5, 2.5f, Ui.BLUE);
-            message(g, RinkuPage.task(), y + 16, 0xFF8A8A8E);
+            message(g, RinkuPage.task(), y + 16, Ui.SECONDARY);
         } else {
-            message(g, tr("uphone.browser.starting"), 190, 0xFF8A8A8E);
+            message(g, tr("uphone.browser.starting"), 190, Ui.SECONDARY);
         }
     }
 
     /** Wrapped and centred text. Returns the y under it. */
-    private static float message(GuiGraphicsExtractor g, String text, float y, int color) {
+    static float message(GuiGraphicsExtractor g, String text, float y, int color) {
         for (FormattedCharSequence line : Draw.font().split(FormattedText.of(text), Phone.W - 32)) {
-            g.text(Draw.font(), line, (Phone.W - Draw.font().width(line)) / 2, Math.round(y), color, false);
+            g.text(Draw.font(), line, (Phone.W - Draw.font().width(line)) / 2, Math.round(y), Draw.ink(color), false);
             y += 11;
         }
         return y;
     }
 
-    private void drawBar(GuiGraphicsExtractor g, double mx, double my) {
+    void drawBar(GuiGraphicsExtractor g, double mx, double my) {
         Draw.rect(g, 0, BAR_Y, Phone.W, Phone.H - BAR_Y, BAR);
         for (int i = 0; i < BUTTONS; i++) {
             float x = i * Phone.W / (float) BUTTONS, cx = x + Phone.W / (BUTTONS * 2f), cy = (BAR_Y + BAR_END) / 2;
@@ -322,40 +363,40 @@ public class BrowserApp extends App {
             int color = page == null ? 0xFF55555A : i == 2 && keyboard ? Ui.BLUE : ICON_COLOR;
             switch (i) {
                 case 0 -> backIcon(g, cx, cy, color);
-                case 1 -> reloadIcon(g, cx, cy, color);
-                case 2 -> keyboardIcon(g, cx, cy, color);
-                default -> homeIcon(g, cx, cy, color);
+                case 1 -> reloadIcon(g, cx, cy, color, BAR);
+                case 2 -> keyboardIcon(g, cx, cy, color, BAR);
+                default -> homeIcon(g, cx, cy, color, BAR);
             }
         }
     }
 
-    private static void backIcon(GuiGraphicsExtractor g, float cx, float cy, int color) {
+    static void backIcon(GuiGraphicsExtractor g, float cx, float cy, int color) {
         for (int i = 0; i <= 6; i++) {
             Draw.rect(g, cx - 4 + i, cy - i - 0.8f, 1.8f, 1.8f, color);
             Draw.rect(g, cx - 4 + i, cy + i - 0.8f, 1.8f, 1.8f, color);
         }
     }
 
-    private static void reloadIcon(GuiGraphicsExtractor g, float cx, float cy, int color) {
+    static void reloadIcon(GuiGraphicsExtractor g, float cx, float cy, int color, int behind) {
         Draw.circle(g, cx, cy, 7, color);
-        Draw.circle(g, cx, cy, 5.3f, BAR);
-        Draw.rect(g, cx + 2, cy - 7.5f, 6, 6, BAR);
+        Draw.circle(g, cx, cy, 5.3f, behind);
+        Draw.rect(g, cx + 2, cy - 7.5f, 6, 6, behind);
         for (int i = 0; i < 4; i++) Draw.rect(g, cx + 2 + i, cy - 6.5f + i, 1.2f, 7 - i * 2, color); // the arrow head
     }
 
-    private static void keyboardIcon(GuiGraphicsExtractor g, float cx, float cy, int color) {
+    static void keyboardIcon(GuiGraphicsExtractor g, float cx, float cy, int color, int behind) {
         Draw.roundRect(g, cx - 10, cy - 7, 20, 14, 3, color);
         for (int i = 0; i < 5; i++) {
-            Draw.rect(g, cx - 8 + i * 3.5f, cy - 4.5f, 2, 2, BAR);
-            Draw.rect(g, cx - 8 + i * 3.5f, cy - 1, 2, 2, BAR);
+            Draw.rect(g, cx - 8 + i * 3.5f, cy - 4.5f, 2, 2, behind);
+            Draw.rect(g, cx - 8 + i * 3.5f, cy - 1, 2, 2, behind);
         }
-        Draw.rect(g, cx - 5, cy + 3, 10, 2, BAR);
+        Draw.rect(g, cx - 5, cy + 3, 10, 2, behind);
     }
 
-    private static void homeIcon(GuiGraphicsExtractor g, float cx, float cy, int color) {
+    static void homeIcon(GuiGraphicsExtractor g, float cx, float cy, int color, int behind) {
         for (int i = 0; i < 8; i++) Draw.rect(g, cx - i - 1, cy - 8 + i, 2 * i + 2, 1.2f, color);
         Draw.rect(g, cx - 5.5f, cy, 11, 7, color);
-        Draw.rect(g, cx - 2, cy + 2, 4, 5, BAR);
+        Draw.rect(g, cx - 2, cy + 2, 4, 5, behind);
     }
 
     // ---- input ----
@@ -368,9 +409,9 @@ public class BrowserApp extends App {
                 leaveFullscreen();
                 return true;
             }
-        } else if (my < TOP) {
+        } else if (my < viewTop()) {
             return false;
-        } else if (my >= BAR_Y) {
+        } else if (my >= viewBottom()) {
             if (my < BAR_END) safely(() -> button((int) (mx * BUTTONS / Phone.W)));
             return true;
         }
@@ -426,13 +467,13 @@ public class BrowserApp extends App {
 
     private int pageY(double my) {
         int height = pageHeight(pageWidth());
-        double top = turned() ? 0 : TOP, tall = turned() ? Phone.W : VIEW_H;
+        double top = turned() ? 0 : viewTop(), tall = turned() ? Phone.W : viewHeight();
         return (int) (Math.max(0, Math.min(tall - 1, my - top)) * height / tall);
     }
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
-        if (page == null || amount == 0 || !turned() && (my < TOP || my >= BAR_Y)) return false;
+        if (page == null || amount == 0 || !turned() && (my < viewTop() || my >= viewBottom())) return false;
         long now = System.currentTimeMillis();
         int pages = now - pagedAt < 500 ? 0 : amount < 0 ? 1 : -1;
         if (pages != 0) pagedAt = now;

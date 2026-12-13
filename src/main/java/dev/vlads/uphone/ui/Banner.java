@@ -36,6 +36,47 @@ public final class Banner {
     private Banner() {
     }
 
+    /**
+     * A notification that came, as the shade lists it: of an app, or of a chat (no app). {@code callBack} is whom a
+     * missed call was from, so that the shade can ring them back; null otherwise.
+     */
+    record Note(App app, String chat, String title, String text, java.time.LocalDateTime at, String callBack,
+                boolean video) {
+    }
+
+    private static final List<Note> history = new ArrayList<>();
+    private static final int REMEMBERED = 12;
+
+    /** The newest first. */
+    static List<Note> history() {
+        return history;
+    }
+
+    static void clearHistory() {
+        history.clear();
+    }
+
+    private static void remember(App app, String chat, String head, String body) {
+        remember(new Note(app, chat, head, body, java.time.LocalDateTime.now(), null, false));
+    }
+
+    private static void remember(Note note) {
+        history.addFirst(note);
+        if (history.size() > REMEMBERED) history.removeLast();
+    }
+
+    private static void rememberMissed(String who, boolean video) {
+        remember(new Note(Apps.PHONE, null, PhoneConfig.nameOf(who), I18n.get("uphone.call.missed", PhoneConfig.nameOf(who)),
+                java.time.LocalDateTime.now(), who, video));
+    }
+
+    /** A call that rang and was not answered: it stays in the shade with a button to ring back. */
+    public static void missed(String who, boolean video) {
+        if (!PhoneConfig.get().notifications) return;
+        rememberMissed(who, video);
+        if (!PhoneConfig.get().dnd) show(Apps.PHONE, null, PhoneConfig.nameOf(who), I18n.get("uphone.call.missed", PhoneConfig.nameOf(who)));
+    }
+
     /** A notification of an app held back during a fight: the latest one and how many there were. */
     private record Held(String title, String text, int count) {
     }
@@ -54,6 +95,8 @@ public final class Banner {
 
     public static void incoming(Messenger.Chat chat) {
         if (!PhoneConfig.get().notifications || chat.last == null) return;
+        remember(null, chat.id, head(chat), body(chat));
+        if (PhoneConfig.get().dnd) return;
         if (Quiet.fighting()) {
             heldMessages.merge(chat.id, 1, Integer::sum);
             return;
@@ -62,9 +105,25 @@ public final class Banner {
         Ringtones.message();
     }
 
+    /** A message that names this player: its own sound, also from a muted group. */
+    public static void mentioned(Messenger.Chat chat) {
+        if (!PhoneConfig.get().notifications || chat.last == null) return;
+        String head = I18n.get("uphone.msg.mention_head", head(chat));
+        remember(null, chat.id, head, body(chat));
+        if (PhoneConfig.get().dnd) return;
+        if (Quiet.fighting()) {
+            heldMessages.merge(chat.id, 1, Integer::sum);
+            return;
+        }
+        show(null, chat.id, head, body(chat));
+        Ringtones.mention();
+    }
+
     /** A notification from any app (a timer, an alarm, a reply to an idea). Tapping it opens the app. */
     public static void notify(App app, String title, String text) {
         if (!PhoneConfig.get().notifications) return;
+        remember(app, null, title, text);
+        if (PhoneConfig.get().dnd && app != Apps.CLOCK) return;
         // An alarm or a timer is what the player asked to be told on time: it comes through, as on a phone.
         if (app != Apps.CLOCK && Quiet.fighting()) {
             // Each reminder is a note of the player's own, so their texts are kept; of other apps the latest says it.
@@ -77,11 +136,14 @@ public final class Banner {
 
     /** A warning that cannot wait for the fight to be over. */
     static void urgent(App app, String title, String text) {
-        if (PhoneConfig.get().notifications) show(app, null, title, text);
+        if (!PhoneConfig.get().notifications) return;
+        remember(app, null, title, text);
+        if (!PhoneConfig.get().dnd) show(app, null, title, text);
     }
 
     /** A call that came during a fight and gave up before it was over. */
     public static void missedCall(String who) {
+        rememberMissed(who, false);
         missedCalls.add(who);
     }
 
@@ -145,12 +207,19 @@ public final class Banner {
         });
     }
 
-    private static void showMessage(Messenger.Chat chat) {
-        String head = chat.group() ? chat.title() + " · " + PhoneConfig.nameOf(chat.last.from) : chat.shown();
-        String body = chat.last.media == null ? chat.last.text : Drop.arrived(chat)
+    private static String head(Messenger.Chat chat) {
+        return chat.group() ? chat.title() + " · " + PhoneConfig.nameOf(chat.last.from) : chat.shown();
+    }
+
+    private static String body(Messenger.Chat chat) {
+        if (chat.last.media == null) return Waypoint.parse(chat.last.text) != null ? I18n.get("uphone.msg.point") : chat.last.text;
+        return Drop.arrived(chat)
                 ? I18n.get("uphone.drop.banner", PhoneConfig.nameOf(chat.last.from))
                 : I18n.get("uphone.msg." + chat.last.media.kind());
-        show(null, chat.id, head, body);
+    }
+
+    private static void showMessage(Messenger.Chat chat) {
+        show(null, chat.id, head(chat), body(chat));
     }
 
     /** Puts a card up: a chat's (no app) or an app's (no chat). */
@@ -162,6 +231,7 @@ public final class Banner {
         icon = (app == null ? Apps.MESSAGES : app).icon();
         shownAt = System.currentTimeMillis();
         shown++;
+        Fx.buzz();
     }
 
     public static String chatId() {

@@ -17,7 +17,7 @@ public class StackApp extends GameApp {
             {0, 1, 1, 1, 2, 1, 3, 1}, {1, 0, 2, 0, 1, 1, 2, 1}, {1, 0, 0, 1, 1, 1, 2, 1}, {0, 0, 0, 1, 1, 1, 2, 1},
             {2, 0, 0, 1, 1, 1, 2, 1}, {1, 0, 2, 0, 0, 1, 1, 1}, {0, 0, 1, 0, 1, 1, 2, 1}};
     private static final int[] SIZES = {4, 4, 3, 3, 3, 3, 3};
-    private static final int[] COLORS = {0xFF64D2FF, 0xFFFFD60A, 0xFFBF5AF2, 0xFF0A84FF, 0xFFFF9F0A, 0xFF30D158, 0xFFFF453A};
+    private static final int[] COLORS = {0xFF64D2FF, 0xFFFFD60A, 0xFFBF5AF2, Ui.BLUE, 0xFFFF9F0A, 0xFF30D158, 0xFFFF453A};
     private static final int[] POINTS = {0, 100, 300, 500, 800};
 
     private final Random random = new Random();

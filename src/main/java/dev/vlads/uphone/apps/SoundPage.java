@@ -12,9 +12,9 @@ import java.util.List;
 
 /** Settings → sound: which microphone and speaker, and how loud everything is. */
 public final class SoundPage {
-    private static final float DEVICE_Y = 76, DEVICE_ROW = 34, SLIDER_Y = DEVICE_Y + 2 * DEVICE_ROW + 20, SLIDER_ROW = 40;
+    private static final float DEVICE_Y = 76, DEVICE_ROW = 34, SLIDER_Y = DEVICE_Y + 2 * DEVICE_ROW + 20, SLIDER_ROW = 35;
     private static final float LEFT = 24;
-    private static final String[] SLIDERS = {"calls", "mic", "ring", "music", "others", "web"};
+    private static final String[] SLIDERS = {"phone", "calls", "mic", "ring", "music", "others", "web"};
     /** The devices as last listed; {@code listing} while that is being done. */
     private static volatile List<String> inputs = List.of(), outputs = List.of();
     private static volatile boolean listing;
@@ -26,27 +26,29 @@ public final class SoundPage {
     }
 
     private static int max(int i) {
-        return i == 1 ? 200 : 100; // the microphone can be made louder than it is
+        return i == 1 || i == 2 ? 200 : 100; // voices and the microphone can be made louder than they are
     }
 
     private static int value(PhoneConfig cfg, int i) {
         return switch (i) {
-            case 0 -> cfg.callVolume;
-            case 1 -> cfg.micGain;
-            case 2 -> cfg.ringVolume;
-            case 3 -> cfg.musicVolume;
-            case 4 -> cfg.othersVolume;
+            case 0 -> cfg.phoneVolume;
+            case 1 -> cfg.callVolume;
+            case 2 -> cfg.micGain;
+            case 3 -> cfg.ringVolume;
+            case 4 -> cfg.musicVolume;
+            case 5 -> cfg.othersVolume;
             default -> cfg.webVolume;
         };
     }
 
     private static void set(PhoneConfig cfg, int i, int v) {
         switch (i) {
-            case 0 -> cfg.callVolume = v;
-            case 1 -> cfg.micGain = v;
-            case 2 -> cfg.ringVolume = v;
-            case 3 -> cfg.musicVolume = v;
-            case 4 -> cfg.othersVolume = v;
+            case 0 -> cfg.phoneVolume = v;
+            case 1 -> cfg.callVolume = v;
+            case 2 -> cfg.micGain = v;
+            case 3 -> cfg.ringVolume = v;
+            case 4 -> cfg.musicVolume = v;
+            case 5 -> cfg.othersVolume = v;
             default -> cfg.webVolume = v;
         }
     }
@@ -87,13 +89,13 @@ public final class SoundPage {
         for (int i = 0; i < SLIDERS.length; i++) {
             float y = SLIDER_Y + i * SLIDER_ROW;
             int v = value(cfg, i);
-            Draw.text(g, I18n.get("uphone.sound." + SLIDERS[i]), LEFT, y + 8, Ui.LABEL);
-            Draw.right(g, v + "%", w - LEFT, y + 8, Ui.SECONDARY);
+            Draw.text(g, I18n.get("uphone.sound." + SLIDERS[i]), LEFT, y + 6, Ui.LABEL);
+            Draw.right(g, v + "%", w - LEFT, y + 6, Ui.SECONDARY);
             float knob = LEFT + width() * v / max(i);
-            Draw.roundRect(g, LEFT, y + 26, width(), 4, 2, 0xFFD1D1D6);
-            Draw.roundRect(g, LEFT, y + 26, knob - LEFT, 4, 2, Ui.BLUE);
-            Draw.circle(g, knob, y + 28, 7.5f, 0x33000000);
-            Draw.circle(g, knob, y + 28, 6.5f, 0xFFFFFFFF);
+            Draw.roundRect(g, LEFT, y + 23, width(), 4, 2, 0xFFD1D1D6);
+            Draw.roundRect(g, LEFT, y + 23, knob - LEFT, 4, 2, Ui.BLUE);
+            Draw.circle(g, knob, y + 25, 7.5f, 0x33000000);
+            Draw.circle(g, knob, y + 25, 6.5f, 0xFFFFFFFF);
         }
     }
 

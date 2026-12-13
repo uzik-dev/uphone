@@ -1,6 +1,7 @@
 package dev.vlads.uphone.apps;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
@@ -8,6 +9,7 @@ import dev.vlads.uphone.ui.Selfie;
 import dev.vlads.uphone.video.Avi;
 import dev.vlads.uphone.video.Frames;
 import dev.vlads.uphone.video.LiveTexture;
+import dev.vlads.uphone.video.Soundtrack;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.sounds.SoundEvents;
@@ -22,7 +24,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * The camera. It takes its pictures from the world as the game has just drawn it, so the phone, the hand and the
  * HUD are never in them, and the viewfinder stays live while the phone is held low. Photos are PNG files and
- * videos are AVI files in the game's screenshots folder.
+ * videos are AVI files in the game's screenshots folder, with the sounds of the world and, unless switched off, the
+ * player's microphone.
  */
 public class CameraApp extends App {
     /** Picture shapes, width over height, as on a phone: 4:3, 16:9 (nearly the whole display) and square. */
@@ -54,6 +57,15 @@ public class CameraApp extends App {
     private static final float[] ZOOMS = {0.5f, 1, 2, 3};
     private static float zoom = 1;
     private static int filter;
+
+    /** Seconds before the shutter fires, pictures in one go, and seconds between those of a time-lapse. */
+    private static final int[] TIMERS = {0, 3, 10}, BURSTS = {1, 5, 10}, EVERY = {2, 5, 10, 30};
+    private static int timer, burst, every = 1;
+    private boolean lapseMode;
+    private Timelapse lapse;
+    /** When the countdown ends, 0 while there is none; the seconds it last beeped at. */
+    private long countUntil, beeped;
+    private int burstLeft;
 
     private Gallery.Photo last;
     private boolean saving, videoMode, photoWanted;
@@ -108,6 +120,14 @@ public class CameraApp extends App {
         return Ui.broad() ? RAIL_SHUTTER_Y + 56 : MODE_Y;
     }
 
+    private static float micX() {
+        return Ui.broad() ? shutterX() : Phone.W - 18;
+    }
+
+    private static float micY() {
+        return Ui.broad() ? Phone.H - 71 : TOP_Y + 7;
+    }
+
     private static float thumbX() {
         return Ui.broad() ? shutterX() - 15 : 10;
     }
@@ -126,7 +146,7 @@ public class CameraApp extends App {
         CameraApp c = instance;
         if (c == null || zoom >= 1) return false;
         Phone p = Phone.INSTANCE;
-        return c.recording != null || c.photoWanted || p.isOut() && !p.locked() && p.app() == c && p.onScreen();
+        return c.recording != null || c.lapse != null || c.photoWanted || p.isOut() && !p.locked() && p.app() == c && p.onScreen();
     }
 
     public static boolean recording() {
@@ -146,6 +166,8 @@ public class CameraApp extends App {
     public void hidden() {
         stop();
         photoWanted = false;
+        countUntil = 0;
+        burstLeft = 0;
         Selfie.release(this);
     }
 
@@ -161,6 +183,7 @@ public class CameraApp extends App {
             return;
         }
         long now = System.nanoTime();
+        if (c.lapse != null) c.lapse.capture(now);
         if (c.recording != null) {
             c.recording.capture(now); // its frames feed the viewfinder too
             return;
@@ -241,6 +264,7 @@ public class CameraApp extends App {
         final long start = System.nanoTime();
         final Path part = Gallery.folder().resolve("uphone_recording_" + System.currentTimeMillis() + ".avi.part");
         final float aspect = aspect();
+        final Soundtrack sound = Soundtrack.start(PhoneConfig.get().videoMic);
         private final AtomicInteger waiting = new AtomicInteger();
         private long nextSlot;
         private volatile boolean stopped;
@@ -297,7 +321,14 @@ public class CameraApp extends App {
         NativeImage finish() {
             stopped = true;
             try {
-                if (writer != null) writer.close();
+                if (writer != null) {
+                    try {
+                        writer.sound(sound.mix((int) ((long) writer.frames() * Soundtrack.RATE / FPS)));
+                    } catch (RuntimeException e) { // a video without sound is better than none
+                        UPhone.LOG.warn("Could not mix the sound of {}", part, e);
+                    }
+                    writer.close();
+                }
             } catch (IOException e) {
                 UPhone.LOG.warn("Could not finish the video {}", part, e);
             }
@@ -357,6 +388,23 @@ public class CameraApp extends App {
             Draw.centered(g, tr("uphone.camera.filter." + filter), filterX() + 28, filterY() + 3, filter == 0 ? 0xFFFFFFFF : 0xFF000000);
         }
 
+        if (videoMode) microphone(g);
+
+        // The timer, and beside it the burst or the time-lapse's pace.
+        if (recording == null) {
+            pill(g, extraX(0), extraY(0), TIMERS[timer] == 0 ? "⌚" : TIMERS[timer] + "s", TIMERS[timer] != 0);
+            if (lapseMode) pill(g, extraX(1), extraY(1), EVERY[every] + "s", true);
+            else if (!videoMode) pill(g, extraX(1), extraY(1), "×" + BURSTS[burst], burst != 0);
+        }
+        if (lapse != null) {
+            Draw.roundRect(g, mid - 34, TOP_Y + 18, 68, 14, 7, 0xCC000000);
+            Draw.centered(g, "● " + lapse.frames + "/" + Timelapse.MOST, mid, TOP_Y + 21, 0xFFFF453A);
+        }
+        if (countUntil != 0) {
+            long left = Math.max(1, (countUntil - System.nanoTime()) / 1_000_000_000L + 1);
+            Draw.centered(g, String.valueOf(left), mid, Phone.H / 2f - 30, 5, 0xFFFFFFFF);
+        }
+
         // Zoom, over the picture: the chosen one sits in a dark disc.
         for (int i = 0; i < ZOOMS.length; i++) {
             float cx = zoomX(i), cy = zoomY(i);
@@ -371,9 +419,9 @@ public class CameraApp extends App {
         boolean hover = Math.hypot(mx - cx, my - cy) < 26;
         Draw.circle(g, cx, cy, 26, 0xFFB8B8BC);
         Draw.circle(g, cx, cy, 24, 0xFF000000);
-        int inner = videoMode ? 0xFFFF3B30 : 0xFFFFFFFF;
-        if (recording != null) Draw.roundRect(g, cx - 10, cy - 10, 20, 20, 5, inner);
-        else Draw.circle(g, cx, cy, 21, saving ? 0xFF8A8A8E : hover ? Draw.mix(inner, 0xFF888888, 0.15f) : inner);
+        int inner = videoMode || lapseMode ? 0xFFFF3B30 : 0xFFFFFFFF;
+        if (recording != null || lapse != null && lapseMode) Draw.roundRect(g, cx - 10, cy - 10, 20, 20, 5, inner);
+        else Draw.circle(g, cx, cy, 21, saving ? Ui.SECONDARY : hover ? Draw.mix(inner, 0xFF888888, 0.15f) : inner);
 
         // Mode row: the last picture, the mode switch, the selfie switch.
         float tx = thumbX(), ty = thumbY();
@@ -383,19 +431,20 @@ public class CameraApp extends App {
             Draw.region(g, last.tex, tx, ty, 30, 30, (int) ((last.w - s) / 2), (int) ((last.h - s) / 2), (int) s, (int) s, last.w, last.h, 0xFFFFFFFF);
             Draw.cornerMask(g, tx, ty, 30, 30, 7, 0xFF000000);
         }
-        String video = tr("uphone.camera.video").toUpperCase(Phone.locale());
-        String photo = tr("uphone.camera.photo").toUpperCase(Phone.locale());
-        int videoInk = videoMode ? 0xFFFFD60A : 0xFFBBBBBF, photoInk = videoMode ? 0xFFBBBBBF : 0xFFFFD60A;
+        String[] modes = {tr("uphone.camera.video"), tr("uphone.camera.photo"), tr("uphone.camera.lapse")};
+        int on = videoMode ? 0 : lapseMode ? 2 : 1;
         if (broad) { // one over the other in the rail
-            Draw.roundRect(g, cx - 32, RAIL_MODE_Y, 64, 48, 14, 0xFF1C1C1E);
-            Draw.roundRect(g, cx - 30, videoMode ? RAIL_MODE_Y + 2 : RAIL_MODE_Y + 24, 60, 22, 11, 0xFF3A3A3C);
-            Draw.centered(g, video, cx, RAIL_MODE_Y + 9, videoInk);
-            Draw.centered(g, photo, cx, RAIL_MODE_Y + 31, photoInk);
+            Draw.roundRect(g, cx - 32, RAIL_MODE_Y, 64, 66, 14, 0xFF1C1C1E);
+            Draw.roundRect(g, cx - 30, RAIL_MODE_Y + 2 + on * 21, 60, 20, 10, 0xFF3A3A3C);
         } else {
-            Draw.roundRect(g, 48, MODE_Y - 14, 104, 28, 14, 0xFF1C1C1E);
-            Draw.roundRect(g, videoMode ? 50 : 100, MODE_Y - 12, 50, 24, 12, 0xFF3A3A3C);
-            Draw.centered(g, video, 75, MODE_Y - 4, videoInk);
-            Draw.centered(g, photo, 125, MODE_Y - 4, photoInk);
+            Draw.roundRect(g, 44, MODE_Y - 14, 112, 28, 14, 0xFF1C1C1E);
+            Draw.roundRect(g, 46 + on * 36, MODE_Y - 12, 36, 24, 12, 0xFF3A3A3C);
+        }
+        for (int i = 0; i < 3; i++) {
+            String name = Draw.fit(modes[i].toUpperCase(Phone.locale()), broad ? 58 : 36);
+            int ink2 = i == on ? 0xFFFFD60A : 0xFFBBBBBF;
+            if (broad) Draw.centered(g, name, cx, RAIL_MODE_Y + 8 + i * 21, ink2);
+            else Draw.centered(g, name, 64 + i * 36, MODE_Y - 4, ink2);
         }
         float sx = flipX(), sy = flipY();
         boolean front = Selfie.local();
@@ -408,8 +457,54 @@ public class CameraApp extends App {
         if (age < 350) Draw.rect(g, 0, 0, w, Phone.H, Draw.withAlpha(0xFFFFFF, 1 - age / 350f));
     }
 
+    private static void pill(GuiGraphicsExtractor g, float x, float y, String label, boolean on) {
+        Draw.roundRect(g, x, y, 24, 14, 7, on ? 0xFFFFD60A : 0x99000000);
+        Draw.centered(g, label, x + 12, y + 3, on ? 0xFF000000 : 0xFFFFFFFF);
+    }
+
+    /** The timer (0) and the burst or pace (1): at the ends of the top row, or at the left of the wide screen. */
+    private static float extraX(int i) {
+        return Ui.broad() || i == 0 ? 6 : Phone.W - 30;
+    }
+
+    private static float extraY(int i) {
+        return Ui.broad() ? TOP_Y + i * 20 : TOP_Y;
+    }
+
+    /** Whether the voice goes into the video: yellow when it does, struck through when not. */
+    private static void microphone(GuiGraphicsExtractor g) {
+        boolean on = PhoneConfig.get().videoMic;
+        float x = micX(), y = micY();
+        int ink = on ? 0xFF000000 : 0xFFFFFFFF;
+        Draw.circle(g, x, y, 9, on ? 0xFFFFD60A : 0x99000000);
+        Draw.roundRect(g, x - 2, y - 6, 4, 8, 2, ink);
+        Draw.rect(g, x - 4, y - 1, 1, 4, ink);
+        Draw.rect(g, x + 3, y - 1, 1, 4, ink);
+        Draw.rect(g, x - 4, y + 3, 8, 1, ink);
+        Draw.rect(g, x - 0.5f, y + 4, 1, 2, ink);
+        if (!on) for (float i = -6; i <= 6; i += 0.5f) Draw.rect(g, x + i - 0.75f, y + i - 0.75f, 1.5f, 1.5f, 0xFFFF3B30);
+    }
+
     @Override
     public boolean click(double mx, double my) {
+        if (recording == null && Draw.inside(mx, my, extraX(0), extraY(0), 24, 14)) {
+            timer = (timer + 1) % TIMERS.length;
+            phone.click();
+            return true;
+        }
+        if (recording == null && !videoMode && Draw.inside(mx, my, extraX(1), extraY(1), 24, 14)) {
+            if (lapseMode) every = (every + 1) % EVERY.length;
+            else burst = (burst + 1) % BURSTS.length;
+            phone.click();
+            return true;
+        }
+        if (videoMode && recording == null && Math.hypot(mx - micX(), my - micY()) < 11) {
+            PhoneConfig cfg = PhoneConfig.get();
+            cfg.videoMic = !cfg.videoMic;
+            cfg.save();
+            phone.click();
+            return true;
+        }
         for (int i = 0; i < ZOOMS.length; i++) {
             if (Draw.inside(mx, my, zoomX(i) - 13, zoomY(i) - 3, 26, 24)) {
                 zoom = ZOOMS[i];
@@ -433,15 +528,23 @@ public class CameraApp extends App {
             return true;
         }
         if (Math.hypot(mx - shutterX(), my - shutterY()) < 28) {
-            if (recording != null) stop();
-            else if (videoMode) record();
-            else shoot();
+            if (countUntil != 0) countUntil = 0; // a second tap calls it off
+            else if (recording != null) stop();
+            else if (lapseMode && lapse != null) finishLapse();
+            else if (TIMERS[timer] > 0) {
+                countUntil = System.nanoTime() + TIMERS[timer] * 1_000_000_000L;
+                beeped = 0;
+                phone.click();
+            } else fire();
             return true;
         }
         boolean broad = Ui.broad();
-        if (recording == null && (broad ? Draw.inside(mx, my, shutterX() - 32, RAIL_MODE_Y, 64, 48)
-                : Draw.inside(mx, my, 48, MODE_Y - 14, 104, 28))) {
-            videoMode = broad ? my < RAIL_MODE_Y + 24 : mx < 100;
+        if (recording == null && (broad ? Draw.inside(mx, my, shutterX() - 32, RAIL_MODE_Y, 64, 66)
+                : Draw.inside(mx, my, 44, MODE_Y - 14, 112, 28))) {
+            int mode = Math.max(0, Math.min(2, broad ? (int) ((my - RAIL_MODE_Y - 2) / 21) : (int) ((mx - 46) / 36)));
+            videoMode = mode == 0;
+            lapseMode = mode == 2;
+            countUntil = 0;
             phone.click();
             return true;
         }
@@ -465,6 +568,7 @@ public class CameraApp extends App {
         Recording r = recording;
         if (r == null) return;
         recording = null;
+        r.sound.stop();
         saving = true;
         flashAt = System.currentTimeMillis();
         Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 1.2f, 0.4f);
@@ -489,6 +593,42 @@ public class CameraApp extends App {
         });
     }
 
+    /** The shutter, once any countdown is over. */
+    private void fire() {
+        if (videoMode) {
+            record();
+        } else if (lapseMode) {
+            if (lapse == null) lapse = new Timelapse(aspect(), crop(), EVERY[every]);
+            Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 2f, 0.4f);
+        } else {
+            burstLeft = BURSTS[burst] - 1;
+            shoot();
+        }
+    }
+
+    private void finishLapse() {
+        Timelapse done = lapse;
+        if (done == null) return;
+        lapse = null;
+        Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 1.2f, 0.4f);
+        Frames.WORKER.execute(() -> {
+            NativeImage first = done.finish();
+            Minecraft.getInstance().execute(() -> {
+                if (first == null) return;
+                Gallery.save(first, png -> {
+                    try {
+                        Files.move(done.part, Gallery.gifOf(png), StandardCopyOption.REPLACE_EXISTING);
+                    } catch (IOException e) {
+                        UPhone.LOG.warn("Could not name the time-lapse {}", done.part, e);
+                    }
+                }, p -> {
+                    if (p != null) last = p;
+                    dev.vlads.uphone.ui.Banner.notify(Apps.CAMERA, title(), tr("uphone.camera.lapse_saved", done.frames));
+                });
+            });
+        });
+    }
+
     private void shoot() {
         if (recording != null || saving) return;
         saving = true;
@@ -497,6 +637,23 @@ public class CameraApp extends App {
 
     @Override
     public void backgroundTick() {
-        if (recording != null && (System.nanoTime() - recording.start) / 1_000_000_000L >= MAX_SECONDS) stop();
+        if (lapse != null && (lapse.frames >= Timelapse.MOST || Minecraft.getInstance().level == null)) finishLapse();
+        if (countUntil != 0) {
+            long left = countUntil - System.nanoTime();
+            if (left <= 0) {
+                countUntil = 0;
+                fire();
+            } else if (left / 1_000_000_000L + 1 != beeped) {
+                beeped = left / 1_000_000_000L + 1;
+                Phone.sound(SoundEvents.NOTE_BLOCK_PLING.value(), 1.6f, 0.4f);
+            }
+        }
+        if (burstLeft > 0 && !saving && !photoWanted) {
+            burstLeft--;
+            shoot();
+        }
+        if (recording == null) return;
+        recording.sound.tick();
+        if ((System.nanoTime() - recording.start) / 1_000_000_000L >= MAX_SECONDS) stop();
     }
 }

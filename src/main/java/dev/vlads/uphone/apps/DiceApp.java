@@ -193,8 +193,8 @@ public class DiceApp extends App {
             return;
         }
         scroll = Math.max(0, Math.min(scroll, chats.size() * ROW - (Phone.H - 14 - LIST_Y)));
-        g.enableScissor(0, (int) LIST_Y, w, Phone.H - 14);
-        Draw.roundRect(g, 12, LIST_Y - scroll, w - 24, chats.size() * ROW, 11, Ui.CELL);
+        Draw.clip(g, 0, (int) LIST_Y, w, Phone.H - 14);
+        Draw.roundRect(g, 12, LIST_Y - scroll, w - 24, chats.size() * ROW, Ui.RADIUS, Ui.CELL);
         for (int i = 0; i < chats.size(); i++) {
             float y = LIST_Y + i * ROW - scroll;
             if (y < LIST_Y - ROW || y > Phone.H) continue;

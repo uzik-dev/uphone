@@ -66,7 +66,7 @@ public final class TonePage {
         int w = Phone.W;
         Draw.text(g, I18n.get("uphone.msg.cancel"), 12, Phone.STATUS + 8, Ui.BLUE);
         Draw.centered(g, I18n.get("uphone.settings.tones"), w / 2f, Phone.STATUS + 22, Ui.LABEL);
-        Draw.roundRect(g, 12, TAB_Y, w - 24, TAB_H, 8, 0xFFE5E5EA);
+        Draw.roundRect(g, 12, TAB_Y, w - 24, TAB_H, 8, Ui.TINT);
         Draw.roundRect(g, calls ? 14 : w / 2f, TAB_Y + 2, w / 2f - 14, TAB_H - 4, 6, Ui.CELL);
         Draw.centered(g, I18n.get("uphone.tones.calls"), 12 + (w - 24) / 4f, TAB_Y + 6, Ui.LABEL);
         Draw.centered(g, I18n.get("uphone.tones.messages"), w - 12 - (w - 24) / 4f, TAB_Y + 6, Ui.LABEL);
@@ -75,7 +75,7 @@ public final class TonePage {
         String chosen = calls ? cfg.callTone : cfg.messageTone;
         if (!list.contains(chosen)) chosen = list.getFirst(); // nothing chosen yet, or the file is gone
         scroll = Math.min(scroll, maxScroll(list.size()));
-        g.enableScissor(0, (int) LIST_Y, w, (int) LIST_END);
+        Draw.clip(g, 0, (int) LIST_Y, w, (int) LIST_END);
         Ui.group(g, LIST_Y - scroll, list.size(), ROW);
         for (int i = 0; i < list.size(); i++) {
             float y = LIST_Y + i * ROW - scroll + 10;
@@ -99,7 +99,7 @@ public final class TonePage {
 
     private static void button(GuiGraphicsExtractor g, float x, String key) {
         float w = Phone.W / 2f - 15;
-        Draw.roundRect(g, x, BUTTON_Y, w, 24, 10, Ui.CELL);
+        Draw.roundRect(g, x, BUTTON_Y, w, 24, Ui.RADIUS, Ui.CELL);
         Draw.centered(g, Draw.fit(I18n.get(key), w - 8), x + w / 2, BUTTON_Y + 8, Ui.BLUE);
     }
 

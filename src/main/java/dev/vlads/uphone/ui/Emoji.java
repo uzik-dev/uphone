@@ -47,7 +47,7 @@ public final class Emoji {
     }
 
     public static void draw(GuiGraphicsExtractor g, String s, float x, float y, int argb) {
-        g.text(Draw.font(), styled(s), Math.round(x), Math.round(y), argb, false);
+        g.text(Draw.font(), styled(s), Math.round(x), Math.round(y), Draw.ink(argb), false);
     }
 
     /** Like {@link Draw#fit}, for text that may hold emoji. */

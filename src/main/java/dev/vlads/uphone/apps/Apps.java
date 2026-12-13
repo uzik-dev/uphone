@@ -1,7 +1,6 @@
 package dev.vlads.uphone.apps;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /** Every app on the phone and where it sits. Addons add theirs through {@link dev.vlads.uphone.UPhoneApi}. */
@@ -27,6 +26,7 @@ public final class Apps {
     public static final App BLOCKS = new BlocksApp();
     public static final App CRAFT = new CraftApp();
     public static final App YOUTUBE = new BrowserApp("youtube", "https://m.youtube.com");
+    public static final App BROWSER = new WebApp();
     public static final App MERGE = new MergeApp();
     public static final App SNAKE = new SnakeApp();
     public static final App MINES = new MinesApp();
@@ -42,55 +42,103 @@ public final class Apps {
     public static final App DURAK = new DurakApp();
     public static final App UNO = new UnoApp();
     public static final App PET = new PetApp();
+    public static final App SOLITAIRE = new SolitaireApp();
+    public static final App NIM = new NimApp();
+    public static final App BRACKET = new BracketApp();
     public static final App MARKET = new MarketApp();
     public static final App REMIND = new RemindApp();
     public static final App SOS = new SosApp();
     public static final App LIST = new ListApp();
     public static final App DICE = new DiceApp();
-    public static final FolderApp GAMES = new FolderApp("games", List.of(BLOCKS, MERGE, SNAKE, MINES, BIRD, BRICKS, STACK, SEABATTLE, SLING, CHESS, TICTACTOE,
-            DURAK, UNO, PET));
+    public static final App STORE = new StoreApp();
+    public static final App GUIDE = new GuideApp();
+    public static final App STORAGE = new StorageApp();
+    public static final App DEBTS = new DebtsApp();
+    public static final App RADIO = new RadioApp();
+    public static final App HEALTH = new HealthApp();
+    public static final App ENDER = new EnderApp();
+    public static final App RENAME = new RenameApp();
+    public static final App VILLAGERS = new VillagersApp();
+    public static final App PORTAL = new PortalApp();
+    public static final App ELYTRA = new ElytraApp();
+    public static final App POTIONS = new PotionsApp();
+    public static final App TAXI = new TaxiApp();
+    public static final App WHEEL = new WheelApp();
+    public static final App MATCH = new MatchApp();
+    /** There only in the darknet. */
+    public static final App STASH = new StashApp();
+    /** There only on the owner's phone. */
+    public static final App BOUTIQUE = new BoutiqueApp();
 
     /** The seller's shop controls; not on the home screen, opened from Settings. */
     public static final App SHOP = new ShopApp();
 
-    private static final List<App> GRID = new ArrayList<>(List.of(MAPS, GAMES, CAMERA, PHOTOS, CLOCK, WEATHER, NOTES, COMPASS, CALCULATOR, TUBE, IDEAS, MUSIC, PLACES, STATUS, CRAFT,
-            YOUTUBE, FEED, WALLET,
-            MARKET, SOS, LIST, REMIND, DICE, SETTINGS));
+    private static final List<App> GAME_LIST = List.of(BLOCKS, MERGE, SNAKE, MINES, BIRD, BRICKS, STACK, SEABATTLE, SLING,
+            CHESS, TICTACTOE, DURAK, UNO, PET,
+            SOLITAIRE, NIM, BRACKET);
+    private static final List<App> SYSTEM = List.of(STORE, CAMERA, PHOTOS, CLOCK, SETTINGS, MAPS, WEATHER, NOTES, COMPASS,
+            CALCULATOR, TUBE, IDEAS, MUSIC, PLACES, STATUS, CRAFT, YOUTUBE, BROWSER, FEED, WALLET, MARKET, SOS, LIST, REMIND, DICE, STORAGE,
+            DEBTS, RADIO, HEALTH, ENDER, RENAME, VILLAGERS, PORTAL, ELYTRA, POTIONS, TAXI, WHEEL, MATCH, STASH, BOUTIQUE, GUIDE);
     private static final List<App> DOCK = List.of(PHONE, MESSAGES, VIDEO, CONTACTS);
+    private static final List<App> ADDONS = new ArrayList<>();
     private static List<App> all;
 
     private Apps() {
     }
 
+    /** The home screen's places: apps and folders, as the player arranged them. */
     public static List<App> grid() {
-        return Collections.unmodifiableList(GRID);
+        return Home.grid();
     }
 
     public static List<App> dock() {
         return DOCK;
     }
 
-    /** Every app, the dock first. */
+    public static boolean game(App app) {
+        return GAME_LIST.contains(app);
+    }
+
+    /** Brought by another mod. */
+    static boolean addon(App app) {
+        return ADDONS.contains(app);
+    }
+
+    /** Every app there is, installed or not, the dock first. */
     public static List<App> all() {
         if (all == null) {
             List<App> list = new ArrayList<>(DOCK);
-            list.addAll(GRID);
-            list.addAll(GAMES.apps());
+            list.addAll(SYSTEM);
+            list.addAll(ADDONS);
+            list.addAll(GAME_LIST);
             all = List.copyOf(list);
         }
         return all;
     }
 
-    /** Adds an app to the home screen, before Settings. */
+    public static App byId(String id) {
+        for (App a : all()) if (a.id.equals(id)) return a;
+        return null;
+    }
+
+    /** Adds another mod's app. */
     public static void add(App app) {
         for (App a : all()) if (a.id.equals(app.id)) throw new IllegalArgumentException("App id already used: " + app.id);
-        GRID.add(GRID.indexOf(SETTINGS), app);
+        ADDONS.add(app);
         all = null;
+        Home.changed();
+    }
+
+    /** The phone lets go of an app that is being removed. */
+    static void forget(App app) {
+        dev.vlads.uphone.ui.Phone.INSTANCE.forget(app);
     }
 
     /** Runs every tick for every app, open or not: timers, downloads. */
     public static void tickAll() {
         for (App a : all()) {
+            // A removed app is quiet; calls, invites and SOS of friends still have to get through, so only these two.
+            if ((a == PET || a == REMIND) && !Home.has(a)) continue;
             try {
                 a.backgroundTick();
             } catch (RuntimeException e) {

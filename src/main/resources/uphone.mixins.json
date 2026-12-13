@@ -14,7 +14,10 @@
     "PhoneArmMixin",
     "CombatMixin",
     "AvatarRenderStateMixin",
-    "LocalPlayerMixin"
+    "LocalPlayerMixin",
+    "ContainerScreenAccessor",
+    "FireworkRocketAccessor",
+    "SoundEngineMixin"
   ],
   "injectors": {
     "defaultRequire": 1

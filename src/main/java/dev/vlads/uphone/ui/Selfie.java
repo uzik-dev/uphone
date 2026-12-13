@@ -1,5 +1,6 @@
 package dev.vlads.uphone.ui;
 
+import dev.vlads.uphone.apps.StoryCamera;
 import dev.vlads.uphone.net.Messenger;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
@@ -45,7 +46,8 @@ public final class Selfie {
 
     /** The player's phone is out: they are drawn holding it in the off hand. */
     public static boolean holds(Player p) {
-        if (p == Minecraft.getInstance().player) return Phone.INSTANCE.outAmount() > 0.5f;
+        // Not in one's own view of the stories' camera: the raised arm would cover the face the mask is for.
+        if (p == Minecraft.getInstance().player) return Phone.INSTANCE.outAmount() > 0.5f && !StoryCamera.showing();
         return Messenger.phoneLook(p.getGameProfile().name()) >= 0;
     }
 
@@ -58,6 +60,6 @@ public final class Selfie {
     /** A voice call with the phone at the ear: the arm of the phone's hand comes up to the head. */
     public static boolean ear(Player p) {
         if (p == Minecraft.getInstance().player) return Phone.INSTANCE.atEar();
-        return Messenger.phoneLook(p.getGameProfile().name()) >= 200;
+        return Math.floorMod(Messenger.phoneLook(p.getGameProfile().name()), 400) >= 200; // 400 up is a shut phone
     }
 }

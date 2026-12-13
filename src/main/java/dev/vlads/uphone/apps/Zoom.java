@@ -37,7 +37,7 @@ final class Zoom {
         fitH = ih * k;
         clamp();
         float pw = fitW * scale, ph = fitH * scale;
-        g.enableScissor(Math.round(x), Math.round(y), Math.round(x + w), Math.round(y + h));
+        Draw.clip(g, Math.round(x), Math.round(y), Math.round(x + w), Math.round(y + h));
         Draw.image(g, tex, x + (w - pw) / 2 + offX, y + (h - ph) / 2 + offY, pw, ph, iw, ih);
         g.disableScissor();
     }

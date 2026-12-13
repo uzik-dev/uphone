@@ -181,6 +181,18 @@ public final class Calls {
         since = System.currentTimeMillis();
     }
 
+    /**
+     * The player turns an incoming call down: a call between two is answered with a message that says they are in
+     * the game, unless that is switched off.
+     */
+    public static void decline() {
+        if (state != State.INCOMING) return;
+        if (room.isEmpty() && PhoneConfig.get().autoReply) {
+            dev.vlads.uphone.apps.ChatSync.autoReply(peer, I18n.get("uphone.call.auto_reply"));
+        }
+        end();
+    }
+
     /** Decline an incoming call, cancel an outgoing one or hang up. */
     public static void end() {
         if (!busy()) return;
@@ -202,6 +214,9 @@ public final class Calls {
         if (why != null && state == State.INCOMING && (unannounced != null || Quiet.fighting())) {
             why = I18n.get("uphone.call.missed", peer);
             if (!Messenger.muted(room.isEmpty() ? peer : room)) Banner.missedCall(peer);
+        } else if (why != null && state == State.INCOMING && room.isEmpty() && !Messenger.muted(peer)) {
+            why = I18n.get("uphone.call.missed", peer);
+            Banner.missed(peer, video);
         }
         unannounced = null;
         if (why != null) {
@@ -225,6 +240,9 @@ public final class Calls {
                     return;
                 }
                 if (busy() || Minecraft.getInstance().player == null || Battery.dead() || Messenger.blocked(from)) {
+                    // Talking to someone else: the caller is turned away, and this phone notes who it was.
+                    if (busy() && Minecraft.getInstance().player != null && !from.equalsIgnoreCase(peer)
+                            && !Messenger.blocked(from) && !Messenger.muted(from)) Banner.missed(from, vid);
                     JsonObject o = Relay.json("call");
                     o.addProperty("to", from);
                     o.addProperty("op", "decline");

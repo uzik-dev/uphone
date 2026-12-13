@@ -9,6 +9,11 @@ public interface EarState {
 
     void uphone$setEar(int side);
 
+    /** The headphones on the head, a place in {@link Buds}; 0 none. */
+    int uphone$buds();
+
+    void uphone$setBuds(int buds);
+
     /** The phone to draw there; the game's own hand item is left empty then. */
     ItemStackRenderState uphone$phone();
 }

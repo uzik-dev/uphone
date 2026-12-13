@@ -65,7 +65,7 @@ public final class CallOverlay {
         }
         if (!Draw.inside(mx, my, 6, TOP, Phone.COL - 12, HEIGHT)) return false;
         if (Math.hypot(mx - DECLINE_X, my - BUTTON_Y) <= BUTTON + 2) {
-            Calls.end();
+            Calls.decline();
         } else if (Math.hypot(mx - ACCEPT_X, my - BUTTON_Y) <= BUTTON + 2) {
             Calls.accept();
             if (Calls.video) open(phone); // the picture needs the screen; a voice call leaves it as it is

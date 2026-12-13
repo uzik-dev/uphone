@@ -1,6 +1,7 @@
 package dev.vlads.uphone.apps;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.vlads.uphone.ui.Style;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -40,12 +41,12 @@ public class CalculatorApp extends App {
 
     @Override
     public boolean dark() {
-        return true;
+        return !Style.android();
     }
 
     @Override
     public int background() {
-        return 0xFF000000;
+        return Style.android() ? Style.page() : 0xFF000000;
     }
 
     /** Where the pad's column starts on the open Duo: in the middle of the right half. */
@@ -69,7 +70,7 @@ public class CalculatorApp extends App {
         Draw.roundRect(g, 14, 40, width - 28, Phone.H - 56, 14, 0xFF1C1C1E);
         float y = Phone.H - 58;
         for (String[] done : history) {
-            Draw.right(g, Draw.fit(done[0], width - 56), width - 28, y, 0xFF8A8A8E);
+            Draw.right(g, Draw.fit(done[0], width - 56), width - 28, y, Ui.SECONDARY);
             Draw.right(g, "= " + done[1], width - 28, y + 13, 0xFFFFFFFF);
             y -= 40;
         }
@@ -79,7 +80,8 @@ public class CalculatorApp extends App {
         String shown = display.replace('.', ',');
         float scale = 4;
         while (scale > 1.5f && Draw.font().width(shown) * scale > Phone.W - 32) scale -= 0.5f;
-        Draw.text(g, shown, Phone.W - 18 - Draw.font().width(shown) * scale, TOP - 12 - 8 * scale, scale, 0xFFFFFFFF);
+        Draw.text(g, shown, Phone.W - 18 - Draw.font().width(shown) * scale, TOP - 12 - 8 * scale, scale,
+                Style.android() ? Style.text() : 0xFFFFFFFF);
 
         for (int row = 0; row < 5; row++) {
             for (int col = 0; col < 4; col++) {
@@ -90,7 +92,12 @@ public class CalculatorApp extends App {
                 boolean hover = wide ? Draw.inside(mx, my, cx - R, cy - R, CELL + 2 * R, 2 * R)
                         : Math.hypot(mx - cx, my - cy) <= R;
                 int bg, fg = 0xFFFFFFFF;
-                if (col == 3) {
+                if (Style.android()) {
+                    boolean active = key.equals(op) && fresh;
+                    int[] look = android(key, col == 3, row == 0, active);
+                    bg = look[0];
+                    fg = look[1];
+                } else if (col == 3) {
                     boolean active = key.equals(op) && fresh;
                     bg = active ? 0xFFFFFFFF : 0xFFFF9F0A;
                     if (active) fg = 0xFFFF9F0A;
@@ -100,7 +107,7 @@ public class CalculatorApp extends App {
                 } else {
                     bg = 0xFF333333;
                 }
-                if (hover) bg = Draw.mix(bg, 0xFFFFFFFF, 0.25f);
+                if (hover) bg = Draw.mix(bg, Style.android() ? 0xFF000000 : 0xFFFFFFFF, Style.android() ? 0.08f : 0.25f);
                 if (row == 0 && col == 0 && !display.equals("0")) key = "C";
                 if (wide) {
                     Draw.roundRect(g, cx - R, cy - R, CELL + 2 * R, 2 * R, R, bg);
@@ -111,6 +118,25 @@ public class CalculatorApp extends App {
                 }
             }
         }
+    }
+
+    /**
+     * A key's fill and ink on Android: a Goozle's are tints of the wallpaper's colour, a Samsuzh's white with
+     * green operations. The chosen operation is turned inside out.
+     */
+    private static int[] android(String key, boolean operation, boolean top, boolean chosen) {
+        boolean goozle = Style.look() == Style.Look.GOOZLE;
+        int strong = goozle ? Style.accent() : 0xFF2E9B4E;
+        if (key.equals("=")) return new int[]{strong, 0xFFFFFFFF};
+        if (operation) {
+            int soft = goozle ? Draw.mix(Style.accent(), 0xFFFFFFFF, 0.72f) : 0xFFFFFFFF;
+            return chosen ? new int[]{strong, 0xFFFFFFFF} : new int[]{soft, goozle ? 0xFF1D1B20 : strong};
+        }
+        if (top) {
+            return new int[]{goozle ? Draw.mix(Style.accent(), 0xFFFFFFFF, 0.6f) : 0xFFFFFFFF,
+                    goozle ? 0xFF1D1B20 : key.equals("AC") ? 0xFFE0552B : strong};
+        }
+        return new int[]{goozle ? Style.cardColor() : 0xFFFFFFFF, Style.text()};
     }
 
     private static float cx(int col) {

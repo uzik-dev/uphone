@@ -44,15 +44,39 @@ public final class Wallpapers {
         return builtin(cfg.wallpaper(lock));
     }
 
-    /** A removed picture: its texture goes, so a later file of the same name is read afresh. */
+    /** The picture for a 3D glass {@code aspect} times as wide as it is tall. */
+    static PhoneMesh.Picture picture(float aspect) {
+        Identifier own = aspect > 0.5f ? wide(false, aspect) : null;
+        if (own != null) return PhoneMesh.Picture.whole(own);
+        return PhoneMesh.Picture.cover(current(false), W, H, aspect);
+    }
+
+    /** How wide the texture cut for a screen of that shape is. */
+    static int wideWidth(float aspect) {
+        return Math.round(H * aspect);
+    }
+
+    /** The own picture cut to a wide screen's shape, not from the tall cut; null without one or while it loads. */
+    static Identifier wide(boolean lock, float aspect) {
+        String name = PhoneConfig.get().ownWallpaper(lock);
+        return name.isEmpty() ? null : load(Library.wallpapers().resolve(name), wideWidth(aspect));
+    }
+
+    /** A removed picture: its textures go, so a later file of the same name is read afresh. */
     public static void forget(String name) {
-        Identifier id = OWN.remove(name);
-        if (id != null) Minecraft.getInstance().getTextureManager().release(id);
+        for (String key : OWN.keySet().stream().filter(k -> k.equals(name) || k.startsWith(name + "|")).toList()) {
+            Identifier id = OWN.remove(key);
+            if (id != null) Minecraft.getInstance().getTextureManager().release(id);
+        }
     }
 
     /** The texture of the player's own picture, or null while it loads (or if it cannot be read). */
     public static Identifier own(Path file) {
-        String name = file.getFileName().toString();
+        return load(file, W);
+    }
+
+    private static Identifier load(Path file, int width) {
+        String name = width == W ? file.getFileName().toString() : file.getFileName() + "|" + width;
         if (OWN.containsKey(name)) return OWN.get(name);
         OWN.put(name, null);
         Util.ioPool().execute(() -> {
@@ -61,12 +85,12 @@ public final class Wallpapers {
                 BufferedImage source = ImageIO.read(file.toFile());
                 if (source == null) return;
                 // Fill the display: scale up to cover it and keep the middle.
-                float s = Math.max((float) W / source.getWidth(), (float) H / source.getHeight());
+                float s = Math.max((float) width / source.getWidth(), (float) H / source.getHeight());
                 int w = Math.round(source.getWidth() * s), h = Math.round(source.getHeight() * s);
-                BufferedImage cover = new BufferedImage(W, H, BufferedImage.TYPE_INT_RGB);
+                BufferedImage cover = new BufferedImage(width, H, BufferedImage.TYPE_INT_RGB);
                 Graphics2D g = cover.createGraphics();
                 g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                g.drawImage(source, (W - w) / 2, (H - h) / 2, w, h, null);
+                g.drawImage(source, (width - w) / 2, (H - h) / 2, w, h, null);
                 g.dispose();
                 NativeImage img = Frames.toNative(cover, H);
                 Minecraft.getInstance().execute(() -> {

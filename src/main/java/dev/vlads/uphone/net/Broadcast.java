@@ -6,6 +6,8 @@ import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.apps.MusicApp;
 import dev.vlads.uphone.audio.Adpcm;
+import dev.vlads.uphone.audio.Levels;
+import dev.vlads.uphone.audio.PhoneSound;
 import dev.vlads.uphone.audio.Mic;
 import dev.vlads.uphone.audio.Speaker;
 import net.minecraft.client.Minecraft;
@@ -25,7 +27,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Music from phones, heard by players nearby. While the own phone plays, the relay is told who is within 24 blocks: a
+ * Music from phones, heard by players nearby. While the own phone plays from its speaker, the relay is told who is within 24 blocks: a
  * game disc is only named, for their games to play it, and an own file goes out as sound. What others play comes from
  * where they stand and gets quieter with distance.
  */
@@ -86,8 +88,13 @@ public final class Broadcast {
         playing = what;
     }
 
+    static int now() {
+        return playing;
+    }
+
     /** A block of the own file as it is being played, 16 kHz mono. From the music thread. */
     public static void audio(short[] block) {
+        Radio.music(block);
         if (!listened) return;
         byte[] sound = Adpcm.encode(block, block.length, step);
         byte[] out = new byte[sound.length + 1];
@@ -110,7 +117,7 @@ public final class Broadcast {
             told = listened = false;
             return;
         }
-        int what = playing;
+        int what = PhoneConfig.get().headphones ? NOTHING : playing; // in headphones nobody else hears
         List<String> near = new ArrayList<>();
         if (what != NOTHING && mc.level != null && mc.player != null) {
             for (AbstractClientPlayer p : mc.level.players()) {
@@ -212,7 +219,7 @@ public final class Broadcast {
                 world = here;
             }
             long now = System.currentTimeMillis();
-            float records = mc.options.getFinalSoundSourceVolume(SoundSource.RECORDS);
+            float phone = Levels.phone();
             for (var all = SOURCES.values().iterator(); all.hasNext(); ) {
                 Source s = all.next();
                 s.silent = silent(s.nick);
@@ -222,7 +229,7 @@ public final class Broadcast {
                         s.speaker.close();
                         s.speaker = null;
                     } else {
-                        s.speaker.volume(gain(mc, s.nick) * records);
+                        s.speaker.volume(gain(mc, s.nick) * phone);
                     }
                 }
                 if (idle && (s.sound == null || !mc.getSoundManager().isActive(s.sound))) {
@@ -280,7 +287,7 @@ public final class Broadcast {
     }
 
     /** A game disc coming from another player's phone: it follows them, and the fading is done here. */
-    private static final class DiscSound extends AbstractTickableSoundInstance {
+    private static final class DiscSound extends AbstractTickableSoundInstance implements PhoneSound {
         private final Source from;
 
         DiscSound(SoundEvent event, Source from) {
@@ -305,7 +312,7 @@ public final class Broadcast {
                 y = at.getY();
                 z = at.getZ();
             }
-            volume = gain(mc, from.nick);
+            volume = gain(mc, from.nick) * Levels.phone();
         }
     }
 }

@@ -871,7 +871,7 @@ public class BattleApp extends GameApp {
             return;
         }
         scroll = Math.min(scroll, Math.max(0, list.size() * ROW - (Phone.H - 14 - LIST_Y)));
-        g.enableScissor(0, (int) LIST_Y, Phone.W, Phone.H - 14);
+        Draw.clip(g, 0, (int) LIST_Y, Phone.W, Phone.H - 14);
         String ask = tr("uphone.battle.invite");
         for (int i = 0; i < list.size(); i++) {
             float y = LIST_Y + i * ROW - scroll;
