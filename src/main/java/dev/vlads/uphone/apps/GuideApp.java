@@ -199,7 +199,7 @@ public final class GuideApp extends App {
         float y = TAB_Y + 6;
         if (tab == 0) {
             Mob m = MOBS.get(open);
-            y = Pocket.wrap(g, type(m).getDescription().getString(), 12, y, width, Ui.LABEL, true) + 6;
+            y = Pocket.wrap(g, type(m).getDescription().getString(), w / 2f, y, width, Ui.LABEL, true) + 6;
             y = Pocket.wrap(g, tr("uphone.guide.health", health(m)), 12, y, width, 0xFFFF3B30, false) + 6;
             y = Pocket.wrap(g, tr("uphone.guide.where"), 12, y, width, Ui.SECONDARY, false);
             y = Pocket.wrap(g, tr("uphone.guide.place." + m.where()), 12, y, width, Ui.LABEL, false) + 8;
@@ -215,7 +215,7 @@ public final class GuideApp extends App {
             if (open >= all.size()) return;
             Holder.Reference<Enchantment> ref = all.get(open);
             Enchantment e = ref.value();
-            y = Pocket.wrap(g, e.description().getString(), 12, y, width, Ui.LABEL, true) + 6;
+            y = Pocket.wrap(g, e.description().getString(), w / 2f, y, width, Ui.LABEL, true) + 6;
             y = Pocket.wrap(g, tr("uphone.guide.max_level", e.getMaxLevel()), 12, y, width, Ui.BLUE, false) + 6;
             String note = "uphone.guide.ench." + ref.key().identifier().getPath();
             if (net.minecraft.locale.Language.getInstance().has(note)) {
@@ -231,7 +231,7 @@ public final class GuideApp extends App {
         } else {
             Set set = SETS.get(open);
             g.item(item(set.item()), w / 2 - 8, Math.round(y));
-            y = Pocket.wrap(g, itemName(set.item()), 12, y + 22, width, Ui.LABEL, true) + 8;
+            y = Pocket.wrap(g, itemName(set.item()), w / 2f, y + 22, width, Ui.LABEL, true) + 8;
             List<Holder.Reference<Enchantment>> all = enchants();
             List<String> names = new ArrayList<>();
             for (String id : set.enchants()) {

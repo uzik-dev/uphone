@@ -120,6 +120,8 @@ public final class PhoneConfig {
     /** Percent: voices in calls, own music, ringtone and notifications, other players' music; the microphone's gain. */
     public int phoneVolume = 100, callVolume = 100, musicVolume = 100, ringVolume = 100, othersVolume = 70, micGain = 100, webVolume = 100;
     public java.util.Map<String, Integer> best = new java.util.HashMap<>(); // the games' records, by app id
+    /** Emeralds picked up in Mine Rush, to pay for going on after a crash. Worth nothing anywhere else. */
+    public int runnerEmeralds;
     /** Sound devices by the name Java gives them; empty is the system's own. */
     public String micDevice = "", speakerDevice = "";
     /** Whether music other players play from their phones is heard. */
@@ -175,6 +177,11 @@ public final class PhoneConfig {
     public dev.vlads.uphone.ui.Waypoint.Target waypoint;
     /** Address of the UPhone relay. Empty means messages are off. */
     public String server = DEFAULT_SERVER;
+    /**
+     * The key of a cashier for ore, as the seller gave it, and the relay it was entered for: it goes to no other.
+     * See {@code net.Cashier}.
+     */
+    public String shopKey = "", shopKeyServer = "";
     /** This phone's secret: the relay ties the nick to it on first login. Never shown or sent anywhere else. */
     private String token;
 
@@ -222,6 +229,8 @@ public final class PhoneConfig {
                     if (c.server == null || c.server.isBlank()) c.server = DEFAULT_SERVER;
                     if (c.stickers == null) c.stickers = new java.util.ArrayList<>();
                     if (c.pairNick == null) c.pairNick = "";
+                    if (c.shopKey == null) c.shopKey = "";
+                    if (c.shopKeyServer == null) c.shopKeyServer = "";
                     if (c.hiddenStashes == null) c.hiddenStashes = new java.util.HashSet<>();
                     if (c.shareWith == null) c.shareWith = new java.util.ArrayList<>();
                     if (c.installed == null) c.installed = new java.util.HashSet<>();
@@ -274,8 +283,9 @@ public final class PhoneConfig {
     }
 
     public String token() {
+        // A key that is there is kept, however long: the relay knows the nick by it. A new one is 256 bits.
         if (token == null || token.length() < 32) {
-            byte[] bytes = new byte[24];
+            byte[] bytes = new byte[32];
             new java.security.SecureRandom().nextBytes(bytes);
             token = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
             save();

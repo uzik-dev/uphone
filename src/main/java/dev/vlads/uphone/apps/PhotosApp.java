@@ -20,6 +20,9 @@ import net.minecraft.resources.Identifier;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.Set;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -80,6 +83,9 @@ public class PhotosApp extends App {
     private static final float GRID_Y = 80, GAP = 2;
     private static final float BUTTON_Y = Phone.H - 52, BUTTON_H = 24;
     private float scroll;
+    /** Picking several in the grid to delete them together; kept by file, the list is read anew now and then. */
+    private boolean selecting;
+    private final Set<Path> marked = new HashSet<>();
     private volatile Gallery.Photo open;
     private VideoPlayer player;
     private boolean wallpaperSet;
@@ -151,9 +157,13 @@ public class PhotosApp extends App {
         }
     }
 
-    private void close() {
-        if (editor != null) editor.unfocus();
+    private void closeEditor() {
+        if (editor != null) editor.close();
         editor = null;
+    }
+
+    private void close() {
+        closeEditor();
         tagging = false;
         sheet = null;
         if (player != null) player.close();
@@ -180,7 +190,14 @@ public class PhotosApp extends App {
     @Override
     public void hidden() {
         close();
+        stopSelecting();
         scroll = 0;
+    }
+
+    private void stopSelecting() {
+        selecting = false;
+        marked.clear();
+        askedAt = 0;
     }
 
     @Override
@@ -204,7 +221,7 @@ public class PhotosApp extends App {
 
     private float maxScroll() {
         float rows = (float) Math.ceil(shown().size() / (float) cols());
-        return Math.max(0, GRID_Y + rows * (cell() + GAP) - Phone.H + 10);
+        return Math.max(0, GRID_Y + rows * (cell() + GAP) - Phone.H + (selecting ? 62 : 10));
     }
 
     @Override
@@ -217,9 +234,11 @@ public class PhotosApp extends App {
         Ui.largeTitle(g, title(), Ui.LABEL);
         Draw.text(g, tr(onlyVideos ? "uphone.videos.count" : "uphone.photos.count", photos.size()), 16, GRID_Y - 13, Ui.SECONDARY);
         if (photos.isEmpty()) {
+            selecting = false;
             Draw.centered(g, Draw.fit(tr(onlyVideos ? "uphone.videos.empty" : "uphone.photos.empty"), Phone.W - 16), Phone.W / 2f, 200, Ui.SECONDARY);
             return;
         }
+        Draw.right(g, tr(selecting ? "uphone.photos.cancel" : "uphone.photos.select"), Phone.W - 16, GRID_Y - 13, Ui.BLUE);
         float c = cell();
         int cols = cols();
         scroll = Math.min(scroll, maxScroll()); // the grid is shorter after the Duo opens
@@ -240,8 +259,63 @@ public class PhotosApp extends App {
                 Draw.roundRect(g, x + 3, y + c - 14, 22, 11, 5, 0xAA000000);
                 play(g, x + 14, y + c - 8.5f, 3, 0xFFFFFFFF);
             }
+            if (selecting && marked.contains(p.file)) {
+                Draw.rect(g, x, y, c, c, 0x55FFFFFF);
+                Draw.circle(g, x + c - 9, y + c - 9, 7, 0xFFFFFFFF);
+                Draw.circle(g, x + c - 9, y + c - 9, 6, Ui.BLUE);
+                Draw.centered(g, "✔", x + c - 9, y + c - 13, 0xFFFFFFFF);
+            }
         }
         g.disableScissor();
+        if (selecting) {
+            marked.removeIf(f -> photos.stream().noneMatch(p -> p.file.equals(f))); // deleted elsewhere meanwhile
+            Draw.rect(g, 0, BUTTON_Y - 8, Phone.W, Phone.H - BUTTON_Y + 8, 0xF0FFFFFF);
+            button(g, 0, tr("uphone.photos.all"), 0xFFFFFFFF, mx, my);
+            float x = buttonX(1), w = buttonW() * 2 + 8;
+            Draw.roundRect(g, x, BUTTON_Y, w, BUTTON_H, 12, Draw.inside(mx, my, x, BUTTON_Y, w, BUTTON_H) ? 0xFF48484A : 0xFF2C2C2E);
+            Draw.centered(g, Draw.fit(tr(asking() ? "uphone.photos.delete_n_sure" : "uphone.photos.delete_n", marked.size()), w - 6),
+                    x + w / 2, BUTTON_Y + 8, marked.isEmpty() ? Ui.SECONDARY : 0xFFFF453A);
+        }
+    }
+
+    /** A tap on the grid while picking several. */
+    private boolean clickSelecting(double mx, double my) {
+        if (my >= BUTTON_Y - 8) {
+            if (my >= BUTTON_Y && my < BUTTON_Y + BUTTON_H) {
+                if (mx < buttonX(1)) {
+                    if (marked.size() == shown().size()) marked.clear();
+                    else shown().forEach(p -> marked.add(p.file));
+                    askedAt = 0;
+                } else if (!marked.isEmpty()) {
+                    if (asking()) {
+                        List<Gallery.Photo> gone = shown().stream().filter(p -> marked.contains(p.file)).toList();
+                        gone.forEach(p -> PhotoTags.forget(p.file));
+                        Gallery.delete(gone);
+                        stopSelecting();
+                    } else {
+                        askedAt = System.currentTimeMillis();
+                    }
+                }
+                phone.click();
+            }
+            return true;
+        }
+        Gallery.Photo p = at(mx, my);
+        if (p == null) return false;
+        if (!marked.remove(p.file)) marked.add(p.file);
+        askedAt = 0; // the second tap confirms what was counted, nothing else
+        phone.click();
+        return true;
+    }
+
+    /** The picture of the grid at a place, or null. */
+    private Gallery.Photo at(double mx, double my) {
+        if (my < GRID_Y) return null;
+        float c = cell();
+        int col = (int) (mx / (c + GAP)), row = (int) ((my - GRID_Y + scroll) / (c + GAP));
+        int i = row * cols() + col;
+        List<Gallery.Photo> photos = shown();
+        return col < cols() && i >= 0 && i < photos.size() ? photos.get(i) : null;
     }
 
     /** A "play" triangle made of rows. */
@@ -561,17 +635,18 @@ public class PhotosApp extends App {
             phone.click();
             return true;
         }
-        if (my < GRID_Y) return false;
-        float c = cell();
-        int col = (int) (mx / (c + GAP)), row = (int) ((my - GRID_Y + scroll) / (c + GAP));
-        int i = row * cols() + col;
-        List<Gallery.Photo> photos = shown();
-        if (col < cols() && i >= 0 && i < photos.size()) {
-            show(photos.get(i));
+        if (my >= GRID_Y - 18 && my < GRID_Y && mx > Phone.W - 70 && !shown().isEmpty()) {
+            if (selecting) stopSelecting();
+            else selecting = true;
             phone.click();
             return true;
         }
-        return false;
+        if (selecting) return clickSelecting(mx, my);
+        Gallery.Photo p = at(mx, my);
+        if (p == null) return false;
+        show(p);
+        phone.click();
+        return true;
     }
 
     private void setWallpaper(boolean lock, boolean home) {
@@ -589,13 +664,16 @@ public class PhotosApp extends App {
 
     @Override
     public boolean back() {
+        if (open == null && selecting) {
+            stopSelecting();
+            return true;
+        }
         if (open == null) return false;
         if (sheet != null || tagging) {
             sheet = null;
             tagging = false;
         } else if (editor != null) {
-            editor.unfocus();
-            editor = null;
+            closeEditor();
         } else if (dropping) dropping = false;
         else close();
         return true;
@@ -620,7 +698,8 @@ public class PhotosApp extends App {
             dropScroll = Math.max(0, Math.min(max, dropScroll - (float) amount * 20));
             return true;
         }
-        if (open != null) return player == null && editor == null && zoom.wheel(mx, my, amount);
+        if (editor != null) return editor.wheel(amount);
+        if (open != null) return player == null && zoom.wheel(mx, my, amount);
         scroll = Math.max(0, Math.min(maxScroll(), scroll - (float) amount * 30));
         return true;
     }

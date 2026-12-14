@@ -39,7 +39,9 @@ public enum PhoneModel {
     /** A book that opens: short and wide when shut, with a screen on the cover; one wide screen inside. */
     DUO("UPhone Duo", 8, 8, 8, 24, 20, Cutout.CORNER),
     /** A clamshell: folds across the middle, a small screen on the lid. */
-    FLIP("Samsuzh Flip", 6, 7, 7, 20, 16, Cutout.PUNCH);
+    FLIP("Samsuzh Flip", 6, 7, 7, 20, 16, Cutout.PUNCH),
+    /** A block of a phone: square corners, a frame and a bare back of big pixels, square lenses. */
+    CRAFT("UPhone Craft", 8, 12, 12, 3, 1, Cutout.NONE);
 
     public enum Cutout {ISLAND, PUNCH, CORNER, NONE}
 
@@ -137,6 +139,17 @@ public enum PhoneModel {
         Draw.roundRect(g, 0, 0, bw, bh, frameR, Draw.mix(color, 0xFFFFFFFF, 0.18f));
         Draw.roundRect(g, 0.8f, 0.8f, bw - 1.6f, bh - 1.6f, frameR - 0.8f, color);
         Draw.roundRect(g, 2.2f, 2.2f, bw - 4.4f, bh - 4.4f, frameR - 2.2f, Phone.GLASS);
+        if (this == CRAFT) {
+            // The frame is one row of the back's pixels all round, four blits in place of hundreds of squares.
+            Identifier skin = pixels(color);
+            int tw = pixelsW(), th = pixelsH();
+            Draw.region(g, skin, 0, 0, bw, PIXEL, 0, 0, tw, 1, tw, th, -1);
+            Draw.region(g, skin, 0, bh - PIXEL, bw, PIXEL, 0, th - 1, tw, 1, tw, th, -1);
+            Draw.region(g, skin, 0, PIXEL, PIXEL, bh - 2 * PIXEL, 0, 1, 1, th - 2, tw, th, -1);
+            Draw.region(g, skin, bw - PIXEL, PIXEL, PIXEL, bh - 2 * PIXEL, tw - 1, 1, 1, th - 2, tw, th, -1);
+            Draw.rect(g, bw / 2f - 16, 6.5f, 32, 3, 0xFF2A2A2E);
+            Draw.rect(g, bw / 2f + 22, 5.5f, 5, 5, 0xFF1E2A3A);
+        }
         if (this == RETRO) {
             // Earpiece, front camera, home button.
             Draw.roundRect(g, bw / 2f - 18, top / 2f - 2, 36, 4, 2, 0xFF2A2A2E);
@@ -181,25 +194,94 @@ public enum PhoneModel {
         Draw.roundRect(g, 1.5f, 1.5f, bw - 3, bh - 3, frameR - 1.5f, color);
         if (e > 0) {
             shell(g, style, bw);
+        } else if (this == CRAFT) {
+            Draw.region(g, pixels(color), 0, 0, bw, bh, 0, 0, pixelsW(), pixelsH(), pixelsW(), pixelsH(), -1);
         } else { // the bare back has our mark in the middle
             Draw.circle(g, bw / 2f, bh / 2f, 16, Draw.mix(color, 0xFFFFFFFF, 0.3f));
             Draw.circle(g, bw / 2f, bh / 2f, 13, color);
             Draw.circle(g, bw / 2f, bh / 2f, 5, Draw.mix(color, 0xFFFFFFFF, 0.3f));
         }
-        for (int sticker : style.stickers()) sticker(g, sticker, style.owner(), bw, bh);
         camera(g, color, cover);
+        // Over the camera block, but trimmed so that the lenses stay clear.
+        for (int sticker : style.stickers()) sticker(g, sticker, style.owner(), cover != PhoneStyle.Case.NONE);
     }
 
-    /** A sticker on a back drawn at (0, 0). */
-    public static void sticker(GuiGraphicsExtractor g, int sticker, String owner, int bw, int bh) {
-        Identifier picture = Stickers.texture(Stickers.picture(sticker), owner);
+    /** A sticker on this make's back drawn at (0, 0). */
+    public void sticker(GuiGraphicsExtractor g, int sticker, String owner, boolean cased) {
+        Identifier picture = StickerCut.texture(this, sticker, owner, cased, StickerCut.Layer.BACK);
         if (picture == null) return;
-        float size = bw * Stickers.SIZE;
+        float size = bodyW() * Stickers.width(sticker);
         g.pose().pushMatrix();
-        g.pose().translate(Stickers.x(sticker) * bw, Stickers.y(sticker) * bh);
+        g.pose().translate(Stickers.x(sticker) * bodyW(), Stickers.y(sticker) * bodyH());
         g.pose().rotate(Stickers.angle(sticker));
-        Draw.image(g, smooth(picture), -size / 2, -size / 2, size, size, Stickers.PIXELS, Stickers.PIXELS);
+        Draw.image(g, picture, -size / 2, -size / 2, size, size, Stickers.PIXELS, Stickers.PIXELS);
         g.pose().popMatrix();
+    }
+
+    /** Lenses and the flash as seen from behind, each x, y, radius: stickers stop short of them. */
+    float[][] optics() {
+        return switch (this) {
+            case UPHONE -> new float[][]{{34, 35, 20}, {34, 81, 20}, {79, 58, 20}, {82, 25, 6}};
+            case NOVA -> new float[][]{{36, 36, 19}, {36, 82, 19}, {36, 128, 19}, {72, 36, 6}};
+            case SLATE -> new float[][]{{40, 80, 14}, {82, 80, 14}, {bodyW() / 2f + 50, 80, 6}};
+            case RETRO -> new float[][]{{36, 36, 18}, {70, 36, 6}};
+            case UPHONE18 -> new float[][]{{34, 33, 19}, {34, 74, 19}, {74, 53, 19}, {bodyW() - 30, 30, 6}};
+            case DUO -> new float[][]{{48, 48, 23}, {104, 48, 23}, {145, 48, 6}};
+            case FLIP -> new float[][]{{bodyW() - 44, 44, 17}, {bodyW() - 44, 86, 17}};
+            case CRAFT -> new float[][]{{36, 36, 23}, {36, 84, 23}, {80, 36, 9}};
+        };
+    }
+
+    /** A pixel of the Craft's skin is this many units across. */
+    private static final int PIXEL = 4;
+    private static final Map<Integer, Identifier> SKINS = new HashMap<>();
+
+    int pixelsW() {
+        return (bodyW() + PIXEL - 1) / PIXEL;
+    }
+
+    int pixelsH() {
+        return (bodyH() + PIXEL - 1) / PIXEL;
+    }
+
+    /** The Craft's blocky skin in a colour, with a U of lighter pixels in the middle; made once per colour. */
+    Identifier pixels(int color) {
+        return SKINS.computeIfAbsent(color, c -> {
+            int w = pixelsW(), h = pixelsH();
+            NativeImage img = new NativeImage(w, h, false);
+            float[] shades = {-0.2f, -0.09f, 0, 0, 0.09f};
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    // The same scatter every time, and coarser than the pixels: patches of two make it read as a block.
+                    int hash = (x / 2 * 73856093) ^ (y / 2 * 19349663) ^ (x * 83492791 + y * 2654435);
+                    float shade = shades[Math.floorMod(hash >> 4, shades.length)];
+                    int dx = x - w / 2 + 4, dy = y - h / 2 + 5;
+                    boolean mark = dx >= 0 && dx < 8 && dy >= 0 && dy < 10 && (dx < 2 || dx >= 6 || dy >= 8);
+                    if (mark) shade = 0.45f;
+                    img.setPixel(x, y, Draw.mix(c, shade < 0 ? 0xFF000000 : 0xFFFFFFFF, Math.abs(shade)) | 0xFF000000);
+                }
+            }
+            Identifier id = UPhone.id("craft/" + Integer.toHexString(c));
+            Minecraft.getInstance().getTextureManager().register(id, new DynamicTexture(() -> "UPhone Craft skin", img));
+            return id;
+        });
+    }
+
+    /** A screen on the back, which stickers leave free too: x0, y0, x1, y1, corner radius; null without one. */
+    float[] backGlass() {
+        return this == FLIP ? new float[]{14, 14, bodyW() - 14, bodyH() / 2f - 12, 16} : null;
+    }
+
+    /** The raised camera block, like {@link #cameraArea}; null where the lenses stand alone. */
+    float[] plate() {
+        return switch (this) {
+            case UPHONE -> new float[]{10, 10, 106, 106, 26};
+            case UPHONE18 -> new float[]{8, 8, bodyW() - 8, 98, 26};
+            case SLATE -> new float[]{1, 52, bodyW() - 1, 108, 16};
+            case DUO -> new float[]{14, 16, 164, 80, 32};
+            case CRAFT -> new float[]{12, 12, 108, 108, 4};
+            case NOVA, RETRO, FLIP -> null;
+        };
     }
 
     /** The case round the flat phone: its picture, out to the very edge. */
@@ -242,6 +324,7 @@ public enum PhoneModel {
             case UPHONE18 -> new float[]{7, 7, bodyW() - 7, 99, 28};
             case DUO -> new float[]{12, 14, 166, 82, 34};
             case FLIP -> new float[]{11, 11, bodyW() - 11, bodyH() / 2f - 9, 18};
+            case CRAFT -> new float[]{9, 9, 111, 111, 6};
         };
     }
 
@@ -301,7 +384,28 @@ public enum PhoneModel {
                 lens(g, bodyW() - 44, 86, 17, color);
                 Draw.rect(g, 0, bodyH() / 2f - 1.5f, bodyW(), 3, Draw.mix(color, 0xFF000000, 0.35f));
             }
+            case CRAFT -> {
+                Draw.rect(g, 12, 12, 96, 96, Draw.mix(color, 0xFF000000, 0.35f));
+                Draw.rect(g, 12, 12, 96, 4, Draw.mix(color, 0xFFFFFFFF, 0.25f));
+                Draw.rect(g, 16, 16, 88, 88, Draw.mix(color, 0xFF000000, 0.18f));
+                blockLens(g, 36, 36, color);
+                blockLens(g, 36, 84, color);
+                Draw.rect(g, 74, 30, 12, 12, FLASH);
+                Draw.rect(g, 74, 30, 4, 4, 0xFFFFFFFF);
+            }
         }
+    }
+
+    /** A lens built of squares: a circle of radius 23 holds all of it, which is what stickers leave free. */
+    private static void blockLens(GuiGraphicsExtractor g, float x, float y, int color) {
+        int ring = Draw.mix(color, 0xFFFFFFFF, 0.35f);
+        Draw.rect(g, x - 12, y - 20, 24, 40, ring);
+        Draw.rect(g, x - 20, y - 12, 40, 24, ring);
+        Draw.rect(g, x - 16, y - 16, 32, 32, ring);
+        Draw.rect(g, x - 12, y - 12, 24, 24, LENS);
+        Draw.rect(g, x - 8, y - 8, 16, 16, 0xFF18233F);
+        Draw.rect(g, x - 8, y - 8, 4, 4, GLINT);
+        Draw.rect(g, x + 4, y + 4, 4, 4, 0xFFB8D0F0);
     }
 
     private static void lens(GuiGraphicsExtractor g, float x, float y, float r, int color) {
@@ -331,6 +435,9 @@ public enum PhoneModel {
 
     /** Forgets the cuts made of a picture that is going away (an own case picture, see net.Avatars), and their textures. */
     public static void forget(Identifier from) {
+        StickerCut.forget(from);
+        Identifier smooth = PICTURES.remove(from.toString());
+        if (smooth != null && !smooth.equals(from)) Minecraft.getInstance().getTextureManager().release(smooth);
         PICTURES.entrySet().removeIf(e -> {
             if (!e.getKey().startsWith(from + " ")) return false;
             if (!e.getValue().equals(from)) Minecraft.getInstance().getTextureManager().release(e.getValue());
@@ -413,12 +520,16 @@ public enum PhoneModel {
 
     private static Identifier register(NativeImage image, FilterMode filter) {
         Identifier id = UPhone.id("style/" + (named++));
+        register(id, image, filter);
+        return id;
+    }
+
+    static void register(Identifier id, NativeImage image, FilterMode filter) {
         Minecraft.getInstance().getTextureManager().register(id, new DynamicTexture(() -> "UPhone case or charm", image) {
             {
                 sampler = RenderSystem.getSamplerCache().getClampToEdge(filter);
             }
         });
-        return id;
     }
 
     /**
@@ -431,34 +542,33 @@ public enum PhoneModel {
         Dangle.Hang hang = Dangle.hang(this, style, false);
         float side = right ? 1 : -1;
         float x = right ? bodyW() + hang.off() - hang.inset() : hang.inset() - hang.off(), y = hang.y(), size = 100;
-        float px = x + side * hang.out(), under = y + 64; // where the chain ends
-        float angle = live ? Dangle.swing(hang, bodyH(), side, roll) : 0;
+        float[] points = live ? Dangle.swing(hang, bodyH(), side, roll) : Dangle.rest(hang, bodyH(), side);
+        float px = x + points[2 * Dangle.LINKS], under = y + points[2 * Dangle.LINKS + 1]; // where the chain ends
         boolean beating = style.beats();
         float beat = beating ? Dangle.beat() : 0;
         Matrix3x2fStack pose = g.pose();
-        pose.pushMatrix();
-        pose.translate(x, y);
-        pose.rotate(-angle);
-        pose.translate(-x, -y);
         // The loop on the phone's edge and the split ring through it.
         Draw.roundRect(g, x - 3, y - 5, 6, 10, 3, METAL_DARK);
         ring(g, x + side * 6, y + 2, 6.5f);
-        chain(g, x + side * 9, y + 7, px, under - 5);
-        float top = under + 2;
+        chain(g, x, y, points);
+        pose.pushMatrix();
+        pose.translate(px, under);
+        pose.rotate(-Dangle.lean(points));
+        float top = 2;
         pose.pushMatrix();
         if (beating) { // it swells from the ring it hangs on
-            pose.translate(px, top);
+            pose.translate(0, top);
             pose.scale(1 + 0.18f * beat);
-            pose.translate(-px, -top);
+            pose.translate(0, -top);
         }
-        drawPendant(g, charm, px + 2.5f, top + 3.5f, size, 0x40000000, style.owner()); // its shadow
+        drawPendant(g, charm, 2.5f, top + 3.5f, size, 0x40000000, style.owner()); // its shadow
         if (style.glows()) { // a soft light round it
             int light = charm == PhoneStyle.Charm.GLOW_SKULL ? 0x007CFF9B : 0x00FF6F9C;
-            for (int ring = 3; ring >= 1; ring--) Draw.circle(g, px, top + size * 0.4f, size * (0.18f + ring * 0.08f), light | 0x24000000);
+            for (int ring = 3; ring >= 1; ring--) Draw.circle(g, 0, top + size * 0.4f, size * (0.18f + ring * 0.08f), light | 0x24000000);
         }
-        drawPendant(g, charm, px, top, size, beating ? Draw.mix(0xFFB8B8B8, 0xFFFFFFFF, beat) : 0xFFFFFFFF, style.owner());
+        drawPendant(g, charm, 0, top, size, beating ? Draw.mix(0xFFB8B8B8, 0xFFFFFFFF, beat) : 0xFFFFFFFF, style.owner());
         pose.popMatrix();
-        ring(g, px, under - 1, 4.5f);
+        ring(g, 0, -1, 4.5f);
         pose.popMatrix();
     }
 
@@ -484,14 +594,17 @@ public enum PhoneModel {
         }
     }
 
-    /** Links one after the other from (x0, y0) to (x1, y1), sagging a little: open ones and ones seen edge on. */
-    private static void chain(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1) {
-        float bx = (x0 + x1) / 2 + (x1 - x0) * 0.18f, by = (y0 + y1) / 2 - (y1 - y0) * 0.12f;
-        int links = Math.max(2, Math.round((float) Math.hypot(x1 - x0, y1 - y0) / 7.5f));
+    /** Links one after the other along the chain's points from the ring at (x, y): open ones and ones seen edge on. */
+    private static void chain(GuiGraphicsExtractor g, float x, float y, float[] points) {
+        float length = 0;
+        for (int i = 0; i < Dangle.LINKS; i++) {
+            length += (float) Math.hypot(points[2 * i + 2] - points[2 * i], points[2 * i + 3] - points[2 * i + 1]);
+        }
+        int links = Math.max(2, Math.round(length / 7.5f));
         for (int i = 0; i < links; i++) {
-            float t = (i + 0.5f) / links, s = 1 - t;
-            float cx = s * s * x0 + 2 * s * t * bx + t * t * x1, cy = s * s * y0 + 2 * s * t * by + t * t * y1;
-            double angle = Math.atan2(2 * s * (by - y0) + 2 * t * (y1 - by), 2 * s * (bx - x0) + 2 * t * (x1 - bx));
+            float[] l = PhoneMesh.along(points, length * (i + 0.5f) / links);
+            float cx = x + l[0], cy = y + l[1];
+            double angle = Math.atan2(l[3], l[2]);
             if (i % 2 == 0) {
                 wire(g, cx, cy, angle, 0, -2.4f, 8, 1.5f, METAL_LIGHT);
                 wire(g, cx, cy, angle, 0, 2.4f, 8, 1.5f, METAL_DARK);

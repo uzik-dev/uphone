@@ -36,6 +36,8 @@ public final class Calls {
     /** Who is in the group call of each chat right now, as the relay tells it. */
     private static final Map<String, List<String>> ROOMS = new HashMap<>();
     public static boolean video;
+    /** The caller's name is borrowed: nobody of that name need be online for the call to go on. */
+    private static boolean unlisted;
     public static long since;
     /** What happened to the last call ("Bob declined"); shown on the call list for a few seconds. */
     public static String notice = "";
@@ -89,6 +91,7 @@ public final class Calls {
         room = "";
         peer = nick;
         video = withVideo;
+        unlisted = false;
         state = State.OUTGOING;
         since = System.currentTimeMillis();
         signal("invite");
@@ -187,7 +190,8 @@ public final class Calls {
      */
     public static void decline() {
         if (state != State.INCOMING) return;
-        if (room.isEmpty() && PhoneConfig.get().autoReply) {
+        // An answer to a borrowed name would go to whoever really has it.
+        if (room.isEmpty() && !unlisted && PhoneConfig.get().autoReply) {
             dev.vlads.uphone.apps.ChatSync.autoReply(peer, I18n.get("uphone.call.auto_reply"));
         }
         end();
@@ -206,6 +210,7 @@ public final class Calls {
         o.addProperty("to", peer);
         o.addProperty("op", op);
         o.addProperty("video", video);
+        if (op.equals("invite")) Dark.sign(o);
         Relay.send(o);
     }
 
@@ -233,6 +238,7 @@ public final class Calls {
         boolean vid = m.has("video") && m.get("video").getAsBoolean();
         switch (op) {
             case "invite" -> {
+                unlisted = m.has("unlisted");
                 if (state == State.OUTGOING && from.equalsIgnoreCase(peer)) {
                     signal("accept");
                     state = State.ACTIVE;
@@ -307,7 +313,7 @@ public final class Calls {
             finish(I18n.get("uphone.call.lost"));
             return;
         }
-        if (state == State.ACTIVE && room.isEmpty() && !Messenger.online(peer)) {
+        if (state == State.ACTIVE && room.isEmpty() && !unlisted && !Messenger.online(peer)) {
             finish(I18n.get("uphone.call.ended", peer));
             return;
         }

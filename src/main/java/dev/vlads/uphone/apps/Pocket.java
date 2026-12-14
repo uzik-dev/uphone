@@ -82,7 +82,7 @@ final class Pocket {
         List<String> out = new ArrayList<>();
         List<String> names = new ArrayList<>();
         for (PhoneConfig.Contact c : PhoneConfig.get().contacts) names.add(c.nick);
-        for (Messenger.Chat c : Messenger.chats()) if (!c.group()) names.add(c.title());
+        for (Messenger.Chat c : Messenger.chats()) if (c.direct()) names.add(c.title());
         for (String n : names) {
             if (nick(n) && !n.equalsIgnoreCase(me()) && !Messenger.blocked(n) && !has(out, n)) out.add(n);
         }
@@ -91,7 +91,7 @@ final class Pocket {
 
     /** The one-to-one chat with that player, or null while there is none. */
     static Messenger.Chat dm(String nick) {
-        for (Messenger.Chat c : Messenger.chats()) if (!c.group() && c.title().equalsIgnoreCase(nick)) return c;
+        for (Messenger.Chat c : Messenger.chats()) if (c.direct() && c.title().equalsIgnoreCase(nick)) return c;
         return null;
     }
 

@@ -728,6 +728,22 @@ public final class Phone {
         return new float[]{ox, oy, model.bodyW() * unit, model.bodyH() * unit};
     }
 
+    /**
+     * The display as shares of the window: x, y, width, height; what a shared screen is cut from. Null when it is not
+     * in plain sight: put away, turned, shut, or with something else of the game's over it (a chat, a menu, F3).
+     */
+    public float[] screenArea() {
+        Minecraft mc = Minecraft.getInstance();
+        var screen = mc.gui.screen();
+        if (rect() == null || screen != null && !(screen instanceof PhoneInputScreen) || mc.debugEntries.isOverlayVisible()
+                || sideways() || shut() || atEar() || out.value() < 0.999f) return null;
+        float gw = mc.getWindow().getGuiScaledWidth(), gh = mc.getWindow().getGuiScaledHeight();
+        // The open Duo's two halves are one screen, the second to the left of where the shut phone is.
+        float x = ox + (model.side - (wide() ? model.screenW() : 0)) * unit + (model == PhoneModel.DUO && !wide() ? inset() * unit : 0);
+        float w = (wide() ? 2 * model.screenW() : COL) * unit;
+        return new float[]{x / gw, (oy + model.top * unit) / gh, w / gw, H * unit / gh};
+    }
+
     /** The phone is held in the off hand, which is the right one for a left-handed player. */
     static boolean phoneInRightHand() {
         LocalPlayer p = Minecraft.getInstance().player;
@@ -779,7 +795,9 @@ public final class Phone {
         Dangle.Hang hang = Dangle.hang(model, PhoneStyle.own(), body3d);
         double[] at = fromRing(gx, gy, hang);
         if (at == null) return false;
-        float[] middle = Dangle.middle(hang, phoneInRightHand() ? 1 : -1);
+        float side = phoneInRightHand() ? 1 : -1;
+        float[] middle = Dangle.middle(PhoneStyle.own().charm() == PhoneStyle.Charm.NONE ? Dangle.rest(hang, model.bodyH(), side)
+                : Dangle.swing(hang, model.bodyH(), side, turn.value() * Mth.HALF_PI));
         if (Math.hypot(at[0] - middle[0], at[1] - middle[1]) > hang.radius() + 8) return false;
         dragCharm(gx, gy);
         return true;
@@ -788,7 +806,7 @@ public final class Phone {
     void dragCharm(double gx, double gy) {
         Dangle.Hang hang = Dangle.hang(model, PhoneStyle.own(), body3d);
         double[] at = fromRing(gx, gy, hang);
-        if (at != null) Dangle.grab(hang, model.bodyH(), phoneInRightHand() ? 1 : -1, turn.value() * Mth.HALF_PI, at[0], at[1]);
+        if (at != null) Dangle.grab(hang, phoneInRightHand() ? 1 : -1, at[0], at[1]);
     }
 
     // ---- drawing ----
@@ -1700,7 +1718,6 @@ public final class Phone {
     void mouseDown(double mx, double my) {
         sizeApps(app, wide());
         pulling = homePress = false;
-        Fx.lean((float) (mx - COL / 2f) / (model.screenW() / 2f), (float) (my - H / 2f) / (H / 2f));
         if (Battery.dead() || Fx.underWater()) return;
         if (shut()) {
             cover.press(mx, my);
@@ -1940,7 +1957,9 @@ public final class Phone {
         }
         App open = app();
         if (open != null) open.scroll(mx - appX(), my, amount);
-        else turnPage(-(int) Math.signum(amount));
+        else if (wide() || page >= 0 || firstPage() >= 0 || !Widgets.scroll(amount, model.screenW())) {
+            turnPage(-(int) Math.signum(amount));
+        }
     }
 
     /** True when the phone used the key (a focused text field, for example). */

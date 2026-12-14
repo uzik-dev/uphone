@@ -80,7 +80,7 @@ public final class Drop {
     }
 
     private static Messenger.Chat chatWith(String nick) {
-        for (Messenger.Chat c : Messenger.chats()) if (!c.group() && c.title().equalsIgnoreCase(nick)) return c;
+        for (Messenger.Chat c : Messenger.chats()) if (c.direct() && c.title().equalsIgnoreCase(nick)) return c;
         return null;
     }
 

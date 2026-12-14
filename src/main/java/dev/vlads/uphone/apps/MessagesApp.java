@@ -8,6 +8,7 @@ import dev.vlads.uphone.audio.Voice;
 import dev.vlads.uphone.net.Attachments;
 import dev.vlads.uphone.net.Calls;
 import dev.vlads.uphone.PhoneConfig;
+import dev.vlads.uphone.net.Avatars;
 import dev.vlads.uphone.net.Messenger;
 import dev.vlads.uphone.net.Messenger.Chat;
 import dev.vlads.uphone.net.Messenger.Media;
@@ -24,6 +25,10 @@ import dev.vlads.uphone.ui.Waypoint;
 import dev.vlads.uphone.video.Frames;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ConfirmLinkScreen;
+import net.minecraft.network.chat.ClickEvent;
+import java.net.URI;
+import java.net.URISyntaxException;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
@@ -43,6 +48,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -86,6 +92,8 @@ public class MessagesApp extends App {
     private final Set<String> picked = new LinkedHashSet<>();
     private boolean emojiOpen;
     private float pickScroll;
+    /** The picker was opened for the group's picture, not to send one; the group's name is being typed anew. */
+    private boolean pickingGroup, renamingGroup;
     private Media viewed; // the photo of the PHOTO page
     private final Zoom zoom = new Zoom();
     /** The messages on screen, as drawn last, to be tapped or held. */
@@ -148,6 +156,7 @@ public class MessagesApp extends App {
         to.focus(false);
         groupName.focus(false);
         search.focus(false);
+        renamingGroup = false;
         // Esc, another screen, the phone put away or another chat opened: the microphone stops, nothing is sent.
         Voice.cancel();
     }
@@ -201,6 +210,7 @@ public class MessagesApp extends App {
 
     private void showChat(Chat c) {
         unfocus();
+        pickingGroup = false;
         chat = c;
         if (!c.id.equals(draftFor) || editing != null) input.set("");
         editing = null;
@@ -232,6 +242,11 @@ public class MessagesApp extends App {
         }
         unfocus();
         if (page == Page.ADD) {
+            page = Page.INFO;
+            return true;
+        }
+        if (page == Page.PICK && pickingGroup) {
+            pickingGroup = false;
             page = Page.INFO;
             return true;
         }
@@ -361,7 +376,7 @@ public class MessagesApp extends App {
             if (current || hover) Draw.rect(g, 0, y, Phone.W, ROW, bg);
             boolean blocked = Messenger.blocked(c);
             if (c.unread > 0 && !blocked) Draw.circle(g, 7, y + ROW / 2, 3, Ui.BLUE);
-            if (c.group()) Avatar.group(g, 14, y + 7, 34);
+            if (c.group()) Avatar.group(g, c.id, 14, y + 7, 34, 0xFFFFFFFF);
             else Avatar.player(g, c.title(), 14, y + 7, 34, bg);
             String time = c.last == null ? "" : shortTime(c.last.ts);
             Draw.right(g, time, Phone.W - 12, y + 9, Ui.SECONDARY);
@@ -430,7 +445,7 @@ public class MessagesApp extends App {
                 .item(tr(pinned ? "uphone.msg.unpin" : "uphone.msg.pin"), () -> toggleIn(d.pinned, c.id))
                 .item(tr(archived ? "uphone.msg.unarchive" : "uphone.msg.archive_it"), () -> toggleIn(d.archived, c.id))
                 .item(tr(muted ? "uphone.msg.unmute" : "uphone.msg.mute"),
-                        () -> Messenger.mute(c.group() ? c.id : c.title(), !muted));
+                        () -> Messenger.mute(c.about(), !muted));
         if (c.unread > 0) s.item(tr("uphone.msg.mark_read"), () -> Messenger.markRead(c));
         sheet = s;
     }
@@ -489,8 +504,70 @@ public class MessagesApp extends App {
         return PhoneConfig.get().textScale / 100f;
     }
 
-    /** The words of a message with the emoji pictures, and in a group the @names of its members in bold. */
+    private static final Pattern LINK = Pattern.compile("(?i)\\b(?:https?://|www\\.)[^\\s<>\"«»]+");
+
+    /** A found link without the punctuation that belongs to the sentence around it. */
+    private static String bare(String link) {
+        int end = link.length();
+        while (end > 0) {
+            char c = link.charAt(end - 1);
+            boolean bracket = c == ')' && link.indexOf('(') < 0 || c == ']' && link.indexOf('[') < 0;
+            if (!bracket && ".,;:!?'".indexOf(c) < 0) break;
+            end--;
+        }
+        return link.substring(0, end);
+    }
+
+    /** A web address the game will offer to open, or null. */
+    private static URI address(String link) {
+        try {
+            URI uri = new URI(link.regionMatches(true, 0, "www.", 0, 4) ? "https://" + link : link);
+            return uri.getHost() == null && uri.getAuthority() == null ? null : uri;
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
+    /** The words of a message with its links underlined, to be tapped. */
     private Component styled(String text) {
+        Matcher m = LINK.matcher(text);
+        MutableComponent out = Component.empty();
+        int from = 0;
+        while (m.find()) {
+            String link = bare(m.group());
+            URI uri = address(link);
+            if (uri == null) continue;
+            out.append(named(text.substring(from, m.start())));
+            out.append(Component.literal(link).setStyle(net.minecraft.network.chat.Style.EMPTY
+                    .withUnderlined(true).withClickEvent(new ClickEvent.OpenUrl(uri))));
+            from = m.start() + link.length();
+        }
+        if (from == 0) return named(text);
+        return out.append(named(text.substring(from)));
+    }
+
+    /** The address under a tap on a bubble's words, or null. */
+    private static URI linkAt(Hit h, double mx, double my) {
+        float s = textScale();
+        int line = (int) Math.floor((my - h.top - 5) / (10 * s));
+        if (line < 0 || line >= h.row.lines.size()) return null;
+        float at = (float) ((mx - h.x - 7) / s);
+        float[] x = {0};
+        URI[] found = {null};
+        h.row.lines.get(line).accept((i, style, cp) -> {
+            float w = Draw.font().getSplitter().stringWidth(FormattedCharSequence.codepoint(cp, style));
+            if (at >= x[0] && at < x[0] + w && style.getClickEvent() instanceof ClickEvent.OpenUrl open) {
+                found[0] = open.uri();
+                return false;
+            }
+            x[0] += w;
+            return x[0] <= at;
+        });
+        return found[0];
+    }
+
+    /** The words of a message with the emoji pictures, and in a group the @names of its members in bold. */
+    private Component named(String text) {
         if (!chat.group() || text.indexOf('@') < 0) return Emoji.styled(text);
         MutableComponent out = Component.empty();
         Matcher m = MENTION.matcher(text);
@@ -524,6 +601,34 @@ public class MessagesApp extends App {
         return out.isEmpty() ? null : out.toString();
     }
 
+    /** Words broken into lines, or the place they name instead. Splitting text is the dear part of laying a chat out. */
+    private record Laid(List<FormattedCharSequence> lines, float widest, Waypoint.Target point) {
+    }
+
+    /** What the lines depend on. */
+    private record Said(String text, int width, boolean deleted, List<String> members) {
+    }
+
+    private final Map<Said, Laid> laid = new LinkedHashMap<>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Said, Laid> eldest) {
+            return size() > 600;
+        }
+    };
+
+    private Laid laid(String text, int textW, boolean deleted) {
+        // Members matter for the bold @names; a copy, so that the key does not change under the map.
+        Said said = new Said(text, textW, deleted, chat.group() ? List.copyOf(chat.members) : List.of());
+        Laid done = laid.get(said);
+        if (done != null) return done;
+        Waypoint.Target point = deleted ? null : Waypoint.parse(text);
+        List<FormattedCharSequence> lines = point != null ? List.of()
+                : Draw.font().split(deleted ? Component.literal(text).withStyle(ChatFormatting.ITALIC) : styled(text), textW);
+        done = new Laid(lines, widest(lines), point);
+        laid.put(said, done);
+        return done;
+    }
+
     private List<Row> layoutChat() {
         List<Row> rows = new ArrayList<>();
         List<Msg> msgs = new ArrayList<>(chat.msgs);
@@ -541,15 +646,15 @@ public class MessagesApp extends App {
             boolean deleted = ChatSync.deleted(chat, m);
             Media media = deleted ? null : m.media;
             String text = deleted ? tr("uphone.msg.deleted") : ChatSync.text(chat, m);
-            Waypoint.Target point = media == null && !deleted ? Waypoint.parse(text) : null;
-            List<FormattedCharSequence> lines = List.of();
+            Laid said = media == null ? laid(text, textW, deleted) : null;
+            Waypoint.Target point = said != null ? said.point() : null;
+            List<FormattedCharSequence> lines = said != null ? said.lines() : List.of();
             float w, bubble;
             if (point != null) {
                 w = CARD_W;
                 bubble = CARD_H;
             } else if (media == null) {
-                lines = Draw.font().split(deleted ? Component.literal(text).withStyle(ChatFormatting.ITALIC) : styled(text), textW);
-                w = widest(lines) * s + 14;
+                w = said.widest() * s + 14;
                 bubble = lines.size() * 10 * s + 8;
             } else if (media.kind().equals("voice")) {
                 w = VOICE_W;
@@ -572,9 +677,10 @@ public class MessagesApp extends App {
             rows.add(new Row(m, null, lines, w, bubble, total, mine, showName, sep, tail, reactions, note, deleted, named, point));
         }
         for (ChatStore.Waiting q : ChatStore.waiting(chat.id)) {
-            Waypoint.Target point = Waypoint.parse(q.text);
-            List<FormattedCharSequence> lines = point != null ? List.of() : Draw.font().split(styled(q.text), textW);
-            float w = point != null ? CARD_W : widest(lines) * s + 14;
+            Laid said = laid(q.text, textW, false);
+            Waypoint.Target point = said.point();
+            List<FormattedCharSequence> lines = said.lines();
+            float w = point != null ? CARD_W : said.widest() * s + 14;
             float bubble = point != null ? CARD_H : lines.size() * 10 * s + 8;
             String note = q.when == 0 ? tr("uphone.msg.queued") : tr("uphone.msg.scheduled", hm(minutes(q.when)));
             rows.add(new Row(null, q, lines, w, bubble, bubble + 19, true, false, null, true, null, note, false, false, point));
@@ -700,7 +806,7 @@ public class MessagesApp extends App {
         Draw.rect(g, 0, HEAD_H - 0.5f, Phone.W, 0.5f, Ui.SEPARATOR);
         int otherUnread = Messenger.unreadTotal() - (Messenger.blocked(chat) ? 0 : chat.unread);
         Draw.text(g, "<" + (otherUnread > 0 ? " " + otherUnread : ""), 12, Phone.STATUS + 16, Ui.BLUE);
-        if (chat.group()) Avatar.group(g, Phone.W / 2f - 13, Phone.STATUS + 4, 26);
+        if (chat.group()) Avatar.group(g, chat.id, Phone.W / 2f - 13, Phone.STATUS + 4, 26, 0xFFF7F7F9);
         else Avatar.player(g, chat.title(), Phone.W / 2f - 13, Phone.STATUS + 4, 26, 0xFFF7F7F9);
         int calling = chat.group() ? Calls.inRoom(chat.id).size() : 0;
         boolean here = !chat.group() && Messenger.online(chat.title());
@@ -840,9 +946,13 @@ public class MessagesApp extends App {
             return;
         }
         if (!ChatSync.mayWrite(chat)) {
-            Draw.centered(g, Draw.fit(tr("uphone.msg.admin_writes"), Phone.W - 12), Phone.W / 2f, barY + 12, Ui.SECONDARY);
+            Draw.centered(g, Draw.fit(tr(chat.anon() ? "uphone.msg.no_reply" : "uphone.msg.admin_writes"), Phone.W - 12),
+                    Phone.W / 2f, barY + 12, Ui.SECONDARY);
             return;
         }
+        // Said in the box itself, so that nothing goes out under a borrowed name unnoticed.
+        input.placeholder = !dev.vlads.uphone.net.Dark.mask().isEmpty() && chat.direct()
+                ? tr("uphone.dark.as", dev.vlads.uphone.net.Dark.mask()) : tr("uphone.msg.placeholder");
         if (Voice.recording()) {
             Draw.circle(g, 18, fy + 11, 11, 0xFFD1D1D6);
             Draw.centered(g, "✕", 18.5f, fy + 7, Ui.LABEL);
@@ -889,7 +999,7 @@ public class MessagesApp extends App {
             return;
         }
         Draw.image(g, p.tex, x, y, w, h, p.w, p.h);
-        Draw.cornerMask(g, x, y, w, h, 9, 0xFFFFFFFF);
+        Draw.cornerMask(g, x, y, w, h, 9, Draw.paper(0xFFFFFFFF));
     }
 
     private void voiceBubble(GuiGraphicsExtractor g, Media media, float x, float y, float w, boolean mine) {
@@ -927,9 +1037,16 @@ public class MessagesApp extends App {
         infoScroll = Math.max(0, Math.min(infoScroll, infoHeight - (H - 16)));
         float o = -infoScroll;
         Draw.clip(g, 0, Phone.STATUS + 20, Phone.W, H - 12);
-        if (chat.group()) Avatar.group(g, Phone.W / 2f - 32, 52 + o, 64);
+        if (chat.group()) Avatar.group(g, chat.id, Phone.W / 2f - 32, 52 + o, 64, Ui.GROUP_BG);
         else Avatar.player(g, chat.title(), Phone.W / 2f - 32, 52 + o, 64, Ui.GROUP_BG);
-        Draw.centered(g, Draw.fit(chat.shown(), (Phone.W - 20) / 1.5f), Phone.W / 2f, 124 + o, 1.5f, Ui.LABEL);
+        if (renamingGroup) {
+            groupName.render(g, 20, 126 + o, Phone.W - 40, Ui.LABEL, 0xFFB0B0B5);
+        } else {
+            // A tap on a group's picture or name changes it: the pencils say so.
+            String shown = Draw.fit(chat.shown(), (Phone.W - (chat.group() ? 44 : 20)) / 1.5f);
+            Draw.centered(g, chat.group() ? shown + " ✎" : shown, Phone.W / 2f, 124 + o, 1.5f, Ui.LABEL);
+            if (chat.group()) Draw.text(g, "✎", Phone.W / 2f + 28, 106 + o, Ui.BLUE);
+        }
         Ui.group(g, 148 + o, 2, 32);
         Draw.text(g, tr("uphone.msg.mute"), 24, 160 + o, Ui.LABEL);
         Ui.toggle(g, Phone.W - 58, 154 + o, Messenger.muted(chat));
@@ -985,6 +1102,21 @@ public class MessagesApp extends App {
         g.disableScissor();
     }
 
+    private void groupPictureMenu() {
+        Chat group = chat;
+        Sheet menu = new Sheet(tr("uphone.msg.group_photo")).item(tr("uphone.msg.group_photo_pick"), () -> {
+            pickingGroup = true;
+            pointTab = false;
+            pickScroll = 0;
+            Gallery.refresh();
+            page = Page.PICK;
+        });
+        if (Avatars.GROUP.has(group.id)) {
+            menu.item(tr("uphone.msg.group_photo_remove"), 0xFFFF3B30, () -> Avatars.GROUP.setGroup(group.id, null));
+        }
+        sheet = menu;
+    }
+
     private void clickInfo(double mx, double my) {
         if (my < Phone.STATUS + 24) {
             back();
@@ -992,8 +1124,17 @@ public class MessagesApp extends App {
             return;
         }
         double at = my + infoScroll; // as the page lies, scrolled or not
-        String about = chat.group() ? chat.id : chat.title();
-        if (at >= 148 && at < 180) {
+        String about = chat.about();
+        if (renamingGroup && !(at >= 120 && at < 144)) unfocus(); // a tap elsewhere drops the new name
+        if (chat.group() && at >= 52 && at < 118 && Math.abs(mx - Phone.W / 2f) < 34) {
+            groupPictureMenu();
+        } else if (chat.group() && at >= 120 && at < 144) {
+            if (!renamingGroup) {
+                renamingGroup = true;
+                groupName.set(chat.name == null ? "" : chat.name);
+                groupName.focus(true);
+            }
+        } else if (at >= 148 && at < 180) {
             Messenger.mute(about, !Messenger.muted(chat));
         } else if (at >= 180 && at < 212) {
             Messenger.block(about, !Messenger.blocked(chat));
@@ -1169,7 +1310,7 @@ public class MessagesApp extends App {
     private void renderPick(GuiGraphicsExtractor g) {
         Draw.text(g, tr("uphone.msg.cancel"), 12, Phone.STATUS + 8, Ui.BLUE);
         String[] tabs = {tr("uphone.msg.tab_photo"), tr("uphone.msg.tab_point")};
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < 2 && !pickingGroup; i++) {
             float x = Phone.W / 2f - 62 + i * 64;
             boolean on = pointTab == (i == 1);
             Draw.roundRect(g, x, Phone.STATUS + 18, 60, 14, 7, on ? Ui.BLUE : Ui.TINT);
@@ -1255,14 +1396,14 @@ public class MessagesApp extends App {
         if (i < 0 || i >= list.size()) return;
         String text = Waypoint.message(list.get(i));
         if (PhoneConfig.get().airplane) ChatSync.later(chat.id, "", text, 0);
-        else if (!Messenger.send(chat, text)) return;
+        else if (!dev.vlads.uphone.net.Dark.write(chat, text)) return;
         page = Page.CHAT;
         chatScroll = 0;
         phone.click();
     }
 
     private void clickPick(double mx, double my) {
-        if (my >= Phone.STATUS + 18 && my < Phone.STATUS + 34 && mx >= Phone.W / 2f - 62 && mx < Phone.W / 2f + 62) {
+        if (!pickingGroup && my >= Phone.STATUS + 18 && my < Phone.STATUS + 34 && mx >= Phone.W / 2f - 62 && mx < Phone.W / 2f + 62) {
             pointTab = mx >= Phone.W / 2f;
             pickScroll = 0;
             phone.click();
@@ -1282,9 +1423,15 @@ public class MessagesApp extends App {
         int col = (int) ((mx - 4) / (pickW() + 4)), row = (int) ((my - PICK_Y + pickScroll) / (pickH() + 4));
         int i = row * cols + col;
         if (col < 0 || col >= cols || i < 0 || i >= list.size()) return;
-        sendPhoto(chat, list.get(i).file);
-        page = Page.CHAT;
-        chatScroll = 0;
+        if (pickingGroup) {
+            Avatars.GROUP.setGroup(chat.id, list.get(i).file);
+            pickingGroup = false;
+            page = Page.INFO;
+        } else {
+            sendPhoto(chat, list.get(i).file);
+            page = Page.CHAT;
+            chatScroll = 0;
+        }
         phone.click();
     }
 
@@ -1420,7 +1567,7 @@ public class MessagesApp extends App {
             list.sort((a, b) -> Boolean.compare(Messenger.online(b.getProfile().name()), Messenger.online(a.getProfile().name())));
             for (PlayerInfo p : list) out.add(p.getProfile().name());
         }
-        for (Chat c : Messenger.chats()) if (!c.group()) out.add(c.title());
+        for (Chat c : Messenger.chats()) if (c.direct()) out.add(c.title());
         out.removeIf(n -> n.equalsIgnoreCase(me));
         String filter = to.value().toLowerCase();
         List<String> res = new ArrayList<>();
@@ -1568,7 +1715,7 @@ public class MessagesApp extends App {
         float barY = H - INPUT_H;
         if (my >= barY) {
             if (Messenger.blocked(chat)) {
-                Messenger.block(chat.group() ? chat.id : chat.title(), false);
+                Messenger.block(chat.about(), false);
                 phone.click();
             } else if (!ChatSync.mayWrite(chat)) {
                 return;
@@ -1623,7 +1770,7 @@ public class MessagesApp extends App {
         }
         for (Hit h : hits) {
             if (my >= chatBottom() || !Draw.inside(mx, my, h.x, h.y, h.w, h.h)) continue;
-            onTap = () -> tapBubble(h, my);
+            onTap = () -> tapBubble(h, mx, my);
             onHold = () -> bubbleMenu(h.row);
             heldFor = 0;
             return;
@@ -1631,10 +1778,15 @@ public class MessagesApp extends App {
         input.focus(false);
     }
 
-    private void tapBubble(Hit h, double my) {
+    private void tapBubble(Hit h, double mx, double my) {
         Media media = h.row.media();
         Waypoint.Target point = h.row.point;
-        if (media != null && media.kind().equals("photo")) {
+        URI link = media == null && point == null ? linkAt(h, mx, my) : null;
+        if (link != null) {
+            unfocus();
+            // Another player wrote it: the game's own question, with its warning about strangers' links.
+            ConfirmLinkScreen.confirmLinkNow(Minecraft.getInstance().gui.screen(), link, false);
+        } else if (media != null && media.kind().equals("photo")) {
             unfocus();
             viewed = media;
             zoom.reset();
@@ -1695,10 +1847,12 @@ public class MessagesApp extends App {
             if (!text.equals(ChatSync.text(chat, editing))) ChatSync.edit(chat, editing, text);
             stopEdit();
         } else if (PhoneConfig.get().airplane) {
+            // Put by, it would go out later under one's own name.
+            if (!dev.vlads.uphone.net.Dark.mask().isEmpty() && chat.direct()) return;
             ChatSync.later(chat.id, "", text, 0);
             input.set("");
             chatScroll = 0;
-        } else if (Messenger.send(chat, text)) {
+        } else if (dev.vlads.uphone.net.Dark.write(chat, text)) {
             input.set("");
             chatScroll = 0;
         } else {
@@ -1761,6 +1915,13 @@ public class MessagesApp extends App {
     @Override
     public boolean key(KeyEvent event) {
         boolean enter = event.key() == InputConstants.KEY_RETURN;
+        if (page == Page.INFO && renamingGroup) {
+            if (!enter) return groupName.key(event);
+            String name = groupName.value().strip();
+            if (!name.isEmpty() && chat != null) Messenger.rename(chat.id, name);
+            unfocus();
+            return true;
+        }
         if (page == Page.SEARCH && search.focused()) {
             searchPages = 0;
             searchScroll = 0;
@@ -1811,6 +1972,7 @@ public class MessagesApp extends App {
             return search.chr(event);
         }
         if (page == Page.ADD) return to.chr(event);
+        if (page == Page.INFO && renamingGroup) return groupName.chr(event);
         if (page == Page.NEW) {
             if (to.focused()) return to.chr(event);
             return groupName.chr(event);

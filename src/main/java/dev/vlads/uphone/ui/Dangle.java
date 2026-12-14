@@ -4,11 +4,26 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.util.Mth;
 
+import java.util.HashMap;
+import java.util.Map;
+
 /**
- * The charm on the player's own phone: where it hangs and how it swings. It is a pendulum in the phone's own frame,
- * pushed by steps, turning round and the cursor, that rests against the body and does not go into it.
+ * The charm of a phone: where it hangs and how it moves. The chain is a rope of short links with the charm as a heavy
+ * end, moved by gravity, by looking round, walking, jumping and the cursor, lying against the body and never in it.
+ * <p>
+ * Its points are {@code x0, y0, x1, y1, ...} from the ring, in body units, x towards the phone's right and y down: the
+ * anchor on the split ring, the {@link #LINKS} joints of the chain (the last one is where the charm hangs) and the
+ * middle of the charm.
  */
 public final class Dangle {
+    /** How many pieces the chain bends in. */
+    static final int LINKS = 5;
+    private static final int POINTS = LINKS + 2, CHARM = LINKS + 1;
+    /** Body units a second a second; a second of swing damps to about a tenth. */
+    private static final float GRAVITY = 3000, DAMPING = 2.4f, STEP = 1 / 120f;
+    /** How far under the charm's middle the chain ends, and where the chain starts from the ring. */
+    private static final float UNDER = 42, ANCHOR_X = 9, ANCHOR_Y = 8;
+
     /** Where on the edge the ring is. Saved by number, so new places only ever go at the end. */
     public enum Spot {
         UPPER, CORNER, MIDDLE, LOWER;
@@ -29,8 +44,12 @@ public final class Dangle {
     record Hang(float inset, float y, float out, float drop, float radius, float off) {
     }
 
-    /** From hanging straight down, in the phone's own frame; positive towards the phone's right. */
-    private static float angle, spin, lastYaw;
+    /** The own charm: where its points are and where they were a step ago. */
+    private static final float[] at = new float[2 * POINTS], was = new float[2 * POINTS];
+    private static final Map<String, float[]> RESTING = new HashMap<>();
+    private static Hang hung;
+    private static float hungSide, lastYaw, lastPitch, holdX, holdY, spare;
+    private static double lastRise;
     private static long swungAt;
     private static boolean grabbed;
 
@@ -52,57 +71,146 @@ public final class Dangle {
                 : new Hang(inset, y, 40 + inset, 106, 27, cased ? PhoneModel.RIM : 0);
     }
 
-    /** How far the charm may swing from straight down towards the phone before it would reach into it, radians. */
-    private static float room(Hang hang, float bodyH) {
-        float wall = hang.inset - hang.off, floor = bodyH - hang.y;
-        for (float a = 0; a < 1.6f; a += 0.02f) {
-            float cx = hang.out * Mth.cos(a) - hang.drop * Mth.sin(a), cy = hang.out * Mth.sin(a) + hang.drop * Mth.cos(a);
-            float dx = Math.max(0, cx - wall), dy = Math.max(0, cy - floor);
-            if (dx * dx + dy * dy < hang.radius * hang.radius) return Math.max(0, a - 0.02f);
+    /** Straight from the anchor down and a little out: where a chain starts before it has settled. */
+    private static float[] straight(Hang hang, float side) {
+        float[] p = new float[2 * POINTS];
+        float x = side * ANCHOR_X, y = ANCHOR_Y, each = length(hang) / LINKS;
+        for (int i = 0; i < POINTS; i++) {
+            p[2 * i] = x;
+            p[2 * i + 1] = y;
+            float step = i == LINKS ? UNDER : each;
+            x += side * step * 0.45f;
+            y += step * 0.89f;
         }
-        return 1.6f;
+        return p;
+    }
+
+    private static float length(Hang hang) {
+        return (float) Math.hypot(hang.out - ANCHOR_X, hang.drop - UNDER - ANCHOR_Y);
+    }
+
+    /** One step of {@link #STEP} seconds: every free point keeps its speed, falls, and the chain is pulled to length. */
+    private static void step(float[] p, float[] old, Hang hang, float bodyH, float side, float gx, float gy,
+                             boolean held) {
+        float keep = 1 - DAMPING * STEP;
+        for (int i = 1; i < POINTS; i++) {
+            int x = 2 * i, y = x + 1;
+            float vx = (p[x] - old[x]) * keep, vy = (p[y] - old[y]) * keep;
+            old[x] = p[x];
+            old[y] = p[y];
+            p[x] += vx + gx * STEP * STEP;
+            p[y] += vy + gy * STEP * STEP;
+        }
+        if (held) {
+            p[2 * CHARM] = holdX;
+            p[2 * CHARM + 1] = holdY;
+        }
+        float each = length(hang) / LINKS;
+        for (int round = 0; round < 8; round++) {
+            for (int i = 0; i < POINTS - 1; i++) pull(p, i, i + 1, i == LINKS ? UNDER : each, held, 1);
+            // A chain does not fold back on itself: points two apart are gently kept from coming close.
+            for (int i = 0; i < LINKS - 1; i++) pull(p, i, i + 2, 2 * each, held, 0.08f);
+            for (int i = 1; i < POINTS; i++) {
+                if (!(held && i == CHARM)) keepOut(p, old, i, i == CHARM ? hang.radius : 3, hang, bodyH, side);
+            }
+        }
+    }
+
+    private static void pull(float[] p, int a, int b, float want, boolean held, float stiff) {
+        float dx = p[2 * b] - p[2 * a], dy = p[2 * b + 1] - p[2 * a + 1];
+        float length = (float) Math.max(0.001, Math.hypot(dx, dy));
+        // The anchor and a held charm do not give; the charm is heavy, so the links move rather than it.
+        float wa = a == 0 ? 0 : a == CHARM && held ? 0 : a == CHARM ? 0.2f : 1;
+        float wb = b == CHARM && held ? 0 : b == CHARM ? 0.2f : 1;
+        if (wa + wb == 0) return;
+        float by = (length - want) / length * stiff / (wa + wb);
+        p[2 * a] += dx * by * wa;
+        p[2 * a + 1] += dy * by * wa;
+        p[2 * b] -= dx * by * wb;
+        p[2 * b + 1] -= dy * by * wb;
+    }
+
+    /** Pushes a point of that size out of the body of the phone; what it hits stops it. */
+    private static void keepOut(float[] p, float[] old, int i, float r, Hang hang, float bodyH, float side) {
+        float wall = hang.inset - hang.off, top = -hang.y, floor = bodyH - hang.y;
+        float out = side * p[2 * i], y = p[2 * i + 1]; // out: away from the phone
+        float dx = Math.max(0, out - wall), dy = y < top ? y - top : y > floor ? y - floor : 0;
+        float distance = (float) Math.hypot(dx, dy);
+        if (distance >= r) return;
+        if (distance < 0.001f) { // inside: out through the edge it hangs on
+            p[2 * i] = side * (wall + r);
+            old[2 * i] = p[2 * i];
+            return;
+        }
+        float push = (r - distance) / distance;
+        p[2 * i] += side * dx * push;
+        p[2 * i + 1] += dy * push;
+        if (dx > 0) old[2 * i] = p[2 * i];
+        if (dy != 0) old[2 * i + 1] = p[2 * i + 1];
+    }
+
+    /** How a charm hangs still: for phones that are not moved, worked out once for each way of hanging. */
+    static float[] rest(Hang hang, float bodyH, float side) {
+        return RESTING.computeIfAbsent(hang + " " + bodyH + " " + side, key -> {
+            float[] p = straight(hang, side), old = p.clone();
+            for (int i = 0; i < 480; i++) step(p, old, hang, bodyH, side, 0, GRAVITY, false);
+            return p;
+        });
     }
 
     /**
-     * Moves the charm on and returns its angle. Call once a frame, from whoever draws it.
+     * Moves the own charm on and returns its points. Call once a frame, from whoever draws it.
      *
      * @param side -1 or 1: the edge it hangs on
      * @param roll how far the phone is turned on its side, radians
      */
-    static float swing(Hang hang, float bodyH, float side, float roll) {
+    static float[] swing(Hang hang, float bodyH, float side, float roll) {
         var player = Minecraft.getInstance().player;
         long now = System.nanoTime();
-        float dt = Math.min(0.05f, (now - swungAt) / 1e9f);
+        float dt = (now - swungAt) / 1e9f;
         swungAt = now;
-        float yaw = player.getYRot(), turned = Mth.wrapDegrees(yaw - lastYaw);
-        lastYaw = yaw;
-        if (!grabbed) {
-            float walk = (float) Math.min(1, player.getDeltaMovement().horizontalDistance() * 6);
-            float push = (float) Math.sin(player.moveDist * Math.PI) * walk * 12;
-            spin += (push - 40 * Mth.sin(angle + roll) - 3 * spin) * dt + Mth.clamp(turned, -20, 20) * 0.03f;
-            angle += spin * dt;
+        double rise = player.getDeltaMovement().y;
+        float yaw = player.getYRot(), pitch = player.getXRot();
+        if (!hang.equals(hung) || side != hungSide || dt > 0.5f) { // another phone, or not looked at for a while
+            hung = hang;
+            hungSide = side;
+            System.arraycopy(rest(hang, bodyH, side), 0, at, 0, at.length);
+            System.arraycopy(at, 0, was, 0, at.length);
+            lastYaw = yaw;
+            lastPitch = pitch;
+            lastRise = rise;
+            spare = 0;
+            dt = 0;
         }
-        stop(hang, bodyH, side);
-        return angle;
+        // What the phone's own movement gives the free points: looking round, up and down, jumping and landing.
+        float turned = Mth.clamp(Mth.wrapDegrees(yaw - lastYaw), -20, 20);
+        float tipped = Mth.clamp(pitch - lastPitch, -20, 20);
+        float jolt = (float) Mth.clamp(rise - lastRise, -1, 1);
+        lastYaw = yaw;
+        lastPitch = pitch;
+        lastRise = rise;
+        float kickX = turned * 4, kickY = -tipped * 3 + jolt * 250;
+        for (int i = 1; i < POINTS; i++) {
+            was[2 * i] -= kickX * STEP * i / CHARM;
+            was[2 * i + 1] -= kickY * STEP * i / CHARM;
+        }
+        float walk = (float) Math.min(1, player.getDeltaMovement().horizontalDistance() * 6);
+        float push = (float) Math.sin(player.moveDist * Math.PI) * walk * 1100;
+        float gx = -Mth.sin(roll) * GRAVITY + push, gy = Mth.cos(roll) * GRAVITY;
+        spare = Math.min(spare + Math.min(dt, 0.05f), 6 * STEP);
+        for (; spare >= STEP; spare -= STEP) step(at, was, hang, bodyH, side, gx, gy, grabbed);
+        return at;
     }
 
-    /** The body and the furthest it can fly out. A soft stop: most of the speed is lost, and a slow touch just rests. */
-    private static void stop(Hang hang, float bodyH, float side) {
-        float out = side * angle, least = -room(hang, bodyH), most = 1.2f;
-        if (out >= least && out <= most) return;
-        angle = side * Mth.clamp(out, least, most);
-        if (side * spin * (out < least ? 1 : -1) < 0) spin = Math.abs(spin) > 1.5f ? -spin * 0.15f : 0;
-    }
-
-    /** The cursor holds the charm at ({@code x}, {@code y}) from the ring, in body units. */
-    static void grab(Hang hang, float bodyH, float side, float roll, double x, double y) {
-        float wanted = (float) Math.atan2(x, Math.max(1, y)) - (float) Math.atan2(side * hang.out, hang.drop);
-        long now = System.nanoTime();
-        float dt = Math.max(0.008f, Math.min(0.05f, (now - swungAt) / 1e9f));
-        if (grabbed) spin = Mth.clamp((wanted - angle) / dt, -9, 9);
+    /** The cursor holds the charm at ({@code x}, {@code y}) from the ring, in body units; as far as the chain lets. */
+    static void grab(Hang hang, float side, double x, double y) {
+        double dx = x - side * ANCHOR_X, dy = y - ANCHOR_Y, far = Math.hypot(dx, dy);
+        double most = length(hang) + UNDER, by = far > most ? most / far : 1;
+        holdX = (float) (side * ANCHOR_X + dx * by);
+        holdY = (float) (ANCHOR_Y + dy * by);
+        float wall = hang.inset - hang.off;
+        if (side * holdX < wall + hang.radius && holdY > -hang.y) holdX = side * (wall + hang.radius);
         grabbed = true;
-        angle = wanted;
-        stop(hang, bodyH, side);
     }
 
     static void letGo() {
@@ -113,10 +221,14 @@ public final class Dangle {
         return grabbed;
     }
 
-    /** Where the middle of the charm is from the ring, in body units, y downwards. */
-    static float[] middle(Hang hang, float side) {
-        float x = side * hang.out, cos = Mth.cos(angle), sin = Mth.sin(angle);
-        return new float[]{x * cos + hang.drop * sin, -x * sin + hang.drop * cos};
+    /** Where the middle of the charm with these points is from the ring, in body units, y downwards. */
+    static float[] middle(float[] points) {
+        return new float[]{points[2 * CHARM], points[2 * CHARM + 1]};
+    }
+
+    /** How far the charm is turned from hanging straight down, radians, positive towards the phone's right. */
+    static float lean(float[] points) {
+        return (float) Math.atan2(points[2 * CHARM] - points[2 * LINKS], points[2 * CHARM + 1] - points[2 * LINKS + 1]);
     }
 
     // ---- the heartbeat of a paired heart ----

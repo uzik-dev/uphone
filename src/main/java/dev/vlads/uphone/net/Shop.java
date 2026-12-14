@@ -37,6 +37,8 @@ public final class Shop {
     /** The author's nick: the one who is paid, and the only one the relay takes unlocks from. */
     public static final String SELLER = "UZIK";
     private static final String SERVER = "neft.games";
+    /** A server with no /pay, where orders are paid with diamond ore handed over to the {@link Cashier}. */
+    private static final String ORE_SERVER = "spm.spworlds.ru";
     /** A case with a picture approved for one player; its price is theirs. */
     public static final String PERSONAL = "c23";
     /** The same for a charm. */
@@ -47,11 +49,12 @@ public final class Shop {
 
     /**
      * A purchase that is waiting for the seller to see the money; {@code price} is 0 while the relay has not said.
-     * {@code away} is one asked for from another server: nothing is paid, the seller hands it over or not.
+     * {@code away} is one asked for from another server: nothing is paid, the seller hands it over or not. With
+     * {@code ores} above 0 it is one for ore, which the cashier may hand over too.
      */
-    public record Order(String nick, String item, int price, boolean away) {
+    public record Order(String nick, String item, int price, boolean away, int ores) {
         public Order(String nick, String item) {
-            this(nick, item, 0, false);
+            this(nick, item, 0, false, 0);
         }
     }
 
@@ -62,7 +65,7 @@ public final class Shop {
     private static final String MONEY = "(?m)^[\\s◆•\\-]*(?:Игрок )?([A-Za-z0-9_]{1,16}) отправила? вам "
             + "([0-9][0-9 \\u00a0.,]*) нефт[а-яё]*\\.?";
     private static final Pattern PAID = Pattern.compile(MONEY
-            + " *Сообщение: *uphone ([chpes][0-9]{1,2}|[nm][0-9]{1,15})\\s*$");
+            + " *Сообщение: *uphone ([chpes][0-9]{1,2}|[nm][0-9]{1,15}|u1)\\s*$");
     /** The same line with any message or none, for the {@link Wallet}. */
     static final Pattern RECEIVED = Pattern.compile(MONEY + "(?: *Сообщение: *([^\\n]*?))?\\s*$");
     /** A cool number as it was paid for before numbers grew to eight digits: the relay takes it for the longer one. */
@@ -116,6 +119,7 @@ public final class Shop {
     public static void init() {
         Messenger.HANDLERS.put("owned", Shop::owned);
         Messenger.HANDLERS.put("shop", Shop::readShop);
+        Cashier.init();
         Messenger.HANDLERS.put("shop_error", m -> Banner.notify(Apps.SETTINGS,
                 I18n.get(seller() ? "uphone.admin.title" : "uphone.shop.title"),
                 I18n.get("uphone.admin.error." + m.get("code").getAsString())));
@@ -143,10 +147,18 @@ public final class Shop {
 
     /** Money can only be sent where the seller plays: elsewhere the same nick is a stranger. */
     public static boolean onShopServer() {
+        return on(SERVER);
+    }
+
+    public static boolean onOreServer() {
+        return on(ORE_SERVER);
+    }
+
+    private static boolean on(String domain) {
         ServerData server = Minecraft.getInstance().getCurrentServer();
         if (server == null) return false;
         String host = server.ip.toLowerCase(Locale.ROOT).replaceFirst(":[0-9]*$", "").replaceFirst("\\.$", "");
-        return host.equals(SERVER) || host.endsWith("." + SERVER);
+        return host.equals(domain) || host.endsWith("." + domain);
     }
 
     public static int price(String item) {
@@ -237,19 +249,21 @@ public final class Shop {
 
     /** Money for it means something: it has a price, or it is somebody's own case with a price of its own. */
     private static boolean known(String item) {
-        return item.equals(PERSONAL) || item.equals(CUSTOM_CHARM) || item.equals(CUSTOM_STICKER) || price(item) > 0 || OLD_COOL.matcher(item).matches();
+        return item.equals(PERSONAL) || item.equals(CUSTOM_CHARM) || item.equals(CUSTOM_STICKER) || item.equals(Dark.TOPUP)
+                || price(item) > 0 || OLD_COOL.matcher(item).matches();
     }
 
     public static boolean ordered(String item) {
         if (market(item)) return SENT.containsKey(item); // the relay keeps no order of these
-        // Where money can be sent only an order with money counts as sent, elsewhere only a request.
+        // Where money can be sent only an order with money counts as sent, elsewhere only a request, and where the
+        // cashier takes ore only a request that the cashier sees.
         return ORDERS.stream().anyMatch(o -> o.item().equals(item) && o.nick().equalsIgnoreCase(nick())
-                && o.away() != onShopServer());
+                && o.away() != onShopServer() && (!Cashier.byOre() || o.ores() > 0));
     }
 
     /** On another server, where no money can reach the seller, things are only asked for. */
     public static boolean requests() {
-        return takesRequests && !onShopServer();
+        return Cashier.byOre() || takesRequests && !onShopServer();
     }
 
     /** The player pressed "order" on another server. */
@@ -259,8 +273,11 @@ public final class Shop {
         JsonObject o = Relay.json("buy");
         o.addProperty("item", item);
         o.addProperty("away", true);
+        boolean ore = Cashier.byOre();
+        if (ore) o.addProperty("place", "spm");
         if (!Relay.send(o)) return false;
-        ORDERS.add(new Order(nick(), item, 0, true));
+        ORDERS.removeIf(x -> x.item().equals(item) && x.nick().equalsIgnoreCase(nick()));
+        ORDERS.add(new Order(nick(), item, 0, true, ore ? Cashier.ores(price(item)) : 0));
         return true;
     }
 
@@ -337,7 +354,8 @@ public final class Shop {
             // Nothing of that name is sold; money for the shop's items is only the seller's to report.
             if (!known(m.group(3)) || !seller() && !market(m.group(3))) continue;
             String line = m.group(1) + " " + m.group(3) + " " + (int) Math.min(money, 1_000_000);
-            if (market(m.group(3))) line += " " + System.currentTimeMillis(); // tells a second payment from a resent report
+            // Tells a second payment from a resent report, where paying twice is not the same as paying once.
+            if (market(m.group(3)) || m.group(3).equals(Dark.TOPUP)) line += " " + System.currentTimeMillis();
             PhoneConfig.get().paid.add(line);
             PhoneConfig.get().save();
             report(line);
@@ -368,12 +386,14 @@ public final class Shop {
 
     private static void reported(JsonObject m) {
         String start = m.get("from").getAsString() + " " + m.get("item").getAsString() + " ";
-        if (PhoneConfig.get().paid.removeIf(line -> line.startsWith(start))) PhoneConfig.get().save();
+        String end = m.has("id") ? " " + m.get("id").getAsString() : "";
+        if (PhoneConfig.get().paid.removeIf(line -> line.startsWith(start) && line.endsWith(end))) PhoneConfig.get().save();
     }
 
     /** Logged in. */
     static void welcome(JsonObject m) {
         asked = "";
+        Cashier.reset();
         takesRequests = m.has("requests") && m.get("requests").getAsBoolean();
         if (!m.has("shop")) return; // an older relay
         readShop(m);
@@ -399,6 +419,7 @@ public final class Shop {
         EXTRA.clear();
         if (m.has("extra")) for (JsonElement e : m.getAsJsonArray("extra")) EXTRA.add(e.getAsString());
         Personal.read(m);
+        Cashier.read(m);
     }
 
     private static void keep(JsonArray items) {
@@ -420,7 +441,8 @@ public final class Shop {
             JsonObject o = e.getAsJsonObject();
             int price = o.has("price") && !o.get("price").isJsonNull() ? o.get("price").getAsInt() : 0;
             boolean away = o.has("away") && !o.get("away").isJsonNull() && o.get("away").getAsInt() == 1;
-            ORDERS.add(new Order(o.get("nick").getAsString(), o.get("item").getAsString(), price, away));
+            int ores = o.has("ores") && !o.get("ores").isJsonNull() ? o.get("ores").getAsInt() : 0;
+            ORDERS.add(new Order(o.get("nick").getAsString(), o.get("item").getAsString(), price, away, ores));
         }
         // Nobody pays for these in chat, so the seller would not notice one otherwise.
         if (!seller()) return;

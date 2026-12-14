@@ -41,6 +41,8 @@ public final class Avatars {
     private static int counter;
     public static final Avatars CHAT = new Avatars("avatar", 128, 128);
     public static final Avatars CASE = new Avatars("case", 192, 396);
+    /** Groups' pictures, by the chat's id in the place of a nick; their versions come with the chats. */
+    public static final Avatars GROUP = new Avatars("group_avatar", 128, 128);
 
     /** Names the file and the frames: "avatar" has "avatar", "avatar_get", "avatar_data" and "avatars". */
     private final String kind;
@@ -57,7 +59,7 @@ public final class Avatars {
     }
 
     public static void init() {
-        for (Avatars a : new Avatars[]{CHAT, CASE}) {
+        for (Avatars a : new Avatars[]{CHAT, CASE, GROUP}) {
             Messenger.HANDLERS.put(a.kind + "s", a::changed);
             Messenger.HANDLERS.put(a.kind + "_data", a::data);
         }
@@ -95,6 +97,34 @@ public final class Avatars {
             if (Relay.send(o)) e.askedAt = now;
         }
         return e.picture;
+    }
+
+    /** Any member may give the group a picture; null takes it off. The relay tells the members. */
+    public void setGroup(String chatId, Path picture) {
+        if (picture == null) sendGroup(chatId, new byte[0]);
+        else shrink(picture, outW, outH, jpeg -> sendGroup(chatId, jpeg));
+    }
+
+    private void sendGroup(String chatId, byte[] data) {
+        JsonObject o = Relay.json(kind);
+        o.addProperty("nick", chatId);
+        o.addProperty("data", Base64.getEncoder().encodeToString(data));
+        Relay.send(o);
+    }
+
+    /** The version of a group's picture as the chat names it; 0 for none. */
+    void version(String chatId, long version) {
+        String key = chatId.toLowerCase(Locale.ROOT);
+        if (version > 0) {
+            versions.put(key, version);
+        } else if (versions.remove(key) != null) {
+            drop(cache.remove(key));
+        }
+    }
+
+    /** Whether a picture was given, fetched already or not. */
+    public boolean has(String chatId) {
+        return versions.containsKey(chatId.toLowerCase(Locale.ROOT));
     }
 
     private Picture ownPicture() {

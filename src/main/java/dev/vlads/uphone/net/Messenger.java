@@ -58,16 +58,31 @@ public final class Messenger {
             return "group".equals(kind);
         }
 
-        /** The other person in a DM, or the group's name. */
+        /** Texts from a sender who goes by another name: it cannot be answered. */
+        public boolean anon() {
+            return "anon".equals(kind);
+        }
+
+        /** A chat between two people who know each other. */
+        public boolean direct() {
+            return !group() && !anon();
+        }
+
+        /** What a block or a mute of this chat goes under: never the name a masked sender borrowed. */
+        public String about() {
+            return direct() ? title() : id;
+        }
+
+        /** The other person in a DM, the group's name, or the name a masked sender goes by. */
         public String title() {
-            if (group()) return name == null ? "?" : name;
+            if (group() || anon()) return name == null ? "?" : name;
             for (String m : members) if (!m.equalsIgnoreCase(me)) return m;
             return members.isEmpty() ? "?" : members.get(0);
         }
 
         /** The title for the screen: a DM goes by the contact's name when there is one. */
         public String shown() {
-            return group() ? title() : dev.vlads.uphone.PhoneConfig.nameOf(title());
+            return direct() ? dev.vlads.uphone.PhoneConfig.nameOf(title()) : title();
         }
 
         public long lastTs() {
@@ -253,11 +268,11 @@ public final class Messenger {
 
     /** The chat itself, or the person on the other side of a DM, is blocked. */
     public static boolean blocked(Chat c) {
-        return blocked(c.group() ? c.id : c.title());
+        return blocked(c.about());
     }
 
     public static boolean muted(Chat c) {
-        return muted(c.group() ? c.id : c.title());
+        return muted(c.about());
     }
 
     // ---- actions ----
@@ -323,6 +338,14 @@ public final class Messenger {
         Relay.send(o);
     }
 
+    /** Any member may name the group anew. */
+    public static void rename(String chatId, String name) {
+        JsonObject o = Relay.json("rename");
+        o.addProperty("chat", chatId);
+        o.addProperty("name", name);
+        Relay.send(o);
+    }
+
     /** Any member may add another; the group's own rules are the phones' business. */
     public static boolean addMember(String chatId, String nick) {
         JsonObject o = Relay.json("add_member");
@@ -338,16 +361,37 @@ public final class Messenger {
     }
 
     public static boolean send(Chat chat, String text) {
+        return send(chat, text, "", null);
+    }
+
+    /** The same under another name: the relay delivers it elsewhere and the bubble here goes once it has. */
+    static boolean sendMasked(Chat chat, String text, String as, JsonObject at) {
+        return at != null && send(chat, text, as, at);
+    }
+
+    private static boolean send(Chat chat, String text, String as, JsonObject at) {
         String nonce = UUID.randomUUID().toString();
         JsonObject o = Relay.json("send");
         o.addProperty("chat", chat.id);
         o.addProperty("text", text);
         o.addProperty("nonce", nonce);
+        if (!as.isEmpty()) {
+            o.addProperty("as", as);
+            o.add("at", at);
+        }
         if (!Relay.send(o)) return false;
         Msg m = new Msg(-1, me, text, System.currentTimeMillis(), nonce, true);
         chat.msgs.add(m);
         chat.last = m;
         return true;
+    }
+
+    /** Takes away a message still on its way. */
+    static void drop(String nonce) {
+        for (Chat c : CHATS.values()) {
+            if (!c.msgs.removeIf(m -> m.pending && nonce.equals(m.nonce))) continue;
+            c.last = c.msgs.isEmpty() ? null : c.msgs.getLast();
+        }
     }
 
     public static void loadHistory(Chat chat) {
@@ -395,6 +439,7 @@ public final class Messenger {
                 Relay.onWelcome(m.has("games"));
                 Relay.onFeed(m.has("feed"));
                 Relay.onMarket(m.has("market"));
+                Relay.onServices(m.has("services"));
                 Relay.onTable(m.has("table"));
                 Relay.onMore(m.has("more"));
                 CHATS.clear();
@@ -410,6 +455,7 @@ public final class Messenger {
                 Numbers.welcome(m);
                 Broadcast.welcome(m);
                 Shop.welcome(m);
+                Dark.welcome(m);
             }
             case "phones" -> readPhones(m);
             case "chats" -> readChats(m.getAsJsonArray("chats"));
@@ -467,6 +513,7 @@ public final class Messenger {
         for (JsonElement e : o.getAsJsonArray("members")) members.add(e.getAsString());
         c.owner = str(o, "owner");
         c.members = members;
+        if (c.group()) Avatars.GROUP.version(id, o.has("pic") ? o.get("pic").getAsLong() : 0);
         c.unread = id.equals(viewing) ? 0 : o.get("unread").getAsInt();
         if (o.has("last") && o.get("last").isJsonObject()) c.last = msg(o.getAsJsonObject("last"), false);
         return c;

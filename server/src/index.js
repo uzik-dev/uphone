@@ -4,6 +4,7 @@
 // Binary frames are the voice and pictures of a connected call: passed to the other end, stored nowhere.
 // Those that start with 4 are the music of a phone, passed to the players it said are nearby.
 import { DurableObject } from "cloudflare:workers";
+import { Dark, DARK_SCHEMA, TOPUP } from "./dark.js";
 
 const PROTOCOL = 1;
 const NICK = /^[A-Za-z0-9_]{1,16}$/;
@@ -12,8 +13,14 @@ const isNick = (x) => typeof x === "string" && NICK.test(x);
 const MAX_TEXT = 1000;
 const MAX_GROUP = 50;
 const MAX_NAME = 32;
+const GROUPS_PER_HOUR = 10; // groups one player may make
+const SCORE_GAMES = ["runner"]; // games with a table of results
+const MAX_SCORE = 1_000_000;
+const WORLD_EDGE = 30_000_000; // a Minecraft world ends here
+const WORLD_HEIGHT = 4096;
 const HISTORY_PAGE = 50;
 const RATE_PER_10S = 30; // frames a connection may send in ten seconds
+const PLAYER_ROOM = 3; // all connections of one player together: this many times as much
 const IDEAS_PER_DAY = 5;
 // Cases only the seller wears.
 const OWNER_ITEMS = new Set(["c24", "c25"]);
@@ -97,10 +104,14 @@ const CASE_ASKS = { kind: "case", table: "personal", item: PERSONAL, state: "per
 const CHARM_ASKS = { kind: "charm", table: "personal_charm", item: CUSTOM_CHARM, state: "personalCharm", list: "charmAsks" };
 const STICKER_ASKS = { kind: "sticker", table: "personal_sticker", item: CUSTOM_STICKER, state: "personalSticker", list: "stickerAsks" };
 const ASKS = [CASE_ASKS, CHARM_ASKS, STICKER_ASKS];
+// Leaves out of a list of orders "o" a personal one made for an earlier picture: the new one is not paid for.
+const CURRENT = ASKS.map((a) => `AND NOT (item = '${a.item}' AND EXISTS (SELECT 1 FROM ${a.table} p WHERE p.nick = o.nick AND p.ts > o.ts))`).join(" ");
 const asksOf = (item) => ASKS.find((a) => a.item === item) ?? null;
 const asksByKind = (kind) => ASKS.find((a) => a.kind === kind) ?? CASE_ASKS; // older phones name no kind
-// A sticker is its turn (in 5 degrees) * 1000000, its number * 10000 and where it is on the back.
-const STICKER_END = 72 * 1_000_000;
+// A sticker is its size (0: the usual one, else 1-15) * 100000000, its turn (in 5 degrees) * 1000000, its number *
+// 10000 and where it is on the back.
+const STICKER_SIZE = 100_000_000;
+const sticker = (v) => Number.isInteger(v) && v >= 10000 && v < 16 * STICKER_SIZE && v % STICKER_SIZE < 72 * 1_000_000;
 const SHOP_ITEM = /^[chpes]\d{1,2}$/;
 const FREE_ITEMS = ["c1", "c2", "h1", "h2", "e1"]; // not in PRICES, but the seller may price or remove them too
 const listed = (item) => Object.hasOwn(PRICES, item) || FREE_ITEMS.includes(item);
@@ -108,10 +119,17 @@ const MAX_PRICE = 1_000_000;
 const MAX_EXTRA_NUMBERS = 50;
 const MAX_ASKS = 40; // personal cases waiting for the seller
 const isPrice = (x) => Number.isInteger(x) && x >= 0 && x <= MAX_PRICE;
+/** 256 random bits as text: what a cashier is given. */
+const randomKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+  .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const MAX_ORDERS = 300;
 const MAX_REQUESTS = 10; // orders without money one player may have waiting
 const MAX_OPEN_REQUESTS = 150; // and all players together: made-up nicks do not push real orders out
 const MAX_BLOCKS = 200;
+// A server with no /pay: there an order is paid with diamond ore handed to one player, the cashier the seller named,
+// who may approve those orders and nothing else.
+const ORE_PLACE = "spm";
+const ORE_RATE = 10; // money for one piece of ore, until the seller says otherwise
 const MAX_ROOM = 8; // players in one group call
 const MAX_AVATAR = 40_000; // bytes of a profile picture
 const MAX_AVATAR_FRAME = 60_000;
@@ -222,6 +240,9 @@ function dmId(a, b) {
   return "d:" + [a.toLowerCase(), b.toLowerCase()].sort().join("|");
 }
 
+/** Coordinates a Minecraft world can hold. */
+const inWorld = (x, y, z) => Math.abs(x) <= WORLD_EDGE && Math.abs(z) <= WORLD_EDGE && Math.abs(y) <= WORLD_HEIGHT;
+
 /** One line, without colour codes or marks that turn the writing around. */
 function oneLine(value, max) {
   return String(value ?? "").replace(/[\u0000-\u001f\u007f§\u2028-\u202e\u2066-\u2069]/g, " ").trim().slice(0, max);
@@ -231,9 +252,10 @@ export class Hub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    this.rate = new Map(); // ws -> {start, count}; lost on hibernation, which is fine
+    // Counts are kept by connection and by player (see limited); they are lost on hibernation, which is fine.
+    this.rate = new Map(); // ws or nick -> {start, count}
     this.sideRate = new Map();
-    this.callRate = new Map(); // ws -> {start, count, bytes}
+    this.callRate = new Map(); // nick -> {start, count, bytes}
     this.musicRate = new Map();
     this.musicFrameRate = new Map();
     this.gameRate = new Map();
@@ -242,7 +264,9 @@ export class Hub extends DurableObject {
     this.radioRate = new Map();
     this.bazaarRate = new Map();
     this.blockCache = new Map(); // owner -> Set of the nicks they blocked
+    this.dark = new Dark(this, { SELLER, isNick, written, inWorld, stashDays: STASH_DAYS });
     ctx.blockConcurrencyWhile(async () => {
+      this.sql.exec(DARK_SCHEMA);
       this.sql.exec(`
         CREATE TABLE IF NOT EXISTS users (nick TEXT PRIMARY KEY COLLATE NOCASE, token_hash TEXT NOT NULL, created INTEGER, last_seen INTEGER);
         CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT, owner TEXT, created INTEGER, last_ts INTEGER);
@@ -282,10 +306,20 @@ export class Hub extends DurableObject {
         CREATE TABLE IF NOT EXISTS market_reviews (listing INTEGER PRIMARY KEY, seller TEXT NOT NULL COLLATE NOCASE, buyer TEXT NOT NULL COLLATE NOCASE, stars INTEGER NOT NULL, text TEXT NOT NULL, gone INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS market_reviews_seller ON market_reviews (seller, listing);
         CREATE TABLE IF NOT EXISTS market_log (nick TEXT NOT NULL COLLATE NOCASE, kind TEXT NOT NULL, ts INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS group_avatars (chat TEXT PRIMARY KEY, data BLOB NOT NULL, ts INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS scores (game TEXT NOT NULL, nick TEXT NOT NULL COLLATE NOCASE, score INTEGER NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (game, nick));
+        CREATE TABLE IF NOT EXISTS cashiers (place TEXT PRIMARY KEY, nick TEXT COLLATE NOCASE, key_hash TEXT, active INTEGER NOT NULL DEFAULT 0, rate INTEGER NOT NULL, sold INTEGER NOT NULL DEFAULT 0, ores INTEGER NOT NULL DEFAULT 0);
       `);
+      this.sql.exec("INSERT OR IGNORE INTO cashiers (place, rate) VALUES (?, ?)", ORE_PLACE, ORE_RATE);
       try {
         // Whom the seller of a plain sale named as its buyer, until that player says yes or no.
         this.sql.exec("ALTER TABLE market ADD COLUMN offer TEXT COLLATE NOCASE");
+      } catch {
+        // already there
+      }
+      try {
+        // A service is not used up by a sale: each order of it becomes a deal of its own.
+        this.sql.exec("ALTER TABLE market ADD COLUMN service INTEGER NOT NULL DEFAULT 0");
       } catch {
         // already there
       }
@@ -352,6 +386,23 @@ export class Hub extends DurableObject {
       try {
         // Asked for from another server: nothing is paid, the seller hands it over or not.
         this.sql.exec("ALTER TABLE orders ADD COLUMN away INTEGER");
+      } catch {
+        // already there
+      }
+      try {
+        // The phone of the last login shows a chat whose other side goes by another name.
+        this.sql.exec("ALTER TABLE users ADD COLUMN dark INTEGER");
+      } catch {
+        // already there
+      }
+      try {
+        // Where an order is paid with ore, and how much of it was asked for; empty for every other order.
+        this.sql.exec("ALTER TABLE orders ADD COLUMN place TEXT");
+      } catch {
+        // already there
+      }
+      try {
+        this.sql.exec("ALTER TABLE orders ADD COLUMN ores INTEGER");
       } catch {
         // already there
       }
@@ -473,7 +524,7 @@ export class Hub extends DurableObject {
   }
 
   setPhone(ws, nick, m) {
-    const asked = Number.isInteger(m.m) && m.m >= 0 && m.m < 7 ? m.m : 0;
+    const asked = Number.isInteger(m.m) && m.m >= 0 && m.m < 8 ? m.m : 0;
     const color = Number.isInteger(m.c) && m.c >= 0 && m.c < 6 ? m.c : 0;
     // Case and charm. The limit is generous so that new ones need no new relay.
     const part = (n) => (Number.isInteger(n) && n >= 0 && n < 100 ? n : 0);
@@ -493,7 +544,7 @@ export class Hub extends DurableObject {
     };
     const make = worn("p", asked); // a model that was not paid for is shown as the first one
     const stickers = (Array.isArray(m.st) ? m.st.slice(0, 3) : []).filter(
-      (v) => Number.isInteger(v) && v >= 10000 && v < STICKER_END && worn("s", Math.floor(v / 10000) % 100) > 0);
+      (v) => sticker(v) && worn("s", Math.floor(v / 10000) % 100) > 0);
     const spot = Number.isInteger(m.a) && m.a >= 0 && m.a < 8 ? m.a : 0;
     const pair = typeof m.pr === "string" && isNick(m.pr) ? m.pr.toLowerCase() : "";
     this.keep(ws, { nick, spot, pair, buds: worn("e", part(m.b)), charm: worn("h", part(m.h)), stickers, phone: m.on === true, look: make * 10 + color + (m.s === true ? 100 : 0), ear: m.e === true, shut: m.f === true,
@@ -510,27 +561,48 @@ export class Hub extends DurableObject {
     const to = typeof m.to === "string" ? m.to : "";
     if (!isNick(to) || to.toLowerCase() === nick.toLowerCase()) return this.send(ws, { t: "error", code: "bad_call" });
     if (!["invite", "accept", "decline", "end"].includes(m.op)) return this.send(ws, { t: "error", code: "bad_call" });
-    const there = this.sockets(to);
+    const me = nick.toLowerCase();
+    // An answer to a caller who goes by another name finds the connection that wears it.
+    const masked = m.op === "invite" ? null : this.ctx.getWebSockets().find((s) => {
+      const a = s.deserializeAttachment();
+      return a?.alias?.toLowerCase() === to.toLowerCase() && (a.ringing === me || a.peer === me);
+    });
+    const there = masked ? [masked] : this.sockets(to);
     // To someone they blocked, a phone looks switched off.
     if (there.length === 0 || (m.op === "invite" && this.hides(to, nick))) {
       if (m.op === "invite") this.send(ws, { t: "call", from: to, op: "unavailable" });
       return;
     }
-    const me = nick.toLowerCase(), them = to.toLowerCase();
+    const them = masked ? this.nickOf(masked).toLowerCase() : to.toLowerCase();
+    // The name this connection goes by towards them: a new one at an invite, later the same.
+    const before = ws.deserializeAttachment();
+    let alias = before?.ringing === them || before?.peer === them ? before.alias ?? null : null;
+    if (m.op === "invite") {
+      alias = null;
+      if (typeof m.as === "string" && m.as) {
+        const code = this.ctx.storage.transactionSync(() => this.dark.wear(nick, m.as, to, m.at));
+        if (code) {
+          this.send(ws, { t: "dark_error", code });
+          return this.send(ws, { t: "call", from: to, op: "unavailable" });
+        }
+        alias = m.as;
+      }
+    }
     if (m.op === "invite" || m.op === "accept") this.leaveRoom(ws);
     if (m.op === "invite") {
-      this.keep(ws, { ringing: them, peer: null });
+      this.keep(ws, { ringing: them, peer: null, alias });
     } else if (m.op === "accept") {
       const caller = there.find((s) => s.deserializeAttachment()?.ringing === me);
       if (caller) {
         this.keep(caller, { ringing: null, peer: me });
-        this.keep(ws, { ringing: null, peer: them });
+        this.keep(ws, { ringing: null, peer: them, alias: null });
       }
     } else {
       this.hangUp(ws, them);
       for (const s of there) this.hangUp(s, me);
     }
-    const msg = { t: "call", from: nick, op: m.op, video: m.video === true };
+    // "unlisted": the phone must not end the call because no player of that name is online.
+    const msg = { t: "call", from: alias ?? nick, op: m.op, video: m.video === true, ...(alias ? { unlisted: true } : {}) };
     for (const s of there) this.send(s, msg);
   }
 
@@ -721,6 +793,9 @@ export class Hub extends DurableObject {
     }
     if (!this.takesRequests()) delete shop.s99; // the same for the sticker with the buyer's own picture
     const out = { shop, gone, extra, ...states };
+    const cashier = this.cashier();
+    // Nobody is told to hand ore to a name that has not shown it holds the key: a mistyped one never can.
+    if (cashier.active) out.ore = { to: cashier.nick, rate: cashier.rate };
     // A phone older than "gone" takes every priced item for sale: what is removed is left out for those without it.
     if (nick.toLowerCase() !== SELLER) {
       const have = new Set(this.owned(nick));
@@ -731,6 +806,7 @@ export class Hub extends DurableObject {
         `SELECT nick, ask_ts AS v, data IS NOT NULL AS had FROM ${table} WHERE ask IS NOT NULL ORDER BY ask_ts LIMIT ?`, MAX_ASKS)
         .toArray().map((r) => ({ nick: r.nick, v: r.v, had: !!r.had }));
       for (const a of ASKS) out[a.list] = asks(a);
+      out.cashier = { nick: cashier.nick ?? "", on: !!cashier.active, rate: cashier.rate, sold: cashier.sold, ores: cashier.ores };
     }
     return out;
   }
@@ -862,17 +938,16 @@ export class Hub extends DurableObject {
   ordersFor(nick) {
     const rows = nick.toLowerCase() === SELLER
       // A seller's phone too old to mark them is not shown orders without money: they would look paid for.
-      ? this.sql.exec(`SELECT nick, item, price, away FROM orders ${this.takesRequests() ? "" : "WHERE away IS NULL"}
+      ? this.sql.exec(`SELECT nick, item, price, away, place, ores FROM orders ${this.takesRequests() ? "" : "WHERE away IS NULL"}
           ORDER BY ts LIMIT ?`, MAX_ORDERS)
       // A personal order made for an earlier picture is not the buyer's any more: the new one is not paid for.
-      : this.sql.exec(`SELECT nick, item, price, away FROM orders o WHERE nick = ?
-          ${ASKS.map((a) => `AND NOT (item = '${a.item}' AND EXISTS (SELECT 1 FROM ${a.table} p WHERE p.nick = o.nick AND p.ts > o.ts))`).join(" ")}
-          ORDER BY ts`, nick);
+      : this.sql.exec(`SELECT nick, item, price, away, place, ores FROM orders o WHERE nick = ? ${CURRENT} ORDER BY ts`, nick);
     return rows.toArray();
   }
 
   pushOrders(nick) {
     if (this.sockets(nick).length) this.sendTo(nick, { t: "orders", orders: this.ordersFor(nick) });
+    if (nick.toLowerCase() === SELLER) this.pushCashier(); // what changed for the seller may have changed for the cashier
   }
 
   buy(ws, nick, m) {
@@ -884,15 +959,16 @@ export class Hub extends DurableObject {
     if (m.item.startsWith("n")) return this.buyNumber(ws, nick, m.item);
     if (this.owned(nick).includes(m.item)) return this.send(ws, { t: "owned", items: this.owned(nick) });
     if (price === 0 || this.gone().includes(m.item)) return this.send(ws, { t: "error", code: "bad_item" });
-    if (m.away === true) return this.request(ws, nick, m.item);
+    if (m.away === true) return this.request(ws, nick, m.item, m.place);
     this.order(nick, m.item);
     this.pushOrders(nick);
     this.pushOrders(SELLER);
   }
 
   /** From another server no money can be sent: the order waits for the seller to say yes. */
-  request(ws, nick, item) {
-    if (!this.takesRequests()) {
+  request(ws, nick, item, place) {
+    const ore = place === ORE_PLACE && !!this.cashier().active;
+    if (!ore && !this.takesRequests()) {
       this.pushOrders(nick); // the phone already shows it as sent
       return this.send(ws, { t: "error", code: "bad_item" });
     }
@@ -903,14 +979,14 @@ export class Hub extends DurableObject {
       this.send(ws, { t: "shop_error", code: "waiting" });
     } else if (waiting.filter((o) => o.away && o.item !== item).length >= MAX_REQUESTS
         || this.sql.exec("SELECT COUNT(*) AS n FROM orders WHERE away = 1").one().n >= MAX_OPEN_REQUESTS
-        || !this.order(nick, item, true)) {
+        || !this.order(nick, item, true, ore)) {
       this.send(ws, { t: "shop_error", code: "too_many" });
     }
     this.pushOrders(nick);
     this.pushOrders(SELLER);
   }
 
-  order(nick, item, away = false) {
+  order(nick, item, away = false, ore = false) {
     // One buyer cannot fill the list: there are only so many items.
     const count = this.sql.exec("SELECT COUNT(*) AS n FROM orders").one().n;
     // A number being paid for right now is never the one thrown out.
@@ -922,8 +998,9 @@ export class Hub extends DurableObject {
       else this.sql.exec("DELETE FROM orders WHERE rowid = (SELECT rowid FROM orders WHERE NOT (item LIKE 'n%' AND ts > ?) ORDER BY ts LIMIT 1)",
         Date.now() - RESERVE_MS);
     }
-    this.sql.exec("INSERT OR REPLACE INTO orders (nick, item, ts, price, away) VALUES (?, ?, ?, ?, ?)", nick, item, Date.now(),
-      this.priceOf(item, nick) ?? null, away ? 1 : null);
+    const price = this.priceOf(item, nick) ?? null;
+    this.sql.exec("INSERT OR REPLACE INTO orders (nick, item, ts, price, away, place, ores) VALUES (?, ?, ?, ?, ?, ?, ?)", nick, item,
+      Date.now(), price, away ? 1 : null, ore ? ORE_PLACE : null, ore ? Math.ceil(price / this.cashier().rate) : null);
     return true;
   }
 
@@ -938,6 +1015,7 @@ export class Hub extends DurableObject {
 
   /** The seller only: money seen in the game ("paid"), or an order handed over or thrown away by hand. */
   selling(ws, nick, m) {
+    if (m.item === TOPUP && m.t === "paid") return this.ctx.storage.transactionSync(() => this.dark.topup(ws, nick, m));
     if (typeof m.item === "string" && MARKET_ITEM.test(m.item)) {
       if (m.t === "paid") return this.sellMarket(ws, nick, m);
       if (m.t === "dismiss") { // the owner has paid the money back
@@ -968,6 +1046,99 @@ export class Hub extends DurableObject {
       else this.unlock(buyer, item);
     }
     if (m.t === "paid") this.send(ws, { t: "paid_ok", from: buyer, item: m.item });
+  }
+
+  // ---- the cashier for ore ----
+
+  cashier() {
+    return this.sql.exec("SELECT * FROM cashiers WHERE place = ?", ORE_PLACE).one();
+  }
+
+  /** Whether this connection has shown the key that stands now, under the nick it was made for. */
+  isCashier(ws, nick) {
+    const c = this.cashier();
+    return !!c.key_hash && c.nick.toLowerCase() === nick.toLowerCase() && ws.deserializeAttachment()?.cashier === c.key_hash;
+  }
+
+  /** The orders for ore that wait, all a cashier sees. Their own are the seller's to answer. */
+  cashierOrders(nick) {
+    return this.sql.exec(`SELECT nick, item, ores FROM orders o WHERE away = 1 AND place = ? AND nick <> ? ${CURRENT} ORDER BY ts LIMIT ?`,
+      ORE_PLACE, nick, MAX_OPEN_REQUESTS).toArray();
+  }
+
+  /** Tells one connection whether it is named, whether its key was taken, and then what waits for it. */
+  cashierState(ws, nick) {
+    const on = this.isCashier(ws, nick);
+    this.send(ws, { t: "cashier", named: this.cashier().nick?.toLowerCase() === nick.toLowerCase(), on });
+    if (on) this.send(ws, { t: "cashier_orders", orders: this.cashierOrders(nick) });
+  }
+
+  pushCashier() {
+    const nick = this.cashier().nick;
+    if (!nick) return;
+    for (const ws of this.sockets(nick)) {
+      if (this.isCashier(ws, nick)) this.send(ws, { t: "cashier_orders", orders: this.cashierOrders(nick) });
+    }
+  }
+
+  /** The seller names a cashier and gets their key, takes the right back, or changes the rate. */
+  async manageCashier(ws, nick, m) {
+    if (nick.toLowerCase() !== SELLER) return this.send(ws, { t: "error", code: "not_seller" });
+    const fail = (code) => this.send(ws, { t: "shop_error", code });
+    let key = null;
+    let hash = null;
+    if (m.t === "cashier_set") {
+      if (!isNick(m.nick) || m.nick.toLowerCase() === SELLER) return fail("nick");
+      key = randomKey();
+      hash = await sha256(key); // only this stays: the key itself is told once, to the seller
+    }
+    const before = this.cashier().nick;
+    if (m.t === "cashier_set") {
+      // The count of what was handed out goes on for the same player and starts anew for another.
+      this.sql.exec(`UPDATE cashiers SET sold = CASE WHEN nick = ? THEN sold ELSE 0 END, ores = CASE WHEN nick = ? THEN ores ELSE 0 END,
+        nick = ?, key_hash = ?, active = 0 WHERE place = ?`, m.nick, m.nick, m.nick, hash, ORE_PLACE);
+    } else if (m.t === "cashier_revoke") {
+      this.sql.exec("UPDATE cashiers SET nick = NULL, key_hash = NULL, active = 0, sold = 0, ores = 0 WHERE place = ?", ORE_PLACE);
+    } else {
+      if (!Number.isInteger(m.rate) || m.rate < 1 || m.rate > MAX_PRICE) return fail("price");
+      this.sql.exec("UPDATE cashiers SET rate = ? WHERE place = ?", m.rate, ORE_PLACE);
+    }
+    this.pushShop();
+    for (const who of new Set([before, this.cashier().nick].filter(Boolean).map((n) => n.toLowerCase()))) {
+      for (const s of this.sockets(who)) this.cashierState(s, this.nickOf(s));
+    }
+    if (key) this.send(ws, { t: "cashier_key", nick: m.nick, key });
+  }
+
+  /** The named player shows their key. Neither the name alone nor the key alone is enough. */
+  async cashierLogin(ws, nick, m) {
+    const hash = typeof m.key === "string" && m.key.length <= 100 ? await sha256(m.key) : "";
+    const c = this.cashier();
+    if (hash && c.key_hash === hash && c.nick.toLowerCase() === nick.toLowerCase()) {
+      this.keep(ws, { cashier: hash });
+      if (!c.active) {
+        this.sql.exec("UPDATE cashiers SET active = 1 WHERE place = ?", ORE_PLACE);
+        this.pushShop(); // buyers may be told whom to hand the ore to
+      }
+    }
+    this.cashierState(ws, nick);
+  }
+
+  /** The cashier has the ore and hands the thing over, or throws the order away. Nothing else is theirs to do. */
+  cashierAnswer(ws, nick, m) {
+    if (!this.isCashier(ws, nick)) return this.send(ws, { t: "error", code: "not_cashier" });
+    if (!isNick(m.nick) || typeof m.item !== "string" || typeof m.ok !== "boolean") return this.send(ws, { t: "error", code: "bad_item" });
+    const row = this.cashierOrders(nick).find((o) => o.nick.toLowerCase() === m.nick.toLowerCase() && o.item === m.item);
+    if (!row || (m.ok && this.priceOf(row.item, row.nick) === undefined)) return this.cashierState(ws, nick);
+    if (m.ok) {
+      this.sql.exec("UPDATE cashiers SET sold = sold + 1, ores = ores + ? WHERE place = ?", row.ores ?? 0, ORE_PLACE);
+      this.unlock(row.nick, row.item);
+      this.pushShop([SELLER]); // the count of what was handed out
+    } else {
+      this.sql.exec("DELETE FROM orders WHERE nick = ? AND item = ?", row.nick, row.item);
+      this.pushOrders(row.nick);
+      this.pushOrders(SELLER);
+    }
   }
 
   // ---- phone numbers ----
@@ -1333,10 +1504,11 @@ export class Hub extends DurableObject {
     const a = ws.deserializeAttachment();
     if (!a?.nick || (!a.peer && !a.room) || data.byteLength > MAX_CALL_FRAME) return;
     const now = Date.now();
-    let r = this.callRate.get(ws);
+    const key = a.nick.toLowerCase();
+    let r = this.callRate.get(key);
     if (!r || now - r.start > 10_000) {
       r = { start: now, count: 0, bytes: 0 };
-      this.callRate.set(ws, r);
+      this.callRate.set(key, r);
     }
     r.bytes += data.byteLength;
     if (++r.count > CALL_FRAMES_PER_10S || r.bytes > CALL_BYTES_PER_10S) return;
@@ -1360,7 +1532,7 @@ export class Hub extends DurableObject {
     if (m.off === true) {
       msg.off = true;
     } else {
-      if (![m.x, m.y, m.z, m.yaw].every(Number.isInteger)) return this.send(ws, { t: "error", code: "bad_loc" });
+      if (![m.x, m.y, m.z, m.yaw].every(Number.isInteger) || !inWorld(m.x, m.y, m.z)) return this.send(ws, { t: "error", code: "bad_loc" });
       Object.assign(msg, { x: m.x, y: m.y, z: m.z, yaw: m.yaw, dim: String(m.dim ?? "").slice(0, 64), server: String(m.server ?? "").slice(0, 128) });
     }
     for (const name of to) if (!this.hides(nick, name)) this.sendTo(name, msg);
@@ -1379,12 +1551,19 @@ export class Hub extends DurableObject {
     }
   }
 
+  /** A connection has its own count; the player has one more, so that opening many connections gains little. */
   limited(ws, rate, max) {
+    if (this.over(rate, ws, max)) return true;
+    const nick = this.nickOf(ws);
+    return nick !== null && this.over(rate, nick.toLowerCase(), max * PLAYER_ROOM);
+  }
+
+  over(rate, key, max) {
     const now = Date.now();
-    let r = rate.get(ws);
+    let r = rate.get(key);
     if (!r || now - r.start > 10_000) {
       r = { start: now, count: 0 };
-      rate.set(ws, r);
+      rate.set(key, r);
     }
     return ++r.count > max;
   }
@@ -1397,7 +1576,7 @@ export class Hub extends DurableObject {
     }
     if (data.length > MAX_UPLOAD_FRAME) return this.send(ws, { t: "error", code: "bad_frame" });
     // Faces and group calls are counted apart from messages, and so are the lists of music listeners.
-    const side = data.startsWith('{"t":"avatar_get"') || data.startsWith('{"t":"case_get"') || data.startsWith('{"t":"group_call"')
+    const side = data.startsWith('{"t":"avatar_get"') || data.startsWith('{"t":"case_get"') || data.startsWith('{"t":"group_avatar_get"') || data.startsWith('{"t":"group_call"')
       || data.startsWith('{"t":"personal_get"');
     const radio = data.startsWith('{"t":"radio');
     const music = data.startsWith('{"t":"music_to"') || radio;
@@ -1430,11 +1609,11 @@ export class Hub extends DurableObject {
       return this.send(ws, { t: "error", code: "bad_json" });
     }
     const big = m?.t === "upload" || m?.t === "feed_post" || m?.t === "feed_part" || m?.t === "story_post";
-    const max = big ? MAX_UPLOAD_FRAME :m?.t === "avatar" || m?.t === "case" || m?.t === "personal" ? MAX_AVATAR_FRAME : MAX_FRAME;
-    if (!m || typeof m !== "object" || data.length > max) {
+    const max = big ? MAX_UPLOAD_FRAME :m?.t === "avatar" || m?.t === "case" || m?.t === "personal" || m?.t === "group_avatar" ? MAX_AVATAR_FRAME : MAX_FRAME;
+    if (!m || typeof m !== "object" || typeof m.t !== "string" || data.length > max) {
       return this.send(ws, { t: "error", code: "bad_frame" });
     }
-    if (side && !["avatar_get", "case_get", "group_call", "personal_get"].includes(m.t)) return; // a second "t" in the frame
+    if (side && !["avatar_get", "case_get", "group_avatar_get", "group_call", "personal_get"].includes(m.t)) return; // a second "t" in the frame
     if (music && (radio ? !String(m.t).startsWith("radio_") : m.t !== "music_to")) return;
     if (game && m.t !== "game") return;
     if (table && m.t !== "table") return;
@@ -1452,6 +1631,8 @@ export class Hub extends DurableObject {
         case "add_member": return this.addMember(ws, nick, m);
         case "leave": return this.leave(ws, nick, m);
         case "rename": return this.rename(ws, nick, m);
+        case "group_avatar": return this.groupPicture(ws, nick, m);
+        case "group_avatar_get": return this.groupPictureGet(ws, nick, m);
         case "send": return this.sendMessage(ws, nick, m);
         case "upload": return this.upload(ws, nick, m);
         case "media": return this.media(ws, nick, m);
@@ -1474,6 +1655,11 @@ export class Hub extends DurableObject {
         case "paid":
         case "grant":
         case "dismiss": return this.selling(ws, nick, m);
+        case "cashier_set":
+        case "cashier_revoke":
+        case "cashier_rate": return await this.manageCashier(ws, nick, m);
+        case "cashier_login": return await this.cashierLogin(ws, nick, m);
+        case "cashier_answer": return this.cashierAnswer(ws, nick, m);
         case "blocks": return this.setBlocks(ws, nick, m);
         case "avatar": return this.setPicture(ws, nick, m, "avatars");
         case "avatar_get": return this.picture(ws, nick, m, "avatars");
@@ -1489,6 +1675,8 @@ export class Hub extends DurableObject {
         case "stash_list": return this.stashList(ws, nick, m);
         case "stash_add": return this.stashAdd(ws, nick, m);
         case "stash_take": return this.stashTake(ws, nick, m);
+        case "dark": return this.dark.handle(ws, nick, m);
+        case "scores": return this.scores(ws, nick, m);
         case "my_ideas": return this.send(ws, this.ideasFor(nick));
         case "idea_reply": return this.replyIdea(ws, nick, m);
         case "idea_delete": return this.deleteIdea(ws, nick, m);
@@ -1548,7 +1736,10 @@ export class Hub extends DurableObject {
     this.radioRate.delete(ws);
     this.radioOff(ws);
     this.radioLeave(ws);
+    // The other end of a call under another name cannot see in the online list that the caller is gone.
+    const worn = ws.deserializeAttachment();
     ws.serializeAttachment({ nick: null });
+    if (worn?.alias && (worn.peer || worn.ringing)) this.sendTo(worn.peer ?? worn.ringing, { t: "call", from: worn.alias, op: "end" });
     if (nick) {
       this.forgetListener(nick);
       if (room) this.pushRoom(room);
@@ -1580,9 +1771,9 @@ export class Hub extends DurableObject {
     } else {
       nick = row.nick;
     }
-    this.sql.exec("UPDATE users SET digits = ?, phones = ?, wear = ?, requests = ? WHERE nick = ?",
+    this.sql.exec("UPDATE users SET digits = ?, phones = ?, wear = ?, requests = ?, dark = ? WHERE nick = ?",
       m.digits === DIGITS ? DIGITS : null, m.phones === true ? 1 : null, m.wear === true ? 1 : null,
-      m.requests === true ? 1 : null, nick);
+      m.requests === true ? 1 : null, m.dark === true ? 1 : null, nick);
     this.stopMusic(ws);
     this.radioOff(ws);
     this.radioLeave(ws);
@@ -1611,8 +1802,9 @@ export class Hub extends DurableObject {
     } catch (e) {
       console.error(e); // a phone without a number still logs in
     }
-    this.send(ws, { t: "welcome", protocol: PROTOCOL, more: true, games: true, feed: true, table: true, market: true, nick,chats, online: this.onlineFor(nick), hidden: this.hiddenFrom(nick),
+    this.send(ws, { t: "welcome", protocol: PROTOCOL, more: true, games: true, feed: true, table: true, market: true, services: true, dark: true, nick, chats, online: this.onlineFor(nick), hidden: this.hiddenFrom(nick),
       rooms, avatars: versions("avatars"), cases: versions("cases"), ...this.shopFor(nick), owned: this.owned(nick), orders: this.ordersFor(nick), requests: this.takesRequests(), phones: this.phoneList(), numbers });
+    if (this.cashier().nick?.toLowerCase() === nick.toLowerCase()) this.cashierState(ws, nick);
     if (nick.toLowerCase() === SELLER) { // ideas that came while the author was away
       const waiting = this.sql.exec("SELECT COUNT(*) AS n FROM ideas WHERE status = 'new' AND nick <> ?", nick).one().n;
       if (waiting > 0) this.send(ws, { t: "ideas_waiting", n: waiting });
@@ -1635,6 +1827,7 @@ export class Hub extends DurableObject {
       name: c.name,
       owner: c.owner,
       members: members.map((x) => x.nick),
+      pic: this.sql.exec("SELECT ts FROM group_avatars WHERE chat = ?", id).toArray()[0]?.ts ?? 0,
       last: last && messageJson(last),
       unread,
     };
@@ -1668,9 +1861,13 @@ export class Hub extends DurableObject {
   }
 
   createGroup(ws, nick, m) {
-    const name = String(m.name ?? "").trim().slice(0, MAX_NAME);
+    const name = oneLine(m.name, MAX_NAME);
     if (!name) return this.send(ws, { t: "error", code: "bad_name" });
-    const list = Array.isArray(m.members) ? m.members.filter((x) => isNick(x)) : [];
+    const made = this.sql.exec("SELECT COUNT(*) AS n FROM chats WHERE kind = 'group' AND owner = ? AND created > ?",
+      nick, Date.now() - 3_600_000).one().n;
+    if (made >= GROUPS_PER_HOUR) return this.send(ws, { t: "error", code: "slow_down" });
+    // Whoever blocked the maker is left out.
+    const list = Array.isArray(m.members) ? m.members.filter((x) => isNick(x) && !this.hides(x, nick)) : [];
     const unique = new Map([[nick.toLowerCase(), nick]]);
     for (const x of list) unique.set(x.toLowerCase(), x);
     if (unique.size > MAX_GROUP) return this.send(ws, { t: "error", code: "too_many" });
@@ -1688,14 +1885,15 @@ export class Hub extends DurableObject {
     if (!isNick(m.nick ?? "")) return this.send(ws, { t: "error", code: "bad_nick" });
     const count = this.sql.exec("SELECT COUNT(*) AS n FROM members WHERE chat = ?", m.chat).one().n;
     if (count >= MAX_GROUP) return this.send(ws, { t: "error", code: "too_many" });
-    this.sql.exec("INSERT OR IGNORE INTO members (chat, nick, read_id) VALUES (?, ?, 0)", m.chat, m.nick);
+    if (!this.hides(m.nick, nick)) this.sql.exec("INSERT OR IGNORE INTO members (chat, nick, read_id) VALUES (?, ?, 0)", m.chat, m.nick);
     this.pushChat(m.chat);
     this.pushRoom(m.chat);
   }
 
   leave(ws, nick, m) {
     const c = this.sql.exec("SELECT kind FROM chats WHERE id = ?", m.chat ?? "").toArray()[0];
-    if (!c || c.kind !== "group" || !this.isMember(m.chat, nick)) return this.send(ws, { t: "error", code: "no_chat" });
+    // A chat with a masked sender is thrown away this way too.
+    if (!c || (c.kind !== "group" && c.kind !== "anon") || !this.isMember(m.chat, nick)) return this.send(ws, { t: "error", code: "no_chat" });
     for (const s of this.sockets(nick)) if (s.deserializeAttachment()?.room === m.chat) this.leaveRoom(s);
     this.sql.exec("DELETE FROM members WHERE chat = ? AND nick = ?", m.chat, nick);
     this.sendTo(nick, { t: "left", chat: m.chat });
@@ -1703,17 +1901,49 @@ export class Hub extends DurableObject {
   }
 
   rename(ws, nick, m) {
-    const name = String(m.name ?? "").trim().slice(0, MAX_NAME);
-    const c = this.sql.exec("SELECT kind FROM chats WHERE id = ?", m.chat ?? "").toArray()[0];
-    if (!name || !c || c.kind !== "group" || !this.isMember(m.chat, nick)) return this.send(ws, { t: "error", code: "no_chat" });
+    const name = oneLine(m.name, MAX_NAME);
+    if (!name || !this.inGroup(m.chat, nick)) return this.send(ws, { t: "error", code: "no_chat" });
     this.sql.exec("UPDATE chats SET name = ? WHERE id = ?", name, m.chat);
     this.pushChat(m.chat);
   }
 
+  inGroup(chat, nick) {
+    if (typeof chat !== "string" || !chat.startsWith("g:")) return false;
+    return this.sql.exec("SELECT 1 FROM chats WHERE id = ? AND kind = 'group'", chat).toArray().length > 0 && this.isMember(chat, nick);
+  }
+
+  /** A group's picture: any member may set it, as with its name. The frame's "nick" is the group's id. */
+  groupPicture(ws, nick, m) {
+    if (!this.inGroup(m.nick, nick)) return this.send(ws, { t: "error", code: "no_chat" });
+    if (typeof m.data !== "string") return this.send(ws, { t: "error", code: "bad_media" });
+    if (m.data) {
+      let bytes;
+      try {
+        bytes = fromBase64(m.data);
+      } catch {
+        return this.send(ws, { t: "error", code: "bad_media" });
+      }
+      if (bytes.length > MAX_AVATAR || bytes[0] !== 0xff || bytes[1] !== 0xd8) return this.send(ws, { t: "error", code: "bad_media" });
+      this.sql.exec("INSERT OR REPLACE INTO group_avatars (chat, data, ts) VALUES (?, ?, ?)", m.nick, bytes.buffer, Date.now());
+    } else {
+      this.sql.exec("DELETE FROM group_avatars WHERE chat = ?", m.nick);
+    }
+    this.pushChat(m.nick);
+  }
+
+  groupPictureGet(ws, nick, m) {
+    if (!this.inGroup(m.nick, nick)) return this.send(ws, { t: "error", code: "no_chat" });
+    const row = this.sql.exec("SELECT data, ts FROM group_avatars WHERE chat = ?", m.nick).toArray()[0];
+    this.send(ws, { t: "group_avatar_data", nick: m.nick, ...(row ? { v: row.ts, data: toBase64(row.data) } : { v: 0 }) });
+  }
+
   sendMessage(ws, nick, m) {
-    const text = String(m.text ?? "").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trim().slice(0, MAX_TEXT);
+    // No colour codes or marks that turn the writing around; tabs and line breaks stay.
+    const text = String(m.text ?? "").replace(/[\u0000-\u0008\u000b-\u001f\u007f§\u2028-\u202e\u2066-\u2069]/g, "").trim().slice(0, MAX_TEXT);
     if (!text) return;
-    if (!this.isMember(m.chat ?? "", nick)) return this.send(ws, { t: "error", code: "no_chat" });
+    if (typeof m.as === "string" && m.as) return this.dark.maskedText(ws, nick, m, text);
+    // Nobody answers into a chat with a masked sender: there is no one on the other side.
+    if (!this.isMember(m.chat ?? "", nick) || String(m.chat).startsWith("a:")) return this.send(ws, { t: "error", code: "no_chat" });
     this.post(ws, nick, m.chat, text, null, m.nonce);
   }
 
@@ -1735,7 +1965,7 @@ export class Hub extends DurableObject {
   upload(ws, nick, m) {
     // The nonce says which of the phone's messages did not make it.
     const fail = (code) => this.send(ws, { t: "error", code, nonce: m.nonce });
-    if (!this.isMember(m.chat ?? "", nick)) return fail("no_chat");
+    if (!this.isMember(m.chat ?? "", nick) || String(m.chat).startsWith("a:")) return fail("no_chat");
     if ((m.kind !== "photo" && m.kind !== "voice") || typeof m.data !== "string") return fail("bad_media");
     let bytes;
     try {
@@ -2324,7 +2554,7 @@ export class Hub extends DurableObject {
     const me = nick.toLowerCase();
     const named = (x) => (x && !this.apart(nick, x) ? x : "");
     return this.sql.exec(
-      `SELECT m.id, m.nick AS "from", m.title, m.text, m.price, m.item, m.ends, m.bid, m.bidder, m.bids, m.buyer, m.offer, m.done, m.ts,
+      `SELECT m.id, m.nick AS "from", m.title, m.text, m.price, m.item, m.service, m.ends, m.bid, m.bidder, m.bids, m.buyer, m.offer, m.done, m.ts,
          (SELECT COUNT(*) FROM market_reviews WHERE seller = m.nick AND gone = 0) AS reviews,
          (SELECT AVG(stars) FROM market_reviews WHERE seller = m.nick AND gone = 0) AS rating,
          r.stars, r.text AS words
@@ -2332,8 +2562,9 @@ export class Hub extends DurableObject {
        WHERE (m.gone = 0 OR m.buyer = ?) AND (m.nick = ? OR m.buyer = ? OR NOT EXISTS (SELECT 1 FROM blocks b
          WHERE (b.owner = ? AND b.nick = m.nick) OR (b.owner = m.nick AND b.nick = ?))) AND ${where}
        ORDER BY m.id DESC LIMIT ?`, nick, nick, nick, nick, nick, ...args, limit)
-      .toArray().map(({ ends, done, bidder, buyer, offer, rating, stars, words, ...r }) => ({
+      .toArray().map(({ service, ends, done, bidder, buyer, offer, rating, stars, words, ...r }) => ({
         ...r,
+        service: service > 0,
         auction: ends > 0,
         ...(ends > 0 && !done ? { left: Math.max(0, ends - now) } : {}),
         done: done > 0,
@@ -2383,22 +2614,27 @@ export class Hub extends DurableObject {
     const hours = m.hours ?? 0; // 0 for a plain sale
     if (!title) return fail("title");
     if (!isSum(m.price)) return fail("price");
-    if (hours !== 0 && !BAZAAR_HOURS.includes(hours)) return fail("bad");
+    const service = m.service === true;
+    if (hours !== 0 && (service || !BAZAAR_HOURS.includes(hours))) return fail("bad");
     const spent = this.bazaarSpent("post", nick);
     if (spent.mine >= BAZAAR_PER_HOUR) return fail("limit");
     if (spent.n >= BAZAAR_ALL_PER_HOUR) return fail("busy");
     if (this.sql.exec("SELECT COUNT(*) AS n FROM market WHERE done = 0 AND nick = ?", nick).one().n >= BAZAAR_OPEN) return fail("too_many");
     if (this.sql.exec("SELECT COUNT(*) AS n FROM market WHERE done = 0").one().n >= BAZAAR_ALL_OPEN) return fail("full");
-    const item = typeof m.item === "string" && BAZAAR_ITEM_ID.test(m.item) ? m.item : "";
+    const item = !service && typeof m.item === "string" && BAZAAR_ITEM_ID.test(m.item) ? m.item : "";
     const now = Date.now();
-    const id = this.sql.exec("INSERT INTO market (nick, title, text, price, item, ends, ts) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
-      nick, title, text, m.price, item, hours ? now + hours * 3_600_000 : 0, now).one().id;
+    const id = this.sql.exec("INSERT INTO market (nick, title, text, price, item, service, ends, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+      nick, title, text, m.price, item, service ? 1 : 0, hours ? now + hours * 3_600_000 : 0, now).one().id;
     this.sql.exec("INSERT INTO market_log (nick, kind, ts) VALUES (?, 'post', ?)", nick, now);
-    // Here and not at every frame: only new listings make the finished ones too many.
-    this.sql.exec("DELETE FROM market WHERE id IN (SELECT id FROM market WHERE done > 0 ORDER BY done DESC, id DESC LIMIT -1 OFFSET ?)",
-      BAZAAR_DONE_KEEP);
+    this.bazaarPrune();
     if (hours) this.bazaarAlarm();
     this.send(ws, { t: "market_posted", nonce, item: this.bazaarOne(nick, id) });
+  }
+
+  /** Drops the oldest finished ones over the limit: called where new rows appear, not at every frame. */
+  bazaarPrune() {
+    this.sql.exec("DELETE FROM market WHERE id IN (SELECT id FROM market WHERE done > 0 ORDER BY done DESC, id DESC LIMIT -1 OFFSET ?)",
+      BAZAAR_DONE_KEEP);
   }
 
   /** The refusal, and the listing as it stands now. */
@@ -2448,9 +2684,18 @@ export class Hub extends DurableObject {
     const fail = (code) => this.bazaarFail(ws, code, item);
     if (item.done || item.offer.toLowerCase() !== nick.toLowerCase()) return fail("closed");
     if (typeof m.yes !== "boolean") return fail("bad");
-    if (m.yes) this.sql.exec("UPDATE market SET done = ?, buyer = offer, offer = NULL, told = 2 WHERE id = ?", Date.now(), m.id);
+    let deal = 0;
+    if (m.yes && item.service) {
+      // The service stays up for the next customer; this order is a finished deal of its own, to be paid and reviewed.
+      const now = Date.now();
+      deal = this.sql.exec(`INSERT INTO market (nick, title, text, price, item, service, buyer, done, told, ts)
+        SELECT nick, title, text, price, item, 1, offer, ?, 2, ? FROM market WHERE id = ? RETURNING id`, now, now, m.id).one().id;
+      this.bazaarPrune();
+    }
+    if (m.yes && !item.service) this.sql.exec("UPDATE market SET done = ?, buyer = offer, offer = NULL, told = 2 WHERE id = ?", Date.now(), m.id);
     else this.sql.exec("UPDATE market SET offer = NULL WHERE id = ?", m.id);
     this.bazaarShow(ws, nick, m.id);
+    if (deal) this.send(ws, { t: "market_deal", from: m.id, item: this.bazaarOne(nick, deal) });
     // The seller's page, if it is open, changes with it.
     for (const s of this.sockets(item.from)) if (s.deserializeAttachment()?.market) this.bazaarShow(s, item.from, m.id);
     if (m.yes) this.bazaarTell(item.from);
@@ -2551,6 +2796,21 @@ export class Hub extends DurableObject {
     this.sendTo(row.nick, { t: "idea_update", idea: { ...this.ideaJson({ ...row, status: to, reply: text }), nick: row.nick } });
   }
 
+  // ---- the arcade's table of results ----
+
+  /** A game runs on the player's own side, so a result is only as honest as their phone. Each keeps their best. */
+  scores(ws, nick, m) {
+    if (!SCORE_GAMES.includes(m.game)) return this.send(ws, { t: "error", code: "bad_game" });
+    if (Number.isInteger(m.score) && m.score > 0 && m.score <= MAX_SCORE) {
+      this.sql.exec(`INSERT INTO scores (game, nick, score, ts) VALUES (?, ?, ?, ?)
+        ON CONFLICT (game, nick) DO UPDATE SET score = excluded.score, ts = excluded.ts WHERE excluded.score > scores.score`,
+        m.game, nick, m.score, Date.now());
+    }
+    const list = this.sql.exec("SELECT nick, score FROM scores WHERE game = ? ORDER BY score DESC, ts LIMIT 50", m.game).toArray()
+      .filter((r) => !this.hides(r.nick, nick) && !this.hides(nick, r.nick)).slice(0, 20);
+    this.send(ws, { t: "scores", game: m.game, list });
+  }
+
   // ---- the darknet's stashes ----
 
   /** Those on the player's game server that are public, left for them or their own. Who left one is never told. */
@@ -2569,7 +2829,7 @@ export class Hub extends DurableObject {
   stashAdd(ws, nick, m) {
     const note = written(m.note, MAX_STASH_NOTE);
     const to = typeof m.to === "string" && isNick(m.to) ? m.to : "";
-    if (!note || ![m.x, m.y, m.z].every(Number.isInteger) || (m.to && !to)) return this.stashList(ws, nick, m);
+    if (!note || ![m.x, m.y, m.z].every(Number.isInteger) || !inWorld(m.x, m.y, m.z) || (m.to && !to)) return this.stashList(ws, nick, m);
     const out = this.sql.exec("SELECT COUNT(*) AS n FROM stashes WHERE author = ?", nick).one().n;
     if (out >= STASHES_PER_NICK) return this.stashList(ws, nick, m, true);
     this.sql.exec("INSERT INTO stashes (author, dest, server, dim, x, y, z, note, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",

@@ -274,7 +274,7 @@ public class MapsApp extends App {
         Set<String> out = new LinkedHashSet<>();
         for (String n : PhoneConfig.get().shareWith) out.add(n);
         List<String> names = new ArrayList<>(Messenger.onlineNames());
-        for (Messenger.Chat c : Messenger.chats()) if (!c.group()) names.add(c.title());
+        for (Messenger.Chat c : Messenger.chats()) if (c.direct()) names.add(c.title());
         for (String n : names)
             if (!n.equalsIgnoreCase(Messenger.me()) && out.stream().noneMatch(n::equalsIgnoreCase)) out.add(n);
         return new ArrayList<>(out);

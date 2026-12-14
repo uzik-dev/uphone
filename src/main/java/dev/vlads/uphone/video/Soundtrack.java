@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * The sound of a video being filmed: the player's microphone, and the sounds the game plays meanwhile as heard from
@@ -38,6 +39,20 @@ public final class Soundtrack implements SoundEventListener {
     private final List<short[]> spoken = new ArrayList<>();
     private int spokenAt;
     private Mic mic;
+
+    /** A piece of another player's voice, and the sample it starts at. */
+    private record Heard(int at, short[] samples) {
+    }
+
+    /** The track being filmed with voices on, which the voice mod's thread feeds; null when there is none. */
+    private static volatile Soundtrack listening;
+    /** At most twenty minutes of 20 ms pieces, from however many speakers. */
+    private static final int MAX_HEARD = 60_000;
+    private final List<Heard> heard = new ArrayList<>();
+    /** Where each speaker's next piece goes. Guarded by {@link #heard}. */
+    private final Map<UUID, Integer> nextAt = new HashMap<>();
+    /** How far each player in sight is from the camera, noted on the game thread for the voice mod's. */
+    private volatile Map<UUID, Float> far = Map.of();
 
     /** One sound of the game: where it starts, and how loud it was tick by tick. */
     private static final class Voice {
@@ -67,8 +82,38 @@ public final class Soundtrack implements SoundEventListener {
     public static Soundtrack start(boolean microphone) {
         Soundtrack s = new Soundtrack();
         Minecraft.getInstance().getSoundManager().addListener(s);
-        if (microphone) s.mic = Mic.open(s::heard);
+        if (microphone) {
+            s.mic = Mic.open(s::heard);
+            listening = s;
+        }
         return s;
+    }
+
+    /**
+     * Another player's voice as the voice mod is about to play it: 48 kHz, one channel, any thread. With a range the
+     * voice comes from a player and fades with their distance from the camera.
+     */
+    public static void otherVoice(UUID who, short[] raw, float range) {
+        Soundtrack s = listening;
+        if (s != null && who != null && raw != null) s.add(who, raw, range);
+    }
+
+    private void add(UUID who, short[] raw, float range) {
+        Float distance = far.get(who);
+        float gain = range > 0 && distance != null ? Mth.clamp(1 - distance / range, 0.15f, 1) : 1;
+        short[] samples = new short[raw.length / 3]; // down to the track's 16 kHz
+        for (int i = 0; i < samples.length; i++) {
+            samples[i] = (short) ((raw[3 * i] + raw[3 * i + 1] + raw[3 * i + 2]) / 3 * gain);
+        }
+        synchronized (heard) {
+            if (heard.size() >= MAX_HEARD) return;
+            // One speaker's pieces follow each other; after a pause they start again from the present.
+            int now = now();
+            Integer next = nextAt.get(who);
+            int at = next == null || next < now - RATE / 5 || next > now + RATE / 2 ? Math.max(0, now - samples.length) : next;
+            nextAt.put(who, at + samples.length);
+            heard.add(new Heard(at, samples));
+        }
     }
 
     private int now() {
@@ -111,7 +156,14 @@ public final class Soundtrack implements SoundEventListener {
 
     /** Follows the sounds still playing: a loop ends when the game stops it. */
     public void tick() {
-        SoundManager manager = Minecraft.getInstance().getSoundManager();
+        Minecraft mc = Minecraft.getInstance();
+        if (listening == this && mc.level != null) {
+            Vec3 ear = mc.gameRenderer.mainCamera().position();
+            Map<UUID, Float> seen = new HashMap<>();
+            for (var p : mc.level.players()) seen.put(p.getUUID(), (float) ear.distanceTo(p.position()));
+            far = seen;
+        }
+        SoundManager manager = mc.getSoundManager();
         int now = now();
         for (Voice v : voices) {
             if (v.done) continue;
@@ -126,6 +178,7 @@ public final class Soundtrack implements SoundEventListener {
 
     public void stop() {
         Minecraft.getInstance().getSoundManager().removeListener(this);
+        if (listening == this) listening = null;
         if (mic != null) mic.close();
         mic = null;
     }
@@ -136,9 +189,16 @@ public final class Soundtrack implements SoundEventListener {
         synchronized (spoken) {
             voice = new ArrayList<>(spoken);
         }
-        if (length <= 0 || voices.isEmpty() && voice.isEmpty()) return null;
+        List<Heard> others;
+        synchronized (heard) {
+            others = new ArrayList<>(heard);
+        }
+        if (length <= 0 || voices.isEmpty() && voice.isEmpty() && others.isEmpty()) return null;
         float[] sum = new float[length];
         speech(sum, voice);
+        for (Heard h : others) {
+            for (int i = 0; i < h.samples.length && h.at + i < length; i++) sum[h.at + i] += h.samples[i];
+        }
         // How much of every file is needed, then each is read once.
         Map<Identifier, Float> seconds = new HashMap<>();
         for (Voice v : voices) {

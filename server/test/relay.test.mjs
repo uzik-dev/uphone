@@ -855,6 +855,48 @@ for (const x of [tia, ...lenders]) x.close();
 for (const x of [max, ned, ola]) x.close();
 
 }
+
+// Hardening: blocks in groups, limits kept per player, cleaned text, coordinates of a real world.
+{
+const uma = client("Uma_" + run, "token-of-uma-" + run + "-xxxxxxxx");
+const vic = client("Vic_" + run, "token-of-vic-" + run + "-xxxxxxxx");
+await uma.connect();
+await vic.connect();
+vic.send({ t: "blocks", nicks: [uma.nick] });
+await new Promise((r) => setTimeout(r, 300));
+uma.forget();
+uma.send({ t: "create_group", name: "§cРед\u202eгруппа", members: [vic.nick] });
+const own = await uma.wait((m) => m.t === "chat" && m.open);
+check(own.chat.members.length === 1, "one who blocked the maker is not put into the group");
+check(!/[§\u202e]/.test(own.chat.name), "a group's name carries no colour codes or turned writing");
+uma.send({ t: "add_member", chat: own.chat.id, nick: vic.nick });
+const after = await uma.wait((m) => m.t === "chat" && m.chat.id === own.chat.id);
+check(after.chat.members.length === 1, "nor added to it later");
+uma.send({ t: "send", chat: own.chat.id, text: "§4a\u202eb\nc", nonce: "s1" });
+check((await uma.wait((m) => m.t === "msg" && m.nonce === "s1")).text === "4ab\nc", "a message keeps its lines and loses the marks");
+uma.forget();
+uma.send({ t: "stash_add", server: "far.example", dim: "overworld", x: 2000000000, y: 64, z: 0, note: "далеко", to: "" });
+check((await uma.wait((m) => m.t === "stashes")).list.length === 0, "a stash outside the world is not kept");
+for (let i = 1; i < 10; i++) {
+  uma.send({ t: "create_group", name: "g" + i, members: [] });
+  await uma.wait((m) => m.t === "chat" && m.open);
+}
+uma.send({ t: "create_group", name: "one too many", members: [] });
+check((await uma.wait((m) => m.t === "error")).code === "slow_down", "groups made in an hour are limited");
+await new Promise((r) => setTimeout(r, 10_500)); // a fresh count
+const more = [uma];
+for (let i = 0; i < 3; i++) {
+  const x = client(uma.nick, "token-of-uma-" + run + "-xxxxxxxx");
+  await x.connect(); // the greeting comes before the connection has a name, so it is not counted for the player
+  more.push(x);
+}
+// Four connections of 25 frames each: every one is under its own limit, together they are over the player's.
+for (const x of more) {
+  for (let i = 0; i < 25; i++) x.send({ t: "ping" });
+}
+check((await more[3].wait((m) => m.t === "error")).code === "slow_down", "more connections give little more room");
+for (const x of [vic, ...more]) x.close();
+}
 for (const x of [a, b, c, thief]) x.close();
 console.log(failures ? failures + " check(s) failed" : "all relay checks passed");
 process.exit(failures ? 1 : 0);

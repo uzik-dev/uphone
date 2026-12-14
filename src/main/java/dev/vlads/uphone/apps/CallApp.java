@@ -234,7 +234,7 @@ public class CallApp extends App {
             if (i < groups.size()) {
                 Messenger.Chat c = groups.get(i);
                 int in = Calls.inRoom(c.id).size();
-                Avatar.group(g, x + 16, y + 5, 28);
+                Avatar.group(g, c.id, x + 16, y + 5, 28, 0xFFFFFFFF);
                 Draw.text(g, Draw.fit(c.shown(), cw - 100), x + 54, y + (in > 0 ? 9 : 15), Ui.LABEL);
                 if (in > 0) Draw.text(g, tr("uphone.call.ongoing", in), x + 54, y + 21, GREEN);
             } else {
@@ -382,6 +382,11 @@ public class CallApp extends App {
         else own(g, sx, sy, sw, sh);
         if (!broad) Draw.cornerMask(g, sx, sy, sw, sh, 8, 0xFF26335A);
 
+        // The phone's own screen in place of the camera.
+        boolean shown = CallMedia.sharing;
+        Draw.roundRect(g, 12, SHARE_Y, SHARE_W, 16, 8, shown ? 0xFFFF453A : Draw.inside(mx, my, 12, SHARE_Y, SHARE_W, 16) ? 0xAA000000 : 0x77000000);
+        Draw.centered(g, Draw.fit(tr(shown ? "uphone.call.share_stop" : "uphone.call.share"), SHARE_W - 8), 12 + SHARE_W / 2, SHARE_Y + 4, 0xFFFFFFFF);
+
         // microphone, speaker, camera off, flip, hang up
         Draw.roundRect(g, (w - bar()) / 2, BUTTON_Y - R - 6, bar(), R * 2 + 12, R + 6, 0x66000000);
         button(g, x(0), BUTTON_Y, VR, CallMedia.micMuted ? 0xFFFFFFFF : 0x44FFFFFF, "mic", mx, my);
@@ -399,6 +404,8 @@ public class CallApp extends App {
             Draw.centered(g, tr("uphone.call.bg." + CallMedia.background), Math.min(main / 2, w / 2f), BUTTON_Y - R - 20, 0xFFFFFFFF);
         }
     }
+
+    private static final float SHARE_Y = 90, SHARE_W = 92;
 
     private static float bgX() {
         return Ui.broad() ? Phone.W / 2f - 18 : Phone.W - 8 - SELF_W / 2f;
@@ -568,7 +575,14 @@ public class CallApp extends App {
             else if (hit(mx, my, x(2), BUTTON_Y, VR)) CallMedia.cameraOff = !CallMedia.cameraOff;
             else if (hit(mx, my, x(3), BUTTON_Y, VR)) Selfie.flip(this);
             else if (hit(mx, my, x(4), BUTTON_Y, VR)) Calls.end();
-            else if (hit(mx, my, bgX(), bgY(), 13)) {
+            else if (Draw.inside(mx, my, 12, SHARE_Y, SHARE_W, 16)) {
+                CallMedia.sharing = !CallMedia.sharing;
+                CallMedia.OWN.clear();
+                if (CallMedia.sharing && CallMedia.background != 0) { // a painted scene would be drawn instead
+                    CallMedia.background = 0;
+                    CallExtras.sayBackground();
+                }
+            } else if (hit(mx, my, bgX(), bgY(), 13)) {
                 CallMedia.background = (CallMedia.background + 1) % (Backdrop.COUNT + 1);
                 CallMedia.OWN.clear();
                 backgroundAt = System.currentTimeMillis();

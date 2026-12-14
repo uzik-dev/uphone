@@ -90,10 +90,39 @@ def tag_5301(d):
     word(d, "#5301", 256, 150, "#ffffff", "#ff2d8a")
 
 
-def beembam(d):
-    d.polygon(star(256, 256, 250, 190, points=12, turn=-75), fill="#2fc4ff")
-    word(d, "Beem", 196, 160, "#ffe94a", "#1b1036")
-    word(d, "Bam", 330, 176, "#ff5a9d", "#1b1036")
+def letter(art, text, x, y, size, turn, top, bottom):
+    """A fat letter: a slab of depth under it, a dark outline, colour running from top to bottom, turned."""
+    font = ImageFont.truetype("ariblk.ttf", size)
+    layer = Image.new("RGBA", (S, S))
+    d = ImageDraw.Draw(layer)
+    for drop in range(22, 0, -2):
+        d.text((256, 256 + drop), text, font=font, fill="#1b1036", anchor="mm", stroke_width=16, stroke_fill="#1b1036")
+    d.text((256, 256), text, font=font, fill="#1b1036", anchor="mm", stroke_width=16, stroke_fill="#1b1036")
+    inside = Image.new("L", (S, S))
+    ImageDraw.Draw(inside).text((256, 256), text, font=font, fill=255, anchor="mm")
+    box = inside.getbbox()
+    fill = Image.new("RGBA", (S, S))
+    f = ImageDraw.Draw(fill)
+    a, b = Image.new("RGB", (1, 1), top).getpixel((0, 0)), Image.new("RGB", (1, 1), bottom).getpixel((0, 0))
+    for row in range(S):
+        t = min(1, max(0, (row - box[1]) / (box[3] - box[1])))
+        f.line((0, row, S, row), fill=tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3)) + (255,))
+    layer.paste(fill, (0, 0), inside)
+    art.alpha_composite(layer.rotate(turn, Image.BICUBIC, center=(256, 256)).transform(
+        (S, S), Image.AFFINE, (1, 0, 256 - x, 0, 1, 256 - y), Image.BICUBIC))
+
+
+def beembam(d, art):
+    """BB: two fat letters on a burst, with the name on a band across the bottom."""
+    d.polygon(star(256, 256, 252, 196, points=14, turn=-83), fill="#7b3ff2")
+    d.polygon(star(256, 256, 200, 160, points=14, turn=-70), fill="#9a63ff")
+    letter(art, "B", 176, 208, 270, 9, "#fff27a", "#ffb21f")
+    letter(art, "B", 338, 228, 270, -9, "#ff8ac0", "#ee2f7b")
+    d = ImageDraw.Draw(art)
+    d.rounded_rectangle((60, 354, 452, 440), 26, fill="#1b1036")
+    word(d, "BEEM BAM", 396, 66, "#ffffff", "#1b1036")
+    for x, y, r in ((420, 96, 30), (84, 128, 20), (452, 300, 16)):
+        d.polygon(star(x, y, r, r * 0.34, points=4), fill="#ffffff")
 
 
 ORDER = [heart, gold_star, smile, flame, bolt, cat, crown, ghost, tag_5301, beembam]
@@ -103,7 +132,10 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     for i, draw in enumerate(ORDER, 1):
         art = Image.new("RGBA", (S, S))
-        draw(ImageDraw.Draw(art))
+        if draw is beembam:  # its letters are layers of their own
+            draw(ImageDraw.Draw(art), art)
+        else:
+            draw(ImageDraw.Draw(art))
         art = art.resize((S - 72, S - 72), Image.LANCZOS)
         full = Image.new("RGBA", (S, S))
         full.paste(art, (36, 36))

@@ -7,6 +7,7 @@ import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.sounds.SoundEvents;
 
 /**
  * An arrow at the top of the game that leads to a chosen spot, with the way left under it. The spot is a saved place
@@ -16,6 +17,10 @@ import net.minecraft.client.resources.language.I18n;
 public final class Waypoint {
     private static final String MARK = "⚑ ";
     private static final int ARRIVED = 4;
+    /** On elytra one passes high over the spot and covers some blocks a tick. */
+    private static final int ARRIVED_FLYING = 24;
+    /** Where the player was a tick ago: a fast flyer may jump over the spot between two looks. */
+    private static double lastX = Double.NaN, lastZ;
 
     public static final class Target {
         public String server = "", dim = "", name = "";
@@ -87,12 +92,30 @@ public final class Waypoint {
     /** Every tick: the arrow goes once the player is there. */
     public static void tick(Minecraft mc) {
         Target t = PhoneConfig.get().waypoint;
-        if (t == null || mc.player == null || mc.level == null || !t.server.equals(world())) return;
-        if (!t.dim.equals(mc.level.dimension().identifier().getPath())) return;
-        if (Math.hypot(t.x + 0.5 - mc.player.getX(), t.z + 0.5 - mc.player.getZ()) > ARRIVED) return;
-        if (t.height && Math.abs(t.y - mc.player.getY()) > 8) return;
+        if (t == null || mc.player == null || mc.level == null || !t.server.equals(world())
+                || !t.dim.equals(mc.level.dimension().identifier().getPath())) {
+            lastX = Double.NaN;
+            return;
+        }
+        double x = mc.player.getX(), z = mc.player.getZ(), tx = t.x + 0.5, tz = t.z + 0.5;
+        double fromX = lastX, fromZ = lastZ;
+        lastX = x;
+        lastZ = z;
+        boolean flying = mc.player.isFallFlying() || mc.player.getAbilities().flying;
+        // The nearest point of the way walked or flown since the last look; a long jump is a teleport, not a way.
+        double nearX = x, nearZ = z;
+        if (!Double.isNaN(fromX) && Math.hypot(x - fromX, z - fromZ) < 40) {
+            double dx = x - fromX, dz = z - fromZ, length = dx * dx + dz * dz;
+            double k = length == 0 ? 0 : Math.max(0, Math.min(1, ((tx - fromX) * dx + (tz - fromZ) * dz) / length));
+            nearX = fromX + dx * k;
+            nearZ = fromZ + dz * k;
+        }
+        if (Math.hypot(tx - nearX, tz - nearZ) > (flying ? ARRIVED_FLYING : ARRIVED)) return;
+        if (!flying && t.height && Math.abs(t.y - mc.player.getY()) > 8) return;
+        lastX = Double.NaN;
         clear();
         Banner.notify(Apps.PLACES, I18n.get("uphone.waypoint.arrived"), t.name);
+        Phone.alert(SoundEvents.NOTE_BLOCK_CHIME.value(), 1.6f, 0.7f);
     }
 
     /** The HUD element. */

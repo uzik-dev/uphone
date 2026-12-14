@@ -6,6 +6,7 @@ import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.audio.Ringtones;
 import dev.vlads.uphone.net.Avatars;
+import dev.vlads.uphone.net.Cashier;
 import dev.vlads.uphone.net.Personal;
 import dev.vlads.uphone.net.Shop;
 import net.minecraft.client.input.CharacterEvent;
@@ -84,6 +85,11 @@ public class SettingsApp extends App {
     private int page;
     /** The group of switches that is open, an index of {@link #GROUPS}, or -1. */
     private int group = -1;
+    /** The row under the finger (pages of the open Duo count from {@link #NAV_ROWS}), or -1; where and when. */
+    private int pressedRow = -1;
+    private double heldX, heldY;
+    private long releasedAt;
+    private static final int NAV_ROWS = 100;
     private float pageScroll;
     private float scroll;
     /** The key waiting for a new button to be pressed, or null. */
@@ -113,7 +119,7 @@ public class SettingsApp extends App {
     /** The sticker being held, or 0; the others stay in the config meanwhile, so nothing is sent until it lands. */
     private int moving;
     /** It is held by its round handle: it turns instead of moving. */
-    private boolean turning;
+    private boolean turning, sizing; // what the held sticker is held by: a handle, or itself
     /** The sticker last held, the one with the handle and the one the wheel turns; 0 for none. */
     private int picked;
     private float movingX, movingY, atX, atY, grabbedX, grabbedY;
@@ -200,6 +206,7 @@ public class SettingsApp extends App {
         for (int i = 0; i < PAGES.length; i++) {
             float y = NAV_Y + i * ROW;
             if (group < 0 && i == page) Draw.roundRect(g, 12, y, Phone.W - 24, ROW, 11, 0xFFD7E9FF);
+            if (pressedRow == NAV_ROWS + i) Draw.roundRect(g, 12, y, Phone.W - 24, ROW, 11, Ui.TINT);
             Draw.text(g, tr(PAGES[i]), 24, y + 11, Ui.LABEL);
             Ui.chevron(g, Phone.W - 28, y + 11);
         }
@@ -272,11 +279,15 @@ public class SettingsApp extends App {
         int w = Phone.W;
 
         // The case and the charm.
-        Draw.text(g, tr("uphone.settings.style").toUpperCase(Phone.locale()), 24, STYLE_Y - 13, Ui.SECONDARY);
-        if (Shop.seller()) {
+        String heading = tr("uphone.settings.style").toUpperCase(Phone.locale());
+        float room = w - 48;
+        if (Shop.seller() || Cashier.here()) { // the shop's link takes the right end: the heading gets smaller beside it
             int waiting = Shop.orders().size() + Personal.CASE.asks().size() + Personal.CHARM.asks().size();
-            Draw.right(g, tr("uphone.admin.open", waiting), w - 24, STYLE_Y - 13, Ui.BLUE);
+            String link = Shop.seller() ? tr("uphone.admin.open", waiting) : tr("uphone.cashier.open", Cashier.orders().size());
+            Draw.right(g, link, w - 16, STYLE_Y - 13, Ui.BLUE);
+            room = w - 40 - Draw.font().width(link);
         }
+        Draw.text(g, heading, 16, STYLE_Y - 13, Draw.shrink(heading, 1, room), Ui.SECONDARY);
         Draw.roundRect(g, 12, STYLE_Y, w - 24, STYLE_H, Ui.RADIUS, Ui.CELL);
         Draw.rect(g, 24, STYLE_Y + CASES_H, w - 36, 0.5f, Ui.SEPARATOR);
         PhoneStyle style = PhoneStyle.own();
@@ -360,8 +371,10 @@ public class SettingsApp extends App {
         // Which screen the wallpaper is for.
         Draw.roundRect(g, 22, WALL_Y + 8, w - 44, 20, 8, Ui.TINT);
         Draw.roundRect(g, lock ? 24 : w / 2f, WALL_Y + 10, w / 2f - 24, 16, 6, Ui.CELL);
-        Draw.centered(g, tr("uphone.settings.wallpaper_lock"), 22 + (w - 44) / 4f, WALL_Y + 14, Ui.LABEL);
-        Draw.centered(g, tr("uphone.settings.wallpaper_home"), w - 22 - (w - 44) / 4f, WALL_Y + 14, Ui.LABEL);
+        float half = w / 2f - 30;
+        String onLock = tr("uphone.settings.wallpaper_lock"), onHome = tr("uphone.settings.wallpaper_home");
+        Draw.centered(g, onLock, 24 + (w / 2f - 24) / 2, WALL_Y + 14, Draw.shrink(onLock, 1, half), Ui.LABEL);
+        Draw.centered(g, onHome, w / 2f + (w / 2f - 24) / 2, WALL_Y + 14, Draw.shrink(onHome, 1, half), Ui.LABEL);
         for (int i = 0; i < PhoneConfig.WALLPAPERS.length; i++) {
             thumb(g, Wallpapers.builtin(i), thumbX(i), THUMB_Y, cfg.ownWallpaper(lock).isEmpty() && i == cfg.wallpaper(lock));
         }
@@ -419,6 +432,7 @@ public class SettingsApp extends App {
             float y = top + i * ROW;
             boolean repair = i == GROUPS.length;
             if (Ui.broad() && i == group) Draw.roundRect(g, 12, y, w - 24, ROW, 11, 0xFFD7E9FF);
+            if (pressedRow == i) Draw.roundRect(g, 12, y, w - 24, ROW, 11, Ui.TINT);
             Draw.roundRect(g, 20, y + 7, 16, 16, 4.5f, repair ? 0xFFFF9500 : GROUP_COLORS[i]);
             Draw.circle(g, 28, y + 15, 3.5f, 0xFFFFFFFF);
             Draw.text(g, Draw.fit(tr(repair ? "uphone.settings.repair" : GROUPS[i]), w - 76), 42, y + 11,
@@ -565,6 +579,20 @@ public class SettingsApp extends App {
             return;
         }
         boolean online = dev.vlads.uphone.net.Relay.status() == dev.vlads.uphone.net.Relay.Status.ONLINE;
+        if (online && Cashier.byOre() && Shop.sold(viewing)) { // no /pay here: ore goes into the cashier's hands
+            boolean asked = Shop.ordered(viewing);
+            Draw.centered(g, tr("uphone.shop.ores", Cashier.ores(Shop.price(viewing))), w / 2f, 301, 2, Ui.LABEL);
+            Draw.centered(g, Draw.fit(tr("uphone.shop.ore_how"), w - 12), w / 2f, 322, Ui.SECONDARY);
+            Draw.centered(g, Draw.fit(tr("uphone.shop.ore_to", Cashier.to()), w - 12), w / 2f, 334, Ui.LABEL);
+            Draw.roundRect(g, 20, PAY_Y, w - 40, 30, 12, asked ? 0xFF8E8E93 : Ui.BLUE);
+            Draw.centered(g, Draw.fit(tr(asked ? "uphone.shop.ordered" : "uphone.shop.order"), w - 44), w / 2f,
+                    PAY_Y + 11, 0xFFFFFFFF);
+            if (asked) {
+                Draw.centered(g, Draw.fit(tr("uphone.shop.ore_wait"), w - 12), w / 2f, PAY_Y + 40, Ui.SECONDARY);
+                Draw.centered(g, Draw.fit(tr("uphone.shop.ore_wait2"), w - 12), w / 2f, PAY_Y + 52, Ui.SECONDARY);
+            }
+            return;
+        }
         if (online && Shop.requests() && Shop.sold(viewing)) { // another server: no price, the seller decides
             boolean asked = Shop.ordered(viewing);
             Draw.centered(g, Draw.fit(tr("uphone.shop.request"), w - 12), w / 2f, 308, Ui.LABEL);
@@ -670,18 +698,30 @@ public class SettingsApp extends App {
 
     /** The sticker where the hand has it now. */
     private int held() {
-        return Stickers.of(Stickers.picture(moving), Math.round(movingX * 100), Math.round(movingY * 100), Stickers.turn(moving));
+        return Stickers.moved(moving, Math.round(movingX * 100), Math.round(movingY * 100), Stickers.turn(moving));
     }
 
-    /** Where the round handle of a sticker is on the screen: at its top right corner, turning with it. */
-    private float[] handle(int sticker) {
+    /**
+     * Where a round handle of a sticker is on the screen, turning with it: the one that turns at its top right corner,
+     * the one that sizes at its bottom right.
+     */
+    private float[] handle(int sticker, boolean size) {
         PhoneModel make = ownMake();
         float[] at = back(make);
-        float half = Stickers.SIZE / 2 * make.bodyW(), angle = Stickers.angle(sticker);
+        float half = Stickers.width(sticker) / 2 * make.bodyW(), angle = Stickers.angle(sticker), down = size ? 1 : -1;
         float cos = (float) Math.cos(angle), sin = (float) Math.sin(angle);
-        float x = Stickers.x(sticker) * make.bodyW() + (cos + sin) * half;
-        float y = Stickers.y(sticker) * make.bodyH() + (sin - cos) * half;
+        float x = Stickers.x(sticker) * make.bodyW() + (cos - down * sin) * half;
+        float y = Stickers.y(sticker) * make.bodyH() + (sin + down * cos) * half;
         return new float[]{at[0] + x * at[2], at[1] + y * at[2]};
+    }
+
+    /** Two arrow heads apart along the diagonal. */
+    private static void sizeMark(GuiGraphicsExtractor g, float x, float y) {
+        for (int i = -3; i <= 3; i++) Draw.rect(g, x + i - 0.6f, y + i - 0.6f, 1.2f, 1.2f, 0xFFFFFFFF);
+        for (int s : new int[]{-1, 1}) {
+            Draw.rect(g, x + s * 3.6f - (s > 0 ? 3.2f : 0), y + s * 3.6f - 0.6f, 3.2f, 1.2f, 0xFFFFFFFF);
+            Draw.rect(g, x + s * 3.6f - 0.6f, y + s * 3.6f - (s > 0 ? 3.2f : 0), 1.2f, 3.2f, 0xFFFFFFFF);
+        }
     }
 
     /** Three quarters of a ring with an arrow head: the game's font has no such sign at this size. */
@@ -714,16 +754,19 @@ public class SettingsApp extends App {
         inUnits(g, at[0], at[1], at[2], () -> {
             make.drawBack(g, PhoneModel.COLORS[Math.floorMod(PhoneConfig.get().color, PhoneModel.COLORS.length)],
                     own.with(on.stream().filter(sticker -> sticker != moving).toList()));
-            if (moving != 0) PhoneModel.sticker(g, held(), "", make.bodyW(), make.bodyH());
+            if (moving != 0) make.sticker(g, held(), "", own.cover() != PhoneStyle.Case.NONE);
         });
         int shown = moving != 0 ? held() : on.contains(picked) ? picked : 0;
         if (shown != 0) {
-            float[] h = handle(shown);
-            Draw.circle(g, h[0], h[1], 7.5f, 0xFFFFFFFF);
-            Draw.circle(g, h[0], h[1], 6.5f, Ui.BLUE);
-            turnMark(g, h[0], h[1]);
+            for (boolean size : new boolean[]{false, true}) {
+                float[] h = handle(shown, size);
+                Draw.circle(g, h[0], h[1], 7.5f, 0xFFFFFFFF);
+                Draw.circle(g, h[0], h[1], 6.5f, Ui.BLUE);
+                if (size) sizeMark(g, h[0], h[1]);
+                else turnMark(g, h[0], h[1]);
+            }
         }
-        if (moving != 0 && !turning && carried) { // the cross to drag it onto, to take it off
+        if (moving != 0 && !turning && !sizing && carried) { // the cross to drag it onto, to take it off
             boolean over = overCross(atX, atY);
             Draw.circle(g, w / 2f, TRASH_Y, over ? 16 : 13, over ? 0xFFFF3B30 : 0xFF8E8E93);
             Draw.centered(g, "×", w / 2f + 0.5f, TRASH_Y - 8, 2, 0xFFFFFFFF);
@@ -764,10 +807,11 @@ public class SettingsApp extends App {
     private int stickerAt(double mx, double my) {
         PhoneModel make = ownMake();
         float[] at = back(make);
-        float x = (float) (mx - at[0]) / at[2], y = (float) (my - at[1]) / at[2], half = Stickers.SIZE / 2 * make.bodyW();
+        float x = (float) (mx - at[0]) / at[2], y = (float) (my - at[1]) / at[2];
         List<Integer> on = Stickers.own();
         for (int i = on.size() - 1; i >= 0; i--) {
             int sticker = on.get(i);
+            float half = Stickers.width(sticker) / 2 * make.bodyW();
             float dx = x - Stickers.x(sticker) * make.bodyW(), dy = y - Stickers.y(sticker) * make.bodyH();
             float cos = (float) Math.cos(Stickers.angle(sticker)), sin = (float) Math.sin(Stickers.angle(sticker));
             if (Math.abs(dx * cos + dy * sin) <= half && Math.abs(dy * cos - dx * sin) <= half) return sticker;
@@ -775,9 +819,9 @@ public class SettingsApp extends App {
         return 0;
     }
 
-    private void hold(int sticker, boolean byHandle, double mx, double my) {
+    private void hold(int sticker, double mx, double my) {
         moving = picked = sticker;
-        turning = byHandle;
+        turning = sizing = false;
         movingX = Stickers.x(sticker);
         movingY = Stickers.y(sticker);
         atX = grabbedX = (float) mx;
@@ -808,9 +852,12 @@ public class SettingsApp extends App {
             return true;
         }
         if (Stickers.own().contains(picked)) {
-            float[] h = handle(picked);
-            if (Math.hypot(mx - h[0], my - h[1]) < 10) {
-                hold(picked, true, mx, my);
+            for (boolean size : new boolean[]{false, true}) {
+                float[] h = handle(picked, size);
+                if (Math.hypot(mx - h[0], my - h[1]) >= 10) continue;
+                hold(picked, mx, my);
+                sizing = size;
+                turning = !size;
                 return true;
             }
         }
@@ -819,7 +866,7 @@ public class SettingsApp extends App {
             picked = 0;
             return false;
         }
-        hold(sticker, false, mx, my);
+        hold(sticker, mx, my);
         return true;
     }
 
@@ -832,8 +879,15 @@ public class SettingsApp extends App {
         if (turning) { // the handle follows the hand round the middle; it starts an eighth of a turn before the top
             double angle = Math.atan2(my - (at[1] + Stickers.y(moving) * make.bodyH() * at[2]),
                     mx - (at[0] + Stickers.x(moving) * make.bodyW() * at[2])) + Math.PI / 4;
-            setHeld(Stickers.of(Stickers.picture(moving), Math.round(movingX * 100), Math.round(movingY * 100),
+            setHeld(Stickers.moved(moving, Math.round(movingX * 100), Math.round(movingY * 100),
                     (int) Math.round(Math.toDegrees(angle) / Stickers.STEP)));
+            return;
+        }
+        if (sizing) { // the corner follows the hand: its distance from the middle is half the diagonal
+            double away = Math.hypot(mx - (at[0] + Stickers.x(moving) * make.bodyW() * at[2]),
+                    my - (at[1] + Stickers.y(moving) * make.bodyH() * at[2]));
+            double width = away / at[2] * Math.sqrt(2) / make.bodyW();
+            setHeld(Stickers.sized(moving, (int) Math.round(width / Stickers.SIZE * 10) - 5));
             return;
         }
         movingX = (float) (mx - at[0]) / at[2] / make.bodyW();
@@ -858,7 +912,7 @@ public class SettingsApp extends App {
         int i = on.indexOf(moving);
         if (i >= 0) {
             on.remove(i);
-            if (turning || !carried || !overCross(atX, atY)) {
+            if (turning || sizing || !carried || !overCross(atX, atY)) {
                 int placed = held(); // on the back, however far the hand went
                 on.add(placed);
                 picked = placed;
@@ -868,7 +922,7 @@ public class SettingsApp extends App {
             Stickers.save(on);
         }
         moving = 0;
-        turning = false;
+        turning = sizing = false;
         phone.click();
     }
 
@@ -877,7 +931,7 @@ public class SettingsApp extends App {
         List<Integer> on = new java.util.ArrayList<>(Stickers.own());
         int i = on.indexOf(picked);
         if (i < 0 || moving != 0) return;
-        picked = Stickers.of(Stickers.picture(picked), Math.round(Stickers.x(picked) * 100), Math.round(Stickers.y(picked) * 100),
+        picked = Stickers.moved(picked, Math.round(Stickers.x(picked) * 100), Math.round(Stickers.y(picked) * 100),
                 Stickers.turn(picked) + steps);
         on.set(i, picked);
         Stickers.save(on);
@@ -1077,7 +1131,7 @@ public class SettingsApp extends App {
         if (chosen) Draw.roundRect(g, x - 3, y - 3, THUMB_W + 6, THUMB_H + 6, 9, Ui.BLUE);
         Draw.roundRect(g, x - 1, y - 1, THUMB_W + 2, THUMB_H + 2, 7, 0xFFFFFFFF);
         Draw.image(g, tex, x, y, THUMB_W, THUMB_H, Wallpapers.W, Wallpapers.H);
-        Draw.cornerMask(g, x, y, THUMB_W, THUMB_H, 6, 0xFFFFFFFF);
+        Draw.cornerMask(g, x, y, THUMB_W, THUMB_H, 6, Draw.paper(0xFFFFFFFF));
     }
 
     /** The newest own pictures; the folder is read again once a second. */
@@ -1313,6 +1367,10 @@ public class SettingsApp extends App {
     @Override
     public void release(double mx, double my) {
         if (crop != null) crop.release();
+        if (pressedRow >= 0) {
+            if (Math.hypot(mx - heldX, my - heldY) < 10) releasedAt = System.currentTimeMillis();
+            else pressedRow = -1; // slid off: nothing opens
+        }
         drop();
         if (sounding) SoundPage.release();
     }
@@ -1350,6 +1408,8 @@ public class SettingsApp extends App {
         endPair();
         scroll = 0;
         binding = null;
+        pressedRow = -1;
+        releasedAt = 0;
         if (sounding) SoundPage.release();
         picking = null;
         crop = null;
@@ -1358,7 +1418,7 @@ public class SettingsApp extends App {
         sounding = toning = repairing = styling = sticking = false;
         group = -1;
         moving = picked = 0;
-        turning = false;
+        turning = sizing = false;
         viewing = removing = "";
         page = 0;
         pageScroll = 0;
@@ -1400,6 +1460,10 @@ public class SettingsApp extends App {
 
     @Override
     public boolean click(double mx, double my) {
+        pressedRow = -1;
+        releasedAt = 0;
+        heldX = mx;
+        heldY = my;
         if (Ui.broad()) {
             int half = Phone.W / 2;
             binding = null;
@@ -1442,11 +1506,7 @@ public class SettingsApp extends App {
         }
         for (int i = 0; i < PAGES.length; i++) {
             if (!Draw.inside(mx, my, 12, NAV_Y + i * ROW, Phone.W - 24, ROW)) continue;
-            closeSubPage();
-            page = i;
-            pageScroll = 0;
-            phone.click();
-            return true;
+            return hold(NAV_ROWS + i);
         }
         return clickMenu(mx, my, SWITCH_Y) || clickKeys(mx, my, keysY());
     }
@@ -1512,7 +1572,7 @@ public class SettingsApp extends App {
             phone.click();
             return true;
         }
-        if (Shop.seller() && mx > Phone.W / 2f && my >= STYLE_Y - 18 && my < STYLE_Y - 2) {
+        if ((Shop.seller() || Cashier.here()) && mx > Phone.W / 2f && my >= STYLE_Y - 18 && my < STYLE_Y - 2) {
             phone.openApp(Apps.SHOP, null);
             return true;
         }
@@ -1617,13 +1677,40 @@ public class SettingsApp extends App {
     private boolean clickMenu(double mx, double my, float top) {
         for (int i = 0; i < menuRows(); i++) {
             if (!Draw.inside(mx, my, 12, top + i * ROW, Phone.W - 24, ROW)) continue;
-            closeSubPage();
-            if (i == GROUPS.length) repairing = true;
-            else group = i;
-            phone.click();
-            return true;
+            return hold(i);
         }
         return false;
+    }
+
+    /** A row that leads somewhere lights up while it is held and opens when it is let go. */
+    private boolean hold(int row) {
+        pressedRow = row;
+        releasedAt = 0;
+        phone.click();
+        return true;
+    }
+
+    private void follow(int row) {
+        closeSubPage();
+        if (row >= NAV_ROWS) {
+            page = row - NAV_ROWS;
+            pageScroll = 0;
+        } else if (row == GROUPS.length) {
+            repairing = true;
+        } else {
+            group = row;
+        }
+    }
+
+    @Override
+    public void tick() {
+        // The light stays on a moment, so that a quick tap is seen too.
+        if (releasedAt != 0 && System.currentTimeMillis() - releasedAt >= 80) {
+            int row = pressedRow;
+            pressedRow = -1;
+            releasedAt = 0;
+            follow(row);
+        }
     }
 
     private boolean clickGroup(double mx, double my) {

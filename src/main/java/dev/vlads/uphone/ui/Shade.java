@@ -21,6 +21,8 @@ import java.util.List;
 final class Shade {
     private static final float LEFT = 12, WIDTH = Phone.COL - 24;
     private static final float TOGGLE_Y = 72, BRIGHT_Y = 130, BRIGHT_H = 18, MUSIC_Y = 156, MUSIC_H = 42, NOTE = 38;
+    /** The brightness bar leaves room at its end for the torch button. */
+    private static final float BRIGHT_W = WIDTH - 26, TORCH_X = LEFT + WIDTH - 9;
     private static final int WHITE = 0xFFFFFFFF, DIM = 0xB3FFFFFF;
 
     private final Phone phone;
@@ -114,8 +116,11 @@ final class Shade {
         }
 
         // Brightness: a bar with a sun.
-        float fill = WIDTH * (cfg.brightness - 30) / 70f;
-        Draw.roundRect(g, LEFT, BRIGHT_Y, WIDTH, BRIGHT_H, 9, 0x33FFFFFF);
+        float fill = BRIGHT_W * (cfg.brightness - 30) / 70f;
+        boolean torch = Torch.on();
+        Draw.circle(g, TORCH_X, BRIGHT_Y + 9, 10, torch ? 0xFFFFFFFF : 0x33FFFFFF);
+        torchMark(g, TORCH_X, BRIGHT_Y + 9, torch ? 0xFF1C1C1E : WHITE);
+        Draw.roundRect(g, LEFT, BRIGHT_Y, BRIGHT_W, BRIGHT_H, 9, 0x33FFFFFF);
         Draw.roundRect(g, LEFT, BRIGHT_Y, Math.max(BRIGHT_H, fill), BRIGHT_H, 9, look == Style.Look.UPHONE ? 0xE6FFFFFF
                 : Draw.mix(Style.accent(), 0xFFFFFFFF, 0.55f));
         Draw.circle(g, LEFT + 9, BRIGHT_Y + 9, 3, 0xFF333340);
@@ -166,6 +171,13 @@ final class Shade {
         pose.popMatrix();
     }
 
+    /** A pocket torch standing up: the wide head, then the handle. */
+    private static void torchMark(GuiGraphicsExtractor g, float cx, float cy, int ink) {
+        Draw.roundRect(g, cx - 4, cy - 6, 8, 3, 1, ink);
+        Draw.rect(g, cx - 3, cy - 3, 6, 2, ink);
+        Draw.roundRect(g, cx - 2.5f, cy - 1, 5, 8, 1.5f, ink);
+    }
+
     /** A bell, a crescent or an aeroplane. {@code under} is the colour behind it. */
     private static void symbol(GuiGraphicsExtractor g, int which, float cx, float cy, int ink, int under) {
         if (which == 0) {
@@ -206,7 +218,7 @@ final class Shade {
         fromX = mx;
         fromY = my;
         fromScroll = scroll;
-        sliding = Draw.inside(mx, my, LEFT, BRIGHT_Y - 3, WIDTH, BRIGHT_H + 6);
+        sliding = Draw.inside(mx, my, LEFT, BRIGHT_Y - 3, BRIGHT_W, BRIGHT_H + 6);
         if (sliding) slide(mx);
     }
 
@@ -218,7 +230,7 @@ final class Shade {
     }
 
     private void slide(double mx) {
-        PhoneConfig.get().brightness = (int) Math.max(30, Math.min(100, 30 + (mx - LEFT) / WIDTH * 70));
+        PhoneConfig.get().brightness = (int) Math.max(30, Math.min(100, 30 + (mx - LEFT) / BRIGHT_W * 70));
     }
 
     void release(double mx, double my) {
@@ -250,6 +262,11 @@ final class Shade {
                 if (cfg.airplane) Calls.end(); // nothing gets through
             }
             cfg.save();
+            phone.click();
+            return;
+        }
+        if (Math.hypot(mx - TORCH_X, my - BRIGHT_Y - 9) < 12) {
+            Torch.toggle();
             phone.click();
             return;
         }

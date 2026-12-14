@@ -57,6 +57,17 @@ public final class Frames {
         return cutTo(src, aspect, zoom, Math.max(2, ow & ~1), Math.max(2, oh & ~1));
     }
 
+    /** A rectangle of the picture, given as shares of it, no taller than {@code maxHeight}. */
+    public static NativeImage cutRect(NativeImage src, float x, float y, float w, float h, int maxHeight) {
+        int sw = src.getWidth(), sh = src.getHeight();
+        int px = Math.max(0, Math.min(sw - 2, Math.round(x * sw))), py = Math.max(0, Math.min(sh - 2, Math.round(y * sh)));
+        int iw = Math.max(2, Math.min(sw - px, Math.round(w * sw))), ih = Math.max(2, Math.min(sh - py, Math.round(h * sh)));
+        int oh = Math.max(2, Math.min(maxHeight, ih) & ~1), ow = Math.max(2, Math.round(oh * (float) iw / ih) & ~1);
+        NativeImage out = new NativeImage(ow, oh, false);
+        src.resizeSubRectTo(px, py, iw, ih, out);
+        return out;
+    }
+
     /** The same middle part, scaled to exactly the given size. */
     public static NativeImage cutTo(NativeImage src, float aspect, float zoom, int outW, int outH) {
         return cutTo(src, aspect, zoom, 0.5f, 0.5f, outW, outH);

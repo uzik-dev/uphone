@@ -17,6 +17,9 @@
   "entrypoints": {
     "client": [
       "dev.vlads.uphone.UPhone"
+    ],
+    "voicechat": [
+      "dev.vlads.uphone.net.VoiceTap"
     ]
   },
   "mixins": [

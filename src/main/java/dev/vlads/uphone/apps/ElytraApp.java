@@ -6,6 +6,7 @@ import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
 import dev.vlads.uphone.ui.TextField;
+import dev.vlads.uphone.ui.Waypoint;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -234,8 +235,7 @@ public class ElytraApp extends App {
         field.placeholder = tr("uphone.elytra.type");
         Draw.roundRect(g, 12, FIELD_Y, w - 24, 24, 9, Ui.CELL);
         field.render(g, 22, FIELD_Y + 8, w - 44, Ui.LABEL, 0xFFB0B0B5);
-        Matcher m = NUMBERS.matcher(field.value());
-        Target to = m.find() ? new Target(field.value().strip(), Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2))) : target;
+        Target to = chosen();
 
         if (to != null) {
             long far = Pocket.far(to.x, to.z), seconds = Math.round(far / SPEED);
@@ -249,7 +249,12 @@ public class ElytraApp extends App {
             long need = (long) Math.ceil(far / each);
             boolean enough = range >= far && wings >= seconds;
             Draw.roundRect(g, 12, ANSWER_Y, w - 24, 62, 11, Ui.CELL);
-            Draw.text(g, Draw.fit(to.name + " · " + far + " m " + Pocket.arrow(to.x, to.z), w - 40), 20, ANSWER_Y + 7, Ui.LABEL);
+            boolean leads = Waypoint.leadsTo(dimension(), to.x, to.z);
+            String pill = tr(leads ? "uphone.elytra.arrow_on" : "uphone.elytra.arrow");
+            float pw = Draw.font().width(pill) + 10;
+            Draw.roundRect(g, w - 18 - pw, ANSWER_Y + 4, pw, 13, 6, leads ? 0xFF34C759 : Ui.BLUE);
+            Draw.text(g, pill, w - 13 - pw, ANSWER_Y + 7, 0xFFFFFFFF);
+            Draw.text(g, Draw.fit(to.name + " · " + far + " m " + Pocket.arrow(to.x, to.z), w - 46 - pw), 20, ANSWER_Y + 7, Ui.LABEL);
             Draw.text(g, Draw.fit(tr("uphone.elytra.need", need, main + 1), w - 40), 20, ANSWER_Y + 20, Ui.SECONDARY);
             Draw.text(g, Draw.fit(tr("uphone.elytra.time", time(seconds)), w - 40), 20, ANSWER_Y + 32, Ui.SECONDARY);
             String verdict = enough ? tr("uphone.elytra.yes") : wings < 0 ? tr("uphone.elytra.none")
@@ -295,14 +300,38 @@ public class ElytraApp extends App {
             phone.click();
             return true;
         }
+        if (Draw.inside(mx, my, 12, ANSWER_Y, Phone.W - 24, 22)) {
+            Target to = chosen();
+            if (to == null) return false;
+            if (Waypoint.leadsTo(dimension(), to.x, to.z)) Waypoint.clear();
+            else lead(to);
+            phone.click();
+            return true;
+        }
         if (my < LIST_Y || my >= Phone.H - 14) return false;
         List<Target> list = targets();
         int i = (int) ((my - LIST_Y + scroll) / ROW);
         if (i < 0 || i >= list.size()) return false;
         target = list.get(i);
         field.set("");
+        lead(target); // picked to fly to: the arrow leads there at once
         phone.click();
         return true;
+    }
+
+    /** The typed coordinates, or the place picked in the list; null when neither. */
+    private Target chosen() {
+        Matcher m = NUMBERS.matcher(field.value());
+        return m.find() ? new Target(field.value().strip(), Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2))) : target;
+    }
+
+    private static String dimension() {
+        var level = Minecraft.getInstance().level;
+        return level == null ? "" : level.dimension().identifier().getPath();
+    }
+
+    private static void lead(Target to) {
+        Waypoint.set(Waypoint.target(to.name, dimension(), to.x, 0, to.z, false));
     }
 
     @Override

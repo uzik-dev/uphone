@@ -74,21 +74,30 @@ final class Gallery {
      * what the camera thread already has to do, so a player of this video has let go of the file.
      */
     static void delete(Photo p) {
+        delete(List.of(p));
+    }
+
+    /** Several at once: the folder is read again only when all are gone. */
+    static void delete(List<Photo> gone) {
         Frames.WORKER.execute(() -> {
             Path bin = folder().resolve("deleted");
-            try {
-                Files.createDirectories(bin);
-                for (Path f : List.of(aviOf(p.file), gifOf(p.file), p.file)) {
-                    if (Files.exists(f)) Files.move(f, bin.resolve(f.getFileName()), StandardCopyOption.REPLACE_EXISTING);
+            for (Photo p : gone) {
+                try {
+                    Files.createDirectories(bin);
+                    for (Path f : List.of(aviOf(p.file), gifOf(p.file), p.file)) {
+                        if (Files.exists(f)) Files.move(f, bin.resolve(f.getFileName()), StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } catch (IOException e) {
+                    UPhone.LOG.warn("Could not delete {}", p.file, e);
                 }
-            } catch (IOException e) {
-                UPhone.LOG.warn("Could not delete {}", p.file, e);
             }
             Minecraft.getInstance().execute(() -> {
-                CACHE.remove(p.file);
-                if (p.tex != null) Minecraft.getInstance().getTextureManager().release(p.tex);
-                p.tex = null;
-                p.failed = true;
+                for (Photo p : gone) {
+                    CACHE.remove(p.file);
+                    if (p.tex != null) Minecraft.getInstance().getTextureManager().release(p.tex);
+                    p.tex = null;
+                    p.failed = true;
+                }
                 refresh();
             });
         });

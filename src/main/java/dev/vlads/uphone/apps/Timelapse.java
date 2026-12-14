@@ -47,6 +47,7 @@ final class Timelapse {
     /** Called each time the world is drawn. */
     void capture(long now) {
         if (busy || stopped || frames >= MOST || now < next) return;
+        if (net.minecraft.client.Minecraft.getInstance().isPaused()) return; // nothing moves: no pictures of the same moment
         next = now + every;
         busy = true;
         Frames.grab(true, img -> Frames.WORKER.execute(() -> add(img)));

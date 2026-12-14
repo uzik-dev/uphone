@@ -90,7 +90,7 @@ public final class ChatSync {
     }
 
     static boolean mayWrite(Chat c) {
-        return !c.group() || owner(c) || !rules(c).write;
+        return !c.anon() && (!c.group() || owner(c) || !rules(c).write);
     }
 
     static boolean mayAdd(Chat c) {

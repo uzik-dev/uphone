@@ -2,6 +2,7 @@ package dev.vlads.uphone.apps;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.vlads.uphone.net.Avatars;
+import dev.vlads.uphone.net.Cashier;
 import dev.vlads.uphone.net.Numbers;
 import dev.vlads.uphone.net.Personal;
 import dev.vlads.uphone.net.Relay;
@@ -24,11 +25,13 @@ import java.util.Map;
  * The seller's own page, opened from Settings: prices of cases, taking them out of the shop, numbers to sell,
  * players' pictures for a case of their own, and waiting purchases. The relay takes changes from the seller only.
  * On the open Duo the lists have two columns, and the form for a number stands beside the numbers.
+ *
+ * <p>The cashier for ore ({@link Cashier}) opens it too, and finds there nothing but their own orders.
  */
 public class ShopApp extends App {
     private enum Tab {CASES, NUMBERS, PERSONAL, ORDERS}
 
-    private static final float TAB_Y = 62, LIST_Y = 88, END = Phone.H - 26;
+    private static final float TAB_Y = 62, LIST_Y = 88, END = Phone.H - 26, CASHIER_ROW = 28;
     private static final float CASE_ROW = 38, NUMBER_ROW = 28, ASK_ROW = 100, ORDER_ROW = 52, FORM_H = 78;
     private static final int RED = 0xFFFF3B30, GREEN = 0xFF34C759, GREY = Ui.TINT;
     /** What a new request's price starts at: a charm from a picture is the dearest thing sold. */
@@ -51,6 +54,9 @@ public class ShopApp extends App {
         return all;
     }
 
+    private final CashierPage cashier = new CashierPage();
+    /** The seller is on the page of the cashier for ore, under the orders. */
+    private boolean posting;
     private Tab tab = Tab.CASES;
     private float scroll;
     /** The price being typed: a case "c7" or a request's nick; empty while none. */
@@ -86,6 +92,8 @@ public class ShopApp extends App {
         unfocus();
         scroll = 0;
         armed = "";
+        posting = false;
+        cashier.left();
     }
 
     @Override
@@ -94,11 +102,22 @@ public class ShopApp extends App {
         price.focus(false);
         number.focus(false);
         numberPrice.focus(false);
+        cashier.unfocus();
     }
 
     @Override
     public boolean typing() {
-        return price.focused() || number.focused() || numberPrice.focused();
+        return price.focused() || number.focused() || numberPrice.focused() || cashier.typing();
+    }
+
+    /** The page on screen is the cashier's one, of either side. */
+    private boolean cashierPage() {
+        return Shop.seller() ? posting : Cashier.here();
+    }
+
+    /** Where the single column of the cashier's page starts: the middle of the open Duo. */
+    private static float cashierLeft() {
+        return (Phone.W - columnWidth()) / 2f;
     }
 
     private static boolean online() {
@@ -110,6 +129,7 @@ public class ShopApp extends App {
     }
 
     private float listTop() {
+        if (tab == Tab.ORDERS && Cashier.post() != null) return LIST_Y + CASHIER_ROW;
         return tab == Tab.NUMBERS && !Ui.broad() ? LIST_Y + FORM_H : LIST_Y;
     }
 
@@ -158,10 +178,16 @@ public class ShopApp extends App {
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
         int W = Phone.W;
-        Draw.text(g, "< " + Apps.SETTINGS.title(), 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.centered(g, tr("uphone.admin.title"), W / 2f, Phone.STATUS + 22, Ui.LABEL);
-        if (!Shop.seller() || !online()) {
-            Draw.centered(g, tr("uphone.settings.offline"), W / 2f, 200, 0xFFFF9500);
+        Draw.text(g, "< " + (posting ? tr("uphone.admin.title") : Apps.SETTINGS.title()), 12, Phone.STATUS + 8, Ui.BLUE);
+        Draw.centered(g, tr(posting ? "uphone.cashier.post" : Shop.seller() ? "uphone.admin.title" : "uphone.cashier.title"),
+                W / 2f, Phone.STATUS + 22, Ui.LABEL);
+        if (!online() || !Shop.seller() && !Cashier.here()) {
+            String why = tr(online() ? "uphone.cashier.away" : "uphone.settings.offline");
+            Draw.centered(g, Draw.fit(why, W - 12), W / 2f, 200, 0xFFFF9500);
+            return;
+        }
+        if (cashierPage()) {
+            Ui.column(g, cashierLeft(), columnWidth(), () -> cashier.render(g, mx - cashierLeft(), my));
             return;
         }
         Draw.roundRect(g, 6, TAB_Y, W - 12, 20, 8, GREY);
@@ -179,6 +205,13 @@ public class ShopApp extends App {
         numbers = Numbers.cool();
         asks = requests();
         orders = Shop.orders();
+        if (tab == Tab.ORDERS && Cashier.post() != null) {
+            Draw.roundRect(g, 8, LIST_Y, W - 16, CASHIER_ROW - 4, Ui.RADIUS, Ui.CELL);
+            String who = Cashier.post().nick();
+            String label = who.isEmpty() ? tr("uphone.cashier.post") : tr("uphone.cashier.post_of", who);
+            Draw.text(g, Draw.fit(label, W - 40), 16, LIST_Y + 8, Ui.BLUE);
+            Draw.right(g, ">", W - 16, LIST_Y + 8, Ui.SECONDARY);
+        }
         float top = listTop();
         scroll = Math.max(0, Math.min(scroll, contentHeight() - (END - top)));
         if (tab == Tab.NUMBERS) Ui.column(g, 0, columnWidth(), () -> form(g));
@@ -286,7 +319,8 @@ public class ShopApp extends App {
                     16, y + 21, Ui.SECONDARY);
             // Money to wait for, or none: and somebody "elsewhere" who is on this very server could have paid.
             boolean here = o.away() && Shop.onShopServer() && Shop.here(o.nick());
-            String sum = here ? tr("uphone.shop.away_here") : o.away() ? tr("uphone.shop.away")
+            String sum = o.ores() > 0 ? tr("uphone.shop.ore_order", o.ores())
+                    : here ? tr("uphone.shop.away_here") : o.away() ? tr("uphone.shop.away")
                     : cost > 0 ? tr("uphone.shop.price", cost) : "";
             Draw.text(g, Draw.fit(sum, W - 32), 16, y + 34, here ? RED : o.away() ? 0xFF2563EB : Ui.SECONDARY);
             Draw.roundRect(g, W - 80, y + 8, 46, 20, 8, GREEN);
@@ -302,11 +336,21 @@ public class ShopApp extends App {
     public boolean click(double mx, double my) {
         if (my < TAB_Y - 2) {
             if (mx >= 70) return false;
-            phone.openApp(Apps.SETTINGS, null);
+            if (!back()) phone.openApp(Apps.SETTINGS, null);
             return true;
         }
-        if (!Shop.seller() || !online()) return false;
-        if (my < TAB_Y + 22) {
+        if (!online()) return false;
+        if (cashierPage()) {
+            if (!cashier.click(mx - cashierLeft(), my)) return false;
+            phone.click();
+            return true;
+        }
+        if (!Shop.seller()) return false;
+        if (tab == Tab.ORDERS && Cashier.post() != null && my >= LIST_Y && my < LIST_Y + CASHIER_ROW - 2) {
+            unfocus();
+            posting = true;
+            armed = "";
+        } else if (my < TAB_Y + 22) {
             int t = (int) ((mx - 8) / ((Phone.W - 16) / 4f));
             if (t < 0 || t >= Tab.values().length) return false;
             unfocus();
@@ -469,12 +513,25 @@ public class ShopApp extends App {
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
+        if (cashierPage()) {
+            cashier.scroll(amount);
+            return true;
+        }
         scroll -= (float) amount * 24; // kept in range where it is drawn
         return true;
     }
 
     @Override
+    public boolean back() {
+        if (!posting) return false;
+        posting = false;
+        cashier.left();
+        return true;
+    }
+
+    @Override
     public boolean key(KeyEvent event) {
+        if (cashier.typing()) return cashier.key(event);
         if (!typing()) return false;
         if (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER) {
             if (price.focused()) {
@@ -492,6 +549,7 @@ public class ShopApp extends App {
 
     @Override
     public boolean chr(CharacterEvent event) {
+        if (cashier.typing()) return cashier.chr(event);
         if (!typing()) return false;
         // Digits only.
         String c = event.codepointAsString();

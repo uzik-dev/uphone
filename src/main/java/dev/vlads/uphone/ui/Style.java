@@ -162,13 +162,14 @@ public final class Style {
         float cell = w / (float) names.length;
         for (int i = 0; i < names.length; i++) {
             float cx = cell * i + cell / 2;
-            String name = Draw.fit(names[i], cell - 6);
+            String name = names[i];
+            float scale = Draw.shrink(name, 1, cell - 12); // a long word is drawn smaller, not cut or run to the edge
             if (android() && i == selected) {
-                float pill = Math.min(cell - 4, Draw.font().width(name) + 18);
+                float pill = Math.min(cell - 4, Draw.font().width(name) * scale + 18);
                 Draw.roundRect(g, cx - pill / 2, y + 6, pill, 20, 10, Draw.mix(accent(), 0xFFFFFFFF, 0.78f));
             }
             int color = i != selected ? faint() : android() ? text() : accent();
-            Draw.centered(g, name, cx, y + 12, color);
+            Draw.centered(g, name, cx, y + 12, scale, color);
         }
     }
 

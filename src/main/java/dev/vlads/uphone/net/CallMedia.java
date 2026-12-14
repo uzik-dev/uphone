@@ -53,6 +53,10 @@ public final class CallMedia {
     private static final int[] step = {0};
     private static long videoAt;
     private static volatile boolean videoBusy;
+    /** In a video call the phone's own screen goes in place of the camera, five pictures a second. */
+    public static volatile boolean sharing;
+    private static final long SHARE_EVERY_NS = 200_000_000;
+    private static final int SHARE_HEIGHT = 434;
     private static final java.util.concurrent.atomic.AtomicReference<byte[]> waiting = new java.util.concurrent.atomic.AtomicReference<>();
 
     private CallMedia() {
@@ -96,6 +100,7 @@ public final class CallMedia {
     }
 
     private static void start() {
+        sharing = false; // never on by itself in a new call
         peerCameraOff = false; // the own switches are cleared when a call ends, so a tap before this is kept
         peerPictureAt = 0;
         quiet = 0;
@@ -107,6 +112,7 @@ public final class CallMedia {
 
     private static void stop() {
         active = false;
+        sharing = false;
         if (mic != null) mic.close();
         mic = null;
         if (speaker != null) speaker.close();
@@ -203,10 +209,51 @@ public final class CallMedia {
         }
     }
 
+    /** The shared screen is in sight and being sent. */
+    public static boolean showingScreen() {
+        return sharing && active && Calls.video && Phone.INSTANCE.screenArea() != null;
+    }
+
+    /** Called when the whole frame is drawn, phone and all: a shared screen is cut from it. */
+    public static void frameDrawn() {
+        if (!sharing || !active || !Calls.video || videoBusy) return;
+        long now = System.nanoTime();
+        float[] area = Phone.INSTANCE.screenArea();
+        if (area == null) { // nothing of it to show: say so, rather than leave the last picture standing there
+            if (now - cameraOffSentAt > 1_000_000_000L) {
+                cameraOffSentAt = now;
+                Relay.sendMedia(new byte[]{VIDEO, 0});
+            }
+            return;
+        }
+        if (now - videoAt < SHARE_EVERY_NS) return;
+        videoAt = now;
+        videoBusy = true;
+        Frames.grab(false, img -> Frames.WORKER.execute(() -> {
+            try (img; NativeImage cut = Frames.cutRect(img, area[0], area[1], area[2], area[3], SHARE_HEIGHT)) {
+                // Words have to stay readable: the best quality that still fits a frame.
+                byte[] jpeg = Frames.jpeg(cut, 0.75f);
+                for (float quality = 0.55f; jpeg.length > MAX_VIDEO_BYTES && quality > 0.2f; quality -= 0.15f) {
+                    jpeg = Frames.jpeg(cut, quality);
+                }
+                if (jpeg.length <= MAX_VIDEO_BYTES && active && sharing) {
+                    byte[] out = new byte[jpeg.length + 1];
+                    out[0] = VIDEO;
+                    System.arraycopy(jpeg, 0, out, 1, jpeg.length);
+                    Relay.sendMedia(out);
+                }
+            } catch (IOException | RuntimeException e) {
+                UPhone.LOG.debug("Could not send the screen", e);
+            } finally {
+                videoBusy = false;
+            }
+        }));
+    }
+
     /** Called when the world is drawn: in a video call that is what the other side sees. */
     public static void worldDrawn() {
         // With a painted background up no pictures go: the other phone draws the scene and the player itself.
-        if (!active || !Calls.video || videoBusy || background > 0 || !Phone.INSTANCE.isOut()) return;
+        if (!active || !Calls.video || sharing || videoBusy || background > 0 || !Phone.INSTANCE.isOut()) return;
         long now = System.nanoTime();
         if (cameraOff) {
             if (now - cameraOffSentAt > 1_000_000_000L) {

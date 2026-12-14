@@ -29,7 +29,7 @@ public final class Market {
      */
     public record Listing(long id, String from, String title, String text, int price, String item, boolean auction,
                           long ends, int bid, String bidder, int bids, String buyer, boolean done, long ts,
-                          float rating, int reviews, Review review, boolean sold, String offer) {
+                          float rating, int reviews, Review review, boolean sold, String offer, boolean service) {
         /** What the thing costs now, or went for. */
         public int sum() {
             return auction && bids > 0 ? bid : price;
@@ -102,6 +102,19 @@ public final class Market {
                 LIST.addFirst(l);
             }
             events.posted(str(m, "nonce", 40));
+        });
+        Messenger.HANDLERS.put("market_deal", m -> {
+            // A service was ordered: it stays up, and the order is a deal of its own, shown instead of it.
+            if (!(m.get("item") instanceof JsonObject o)) return;
+            Listing l = read(o);
+            if (mine) {
+                LIST.removeIf(x -> x.id == l.id);
+                LIST.addFirst(l);
+            }
+            if (openId == whole(m, "from")) {
+                openId = l.id;
+                open = l;
+            }
         });
         Messenger.HANDLERS.put("market_gone", m -> {
             long id = whole(m, "id");
@@ -296,8 +309,9 @@ public final class Market {
     // ---- actions ----
 
     /** A new listing; {@code hours} is 0 for a plain sale, else the length of an auction. */
-    public static boolean post(String title, String text, int price, int hours, String item, String nonce) {
+    public static boolean post(String title, String text, int price, int hours, String item, boolean service, String nonce) {
         JsonObject o = Relay.json("market_post");
+        if (service) o.addProperty("service", true);
         o.addProperty("title", title);
         o.addProperty("text", text);
         o.addProperty("price", price);
@@ -363,7 +377,7 @@ public final class Market {
         return new Listing(id, nick(o, "from"), str(o, "title", MAX_TITLE), str(o, "text", MAX_TEXT), money(o, "price"),
                 str(o, "item", 100), flag(o, "auction"), left > 0 ? System.currentTimeMillis() + left : 0, money(o, "bid"),
                 nick(o, "bidder"), (int) whole(o, "bids"), buyer, flag(o, "done"), ts, stars(o.get("rating")),
-                (int) whole(o, "reviews"), review, flag(o, "sold"), nick(o, "offer"));
+                (int) whole(o, "reviews"), review, flag(o, "sold"), nick(o, "offer"), flag(o, "service"));
     }
 
     private static String str(JsonObject o, String key, int max) {

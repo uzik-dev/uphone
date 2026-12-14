@@ -41,7 +41,7 @@ public final class CallOverlay {
         }
         Draw.roundRect(g, 6, TOP, Phone.COL - 12, HEIGHT, 18, 0xF21C1C1E);
         boolean group = !Calls.room.isEmpty();
-        if (group) Avatar.group(g, 13, TOP + 9, 32);
+        if (group) Avatar.group(g, Calls.room, 13, TOP + 9, 32, 0xFF1C1C1E);
         else Avatar.player(g, Calls.peer, 13, TOP + 9, 32, 0xFF1C1C1E);
         float room = DECLINE_X - BUTTON - 54;
         Draw.text(g, Draw.fit(group ? Calls.peer : PhoneConfig.nameOf(Calls.peer), room), 51, TOP + 14, 0xFFFFFFFF);

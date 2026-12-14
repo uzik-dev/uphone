@@ -117,7 +117,7 @@ final class FlipCover {
     /** Who can be called right now: the latest chats first, then contacts, then anyone else online. */
     private static List<String> people() {
         Map<String, String> out = new LinkedHashMap<>();
-        for (Messenger.Chat c : Messenger.chats()) if (!c.group()) add(out, c.title());
+        for (Messenger.Chat c : Messenger.chats()) if (c.direct()) add(out, c.title());
         for (PhoneConfig.Contact c : PhoneConfig.get().contacts) add(out, c.nick);
         for (String nick : Messenger.onlineNames()) add(out, nick);
         return out.values().stream().limit(ROWS.length).toList();

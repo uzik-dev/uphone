@@ -21,6 +21,12 @@ public class GameRendererMixin {
         return projection;
     }
 
+    /** Screen sharing in a call is the one thing that wants the phone in the picture. */
+    @Inject(method = "render()V", at = @At("TAIL"))
+    private void uphone$frameDrawn(CallbackInfo ci) {
+        dev.vlads.uphone.net.CallMedia.frameDrawn();
+    }
+
     @Inject(method = "renderLevel", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GameRenderer;render3dHud(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lnet/minecraft/client/renderer/state/OptionsRenderState;Z)V"))
     private void uphone$worldDrawn(CallbackInfo ci) {
         CameraApp.worldDrawn();

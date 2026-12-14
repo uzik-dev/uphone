@@ -57,6 +57,10 @@ public class UPhone implements ClientModInitializer {
         SpecialModelRenderers.ID_MAPPER.put(id("phone"), PhoneItemRenderer.Unbaked.MAP_CODEC);
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, id("phone"), Phone::hud); // chat stays readable
         HudElementRegistry.addLast(id("phone_touch"), Phone::hudTouch);
+        // While the screen is shown in a call, the game's chat would be in the picture wherever it crosses the phone.
+        HudElementRegistry.replaceElement(VanillaHudElements.CHAT, chat -> (g, delta) -> {
+            if (!dev.vlads.uphone.net.CallMedia.showingScreen()) chat.extractRenderState(g, delta);
+        });
         HudElementRegistry.addLast(id("banner"), Banner::hud);
         HudElementRegistry.addLast(id("flight"), dev.vlads.uphone.apps.FlightAssist::hud);
         HudElementRegistry.addLast(id("waypoint"), dev.vlads.uphone.ui.Waypoint::hud);
@@ -82,6 +86,7 @@ public class UPhone implements ClientModInitializer {
         dev.vlads.uphone.net.Attachments.init();
         dev.vlads.uphone.net.Locations.init();
         dev.vlads.uphone.net.Stashes.init();
+        dev.vlads.uphone.net.Dark.init();
         dev.vlads.uphone.net.Radio.init();
         dev.vlads.uphone.apps.Stock.init();
         dev.vlads.uphone.apps.VillagersApp.init();

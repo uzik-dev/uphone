@@ -2,7 +2,7 @@
 
 Run: python tools/make_new_icons.py   (needs Pillow)
 """
-from make_android_icons import (debts, elytra, ender, health, match, portal, potions, radio, rename, storage, taxi,
+from make_android_icons import (dark, runner, debts, elytra, ender, health, match, portal, potions, radio, rename, storage, taxi,
                                 villagers, wheel)
 from make_textures import icon
 
@@ -19,5 +19,7 @@ for name, top, bottom, glyph in (
         ("potions", (244, 238, 252), (220, 206, 242), potions),
         ("taxi", (255, 214, 64), (240, 176, 0), taxi),
         ("wheel", (255, 255, 255), (230, 232, 236), wheel),
-        ("match", (255, 118, 152), (236, 48, 100), match)):
+        ("match", (255, 118, 152), (236, 48, 100), match),
+        ("dark", (84, 48, 140), (22, 12, 40), dark),
+        ("runner", (78, 58, 42), (24, 17, 12), runner)):
     icon(name, top, bottom, lambda d, n, glyph=glyph: glyph(d))

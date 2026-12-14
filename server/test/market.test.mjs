@@ -244,6 +244,44 @@ await c.wait((m) => m.t === "table");
 await b.wait((m) => m.t === "table");
 check(await quiet(b, "table"), "one named thrice gets a table frame once, and takes one seat");
 
+// ---- services ----
+const f = make("Fay"), g = make("Gus"), h = make("Hal");
+check((await f.connect()).services === true, "the relay says it takes services");
+await g.connect();
+await h.connect();
+check((await post(f, { service: true, hours: 1 })).code === "bad", "a service is not auctioned");
+const work = (await post(f, { title: "Build", service: true, item: "minecraft:diamond" })).item;
+check(work.service === true && work.item === "" && first.service === false, "a service is listed, with no item");
+check((await get(g, work.id)).item.service === true && has(await list(g), work.id), "others see it as a service");
+f.send({ t: "market_news" });
+const order = async (who) => {
+  await name(f, work.id, who);
+  who.forget();
+  who.send({ t: "market_answer", id: work.id, yes: true });
+  const left = (await who.wait((m) => m.t === "market_item" && m.item.id === work.id)).item;
+  check(!left.done && left.offer === "" && left.buyer === "", who.nick.slice(0, 3) + " orders: the service stays up");
+  return who.wait((m) => m.t === "market_deal");
+};
+const deal = await order(g);
+check(deal.from === work.id && deal.item.id !== work.id && deal.item.done && deal.item.sold && deal.item.service
+  && deal.item.buyer === g.nick && deal.item.price === 100 && deal.item.title === "Build", "the order is a deal of its own");
+const heard = await f.wait((m) => m.t === "market_news" && m.items.some((x) => x.id === deal.item.id));
+check(heard.items.some((x) => x.id === deal.item.id && x.kind === "confirmed" && x.nick === g.nick), "the seller is told of the order");
+check(has(await list(g, "mine"), deal.item.id) && !has(await list(g), deal.item.id) && has(await list(g), work.id),
+  "the deal is in \"mine\", the service still in the list");
+check((await g.ask({ t: "market_review", id: work.id, stars: 5 }, "market_error")).code === "not_buyer", "the listing itself is not reviewed");
+check((await g.ask({ t: "market_review", id: deal.item.id, stars: 4 }, "market_item", "market_error")).item?.review.stars === 4,
+  "the deal is");
+const twice = await g.ask({ t: "market_answer", id: work.id, yes: true }, "market_error", "market_deal");
+check(twice.t === "market_error" && twice.code === "closed", "a second yes to one offer is no second order");
+const again = await order(h);
+check(again.item.id !== deal.item.id && again.item.buyer === h.nick && again.item.reviews === 1, "a second customer, a second deal");
+await f.ask({ t: "market_delete", id: work.id }, "market_gone");
+await g.wait((m) => m.t === "market_gone" && m.id === work.id); // told to all: not to be taken for the next answer
+check((await get(g, work.id)).t === "market_gone" && (await get(g, deal.item.id)).item.buyer === g.nick,
+  "taking the service down leaves the deals");
+for (const x of [f, g, h]) x.close();
+
 if (HOUR_MS) {
   a.send({ t: "market_news" });
   c.send({ t: "market_news" });

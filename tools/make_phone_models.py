@@ -2,7 +2,7 @@
 
 Writes into src/main/resources/assets/uphone: textures/item/screen.png (the home screen others see), the two base
 models with the poses in the hand (models/item/phone_base.json, phone_up_base.json) and items/phone_M_C.json,
-phone_up_M_C.json, phone_side_M_C.json. M = make (the order of PhoneModel: UPhone 16, Samsuzh S25, UPhone 6s, Goozle Pix, UPhone 18, Duo, Flip), C = colour (0..5, PhoneModel.COLORS).
+phone_up_M_C.json, phone_side_M_C.json. M = make (the order of PhoneModel: UPhone 16, Samsuzh S25, UPhone 6s, Goozle Pix, UPhone 18, Duo, Flip, Craft), C = colour (0..5, PhoneModel.COLORS).
 """
 import json
 import os
@@ -126,7 +126,7 @@ SIDE_DISPLAY["thirdperson_lefthand"] = {"rotation": [160, 0, -90], "translation"
 
 for base, display in (("phone_base", WORLD_DISPLAY), ("phone_up_base", UP_DISPLAY), ("phone_side_base", SIDE_DISPLAY)):
     dump(os.path.join(MOD, base + ".json"), {"textures": {"particle": "uphone:item/screen"}, "display": display})
-for m in range(7):
+for m in range(8):
     for c in range(6):
         for kind, base in (("", "phone_base"), ("up_", "phone_up_base"), ("side_", "phone_side_base")):
             model = {"type": "uphone:phone", "make": m, "color": c}

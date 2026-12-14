@@ -29,6 +29,10 @@ final class Widgets {
     record Card(App app, float[] r) {
     }
 
+    /** The room of the widgets page: under the status bar and above the dock with its page dots. */
+    private static final float TOP = 40, BOTTOM = Phone.DOCK_Y - 14;
+    private static float scrolled;
+
     private Widgets() {
     }
 
@@ -37,7 +41,14 @@ final class Widgets {
      * take a whole row, the others stand in pairs. Those of apps that are not installed are left out.
      */
     private static Card[] page(float left, float width) {
-        float x = left + 12, w = width - 24, half = (w - 8) / 2, y = 40;
+        Card[] cards = laid(left, width);
+        scrolled = Math.max(0, Math.min(scrolled, overflow(cards)));
+        for (Card c : cards) c.r[1] -= scrolled;
+        return cards;
+    }
+
+    private static Card[] laid(float left, float width) {
+        float x = left + 12, w = width - 24, half = (w - 8) / 2, y = TOP;
         java.util.List<Card> cards = new java.util.ArrayList<>();
         boolean second = false;
         for (App app : ALL) {
@@ -59,9 +70,24 @@ final class Widgets {
         return cards.toArray(Card[]::new);
     }
 
+    /** How far the cards reach under the room above the dock. */
+    private static float overflow(Card[] cards) {
+        float bottom = 0;
+        for (Card c : cards) bottom = Math.max(bottom, c.r[1] + c.r[3]);
+        return Math.max(0, bottom - (BOTTOM - 2));
+    }
+
+    /** Rolls the widgets page by the wheel; false when it cannot go further that way. */
+    static boolean scroll(double amount, float width) {
+        float next = Math.max(0, Math.min(overflow(laid(0, width)), scrolled - (float) Math.signum(amount) * 40));
+        if (next == scrolled) return false;
+        scrolled = next;
+        return true;
+    }
+
     /** The card at a point of the widgets page, or null. */
     static Card at(double mx, double my, float left, float width) {
-        return at(mx, my, page(left, width));
+        return my < TOP - 4 || my > BOTTOM ? null : at(mx, my, page(left, width));
     }
 
     static Card at(double mx, double my, Card[] cards) {
@@ -72,7 +98,9 @@ final class Widgets {
     }
 
     static void drawPage(GuiGraphicsExtractor g, double mx, double my, float left, float width, boolean live) {
-        draw(g, mx, my, page(left, width), live);
+        Draw.clip(g, left, TOP - 4, left + width, BOTTOM); // cards that do not fit are rolled to, not under the dock
+        draw(g, mx, my > BOTTOM ? -1 : my, page(left, width), live);
+        g.disableScissor();
     }
 
     static void draw(GuiGraphicsExtractor g, double mx, double my, Card[] cards, boolean live) {

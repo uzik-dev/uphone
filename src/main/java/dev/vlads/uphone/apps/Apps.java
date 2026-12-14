@@ -67,6 +67,8 @@ public final class Apps {
     public static final App MATCH = new MatchApp();
     /** There only in the darknet. */
     public static final App STASH = new StashApp();
+    public static final App DARK = new DarkApp();
+    public static final App RUNNER = new RunnerApp();
     /** There only on the owner's phone. */
     public static final App BOUTIQUE = new BoutiqueApp();
 
@@ -75,10 +77,10 @@ public final class Apps {
 
     private static final List<App> GAME_LIST = List.of(BLOCKS, MERGE, SNAKE, MINES, BIRD, BRICKS, STACK, SEABATTLE, SLING,
             CHESS, TICTACTOE, DURAK, UNO, PET,
-            SOLITAIRE, NIM, BRACKET);
+            SOLITAIRE, NIM, BRACKET, RUNNER);
     private static final List<App> SYSTEM = List.of(STORE, CAMERA, PHOTOS, CLOCK, SETTINGS, MAPS, WEATHER, NOTES, COMPASS,
             CALCULATOR, TUBE, IDEAS, MUSIC, PLACES, STATUS, CRAFT, YOUTUBE, BROWSER, FEED, WALLET, MARKET, SOS, LIST, REMIND, DICE, STORAGE,
-            DEBTS, RADIO, HEALTH, ENDER, RENAME, VILLAGERS, PORTAL, ELYTRA, POTIONS, TAXI, WHEEL, MATCH, STASH, BOUTIQUE, GUIDE);
+            DEBTS, RADIO, HEALTH, ENDER, RENAME, VILLAGERS, PORTAL, ELYTRA, POTIONS, TAXI, WHEEL, MATCH, STASH, DARK, BOUTIQUE, GUIDE);
     private static final List<App> DOCK = List.of(PHONE, MESSAGES, VIDEO, CONTACTS);
     private static final List<App> ADDONS = new ArrayList<>();
     private static List<App> all;

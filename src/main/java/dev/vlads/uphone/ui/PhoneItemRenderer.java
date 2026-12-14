@@ -50,7 +50,7 @@ public record PhoneItemRenderer(PhoneModel make, int color, boolean open) implem
             PhoneMesh.Picture one = picture(owner, make.screenW());
             PhoneMesh.submit(pose, collector, make, PhoneModel.COLORS[color],
                     spread ? picture(owner, 2 * make.screenW()) : one,
-                    style, -1, 0, 0, 0, light, spread ? widen() : 0, spread ? one : null);
+                    style, -1, 0, 0, null, light, spread ? widen() : 0, spread ? one : null);
             if (look != null && look.cracked() > 0) {
                 PhoneMesh.cracks(pose, collector, make, style, look.cracked(), spread ? widen() : 0, light);
             }

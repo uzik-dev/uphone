@@ -65,22 +65,22 @@ public final class PhoneMesh {
      * @param side  -1 or 1: the edge, left or right as seen from the front, where the charm hangs
      * @param leanX how far the charm's depth is slid sideways for each unit of it, so that a solid thing seen off
      *              to one side is not drawn stretched; leanY the same up and down
-     * @param swing how far the charm has swung from hanging straight down, in radians
+     * @param chain the charm's points, see {@link Dangle}; null for one hanging still
      */
     public static void submit(PoseStack pose, SubmitNodeCollector out, PhoneModel model, int color, Picture picture,
-                              PhoneStyle style, float side, float leanX, float leanY, float swing, int light) {
-        submit(pose, out, model, color, picture, style, side, leanX, leanY, swing, light, 0);
+                              PhoneStyle style, float side, float leanX, float leanY, float[] chain, int light) {
+        submit(pose, out, model, color, picture, style, side, leanX, leanY, chain, light, 0);
     }
 
     /** @param widen how much wider than the make's own body: the unfolded Duo is one body with both screens */
     static void submit(PoseStack pose, SubmitNodeCollector out, PhoneModel model, int color, Picture picture,
-                       PhoneStyle style, float side, float leanX, float leanY, float swing, int light, int widen) {
-        submit(pose, out, model, color, picture, style, side, leanX, leanY, swing, light, widen, null);
+                       PhoneStyle style, float side, float leanX, float leanY, float[] chain, int light, int widen) {
+        submit(pose, out, model, color, picture, style, side, leanX, leanY, chain, light, widen, null);
     }
 
     /** @param lid the picture on the open Duo's outer screen, for those who see it from behind; else null */
     static void submit(PoseStack pose, SubmitNodeCollector out, PhoneModel model, int color, Picture picture,
-                       PhoneStyle style, float side, float leanX, float leanY, float swing, int light, int widen,
+                       PhoneStyle style, float side, float leanX, float leanY, float[] chain, int light, int widen,
                        Picture lid) {
         PhoneStyle.Case cover = style.cover();
         float grow = grow(style);
@@ -104,12 +104,14 @@ public final class PhoneMesh {
                             : RenderTypes.entityCutout(art),
                     (at, vc) -> cover(new Brush(at, vc, light, mapW, mapH, !cover.cutout), model, widen));
         }
-        stickers(pose, out, model, style, widen, light, style.cover() == PhoneStyle.Case.NONE ? -HALF - 0.5f : -HALF - 4, false);
+        if (model == PhoneModel.CRAFT && cover == PhoneStyle.Case.NONE) pixelBack(pose, out, model, color, light);
+        stickers(pose, out, model, style, widen, light, cover == PhoneStyle.Case.NONE ? -HALF - 0.5f : -HALF - 4, false);
         if (style.charm() != PhoneStyle.Charm.NONE) {
             // From a ring where the owner put it.
             Dangle.Hang hang = Dangle.hang(model, style, true);
             hung(pose, out, style, side, side * ((model.bodyW() + widen) / 2f + grow + 3 - hang.inset()),
-                    model.bodyH() / 2f - hang.y(), hang.out(), leanX, leanY, swing, light);
+                    model.bodyH() / 2f - hang.y(), leanX, leanY,
+                    chain != null ? chain : Dangle.rest(hang, model.bodyH(), side), light);
         }
     }
 
@@ -131,9 +133,9 @@ public final class PhoneMesh {
         });
     }
 
-    /** The charm, hanging from its ring at (x, y). */
+    /** The charm, hanging from its ring at (x, y) with its chain through these points. */
     private static void hung(PoseStack pose, SubmitNodeCollector out, PhoneStyle style, float side, float x, float y,
-                             float reach, float leanX, float leanY, float swing, int light) {
+                             float leanX, float leanY, float[] chain, int light) {
         boolean beating = style.beats();
         float beat = beating ? Dangle.beat() : 0;
         int lit = style.glows() ? LightCoordsUtil.FULL_BRIGHT : beating ? Dangle.beatLight(light, beat) : light;
@@ -142,10 +144,14 @@ public final class PhoneMesh {
         pose.pushPose();
         pose.translate(x, y, 0);
         pose.mulPose(new Matrix4f().m20(leanX).m21(leanY));
-        pose.rotate(new Quaternionf().rotationZ(swing));
+        float[] points = chain.clone(); // the geometry is built later, and the chain moves on
         out.submitCustomGeometry(pose, RenderTypes.entityCutout(WHITE),
-                (at, vc) -> charm(new Brush(at, vc, lit), style.charm(), side, reach, size, tint));
-        if (style.charm() == PhoneStyle.Charm.CUSTOM) picture(pose, out, style.owner(), side, reach, lit);
+                (at, vc) -> chain(new Brush(at, vc, lit), side, points));
+        pose.translate(points[2 * Dangle.LINKS], -points[2 * Dangle.LINKS + 1], 0); // here y is up
+        pose.rotate(new Quaternionf().rotationZ(Dangle.lean(points)));
+        out.submitCustomGeometry(pose, RenderTypes.entityCutout(WHITE),
+                (at, vc) -> charm(new Brush(at, vc, lit), style.charm(), size, tint));
+        if (style.charm() == PhoneStyle.Charm.CUSTOM) picture(pose, out, style.owner(), lit);
         pose.popPose();
     }
 
@@ -190,47 +196,69 @@ public final class PhoneMesh {
             lens(b, hw - 40, half - 40, 17, -outside - 0.6f, color);
             lens(b, hw - 40, half - 82, 17, -outside - 0.6f, color);
         });
-        stickers(pose, out, model, style, 0, light, -outside - 0.6f, true);
+        stickers(pose, out, model, style, 0, light, -outside - 1, true); // just off the little screen
         if (style.charm() != PhoneStyle.Charm.NONE) {
             Dangle.Hang hang = Dangle.hang(model, style, true);
             hung(pose, out, style, side, side * (hw + grow(style) + 3 - hang.inset()), (model.bodyH() / 2f - hang.y()) / 2,
-                    hang.out(), 0, 0, 0, light);
+                    0, 0, Dangle.rest(hang, model.bodyH() / 2f, side), light);
         }
         pose.popPose();
     }
 
-    /** The stickers, flat on the back or on the case; the camera stands above them. */
+    /**
+     * The stickers, flat on the back or on the case, and again on top of the raised camera block where they reach it;
+     * the lenses are cut out of their pictures (see {@link StickerCut}) and stand through.
+     */
     private static void stickers(PoseStack pose, SubmitNodeCollector out, PhoneModel model, PhoneStyle style, int widen,
                                  int light, float z, boolean shut) {
         float bw = model.bodyW(), bh = model.bodyH(), hw = (bw + widen) / 2f;
-        float half = bw * Stickers.SIZE / 2;
+        boolean cased = style.cover() != PhoneStyle.Case.NONE;
+        // The Pixel's lens window stands above its bar; a case's raised edge above the other plates.
+        float top = model == PhoneModel.SLATE ? -HALF - 8.5f : cased ? -HALF - 6.5f : -HALF - 5.5f;
         for (int sticker : style.stickers()) {
             // Seen from behind, the left of the back is at +x.
             if (shut && Stickers.y(sticker) < 0.5f) continue; // those on the lid have turned away with it
             float cx = hw - Stickers.x(sticker) * bw, cy = bh / 2f - Stickers.y(sticker) * bh + (shut ? bh / 4f : 0);
-            Identifier picture = Stickers.texture(Stickers.picture(sticker), style.owner());
-            if (picture == null) continue;
+            float half = bw * Stickers.width(sticker) / 2;
             // Half the top edge as seen from behind, turned; seen from the front both its axes point the other way.
             float cos = (float) Math.cos(Stickers.angle(sticker)) * half, sin = (float) Math.sin(Stickers.angle(sticker)) * half;
             float ax = -cos, ay = -sin, dx = sin, dy = -cos; // right and down along the picture
-            out.submitCustomGeometry(pose, RenderTypes.entityCutout(picture), (at, vc) -> {
-                Brush b = new Brush(at, vc, light);
-                b.vertex(cx - ax - dx, cy - ay - dy, z, 0, 0, -1, -1, 0, 0);
-                b.vertex(cx + ax - dx, cy + ay - dy, z, 0, 0, -1, -1, 1, 0);
-                b.vertex(cx + ax + dx, cy + ay + dy, z, 0, 0, -1, -1, 1, 1);
-                b.vertex(cx - ax + dx, cy - ay + dy, z, 0, 0, -1, -1, 0, 1);
-            });
+            for (StickerCut.Layer layer : shut ? new StickerCut.Layer[]{StickerCut.Layer.SHUT}
+                    : new StickerCut.Layer[]{StickerCut.Layer.BACK, StickerCut.Layer.CAMERA}) {
+                Identifier picture = StickerCut.texture(model, sticker, style.owner(), cased, layer);
+                if (picture == null) continue;
+                float depth = layer == StickerCut.Layer.CAMERA ? top : z;
+                out.submitCustomGeometry(pose, RenderTypes.entityCutout(picture), (at, vc) -> {
+                    Brush b = new Brush(at, vc, light);
+                    b.vertex(cx - ax - dx, cy - ay - dy, depth, 0, 0, -1, -1, 0, 0);
+                    b.vertex(cx + ax - dx, cy + ay - dy, depth, 0, 0, -1, -1, 1, 0);
+                    b.vertex(cx + ax + dx, cy + ay + dy, depth, 0, 0, -1, -1, 1, 1);
+                    b.vertex(cx - ax + dx, cy - ay + dy, depth, 0, 0, -1, -1, 0, 1);
+                });
+            }
         }
+    }
+
+    /** The Craft's bare back wears its pixels, just off the body and under the camera and any sticker. */
+    private static void pixelBack(PoseStack pose, SubmitNodeCollector out, PhoneModel model, int color, int light) {
+        float hw = model.bodyW() / 2f - 1, hh = model.bodyH() / 2f - 1, z = -HALF - 0.15f;
+        out.submitCustomGeometry(pose, RenderTypes.entityCutout(model.pixels(color)), (at, vc) -> {
+            Brush b = new Brush(at, vc, light);
+            b.vertex(hw, hh, z, 0, 0, -1, -1, 0, 0);
+            b.vertex(-hw, hh, z, 0, 0, -1, -1, 1, 0);
+            b.vertex(-hw, -hh, z, 0, 0, -1, -1, 1, 1);
+            b.vertex(hw, -hh, z, 0, 0, -1, -1, 0, 1);
+        });
     }
 
     /** Where a picture charm's plate is, under the point the chain ends at; half its width and half its thickness. */
     private static final float PLATE = 34, PLATE_DEEP = 3;
 
     /** The picture of a custom charm, on both faces of its plate. */
-    private static void picture(PoseStack pose, SubmitNodeCollector out, String owner, float side, float reach, int light) {
+    private static void picture(PoseStack pose, SubmitNodeCollector out, String owner, int light) {
         var picture = Personal.CHARM.picture(owner);
         if (picture == null) return;
-        float x = side * reach, y = -74 - 8 - PLATE, r = PLATE - 4;
+        float x = 0, y = -5 - PLATE, r = PLATE - 4; // the plate of charm(), from where it hangs
         out.submitCustomGeometry(pose, RenderTypes.entityCutout(picture.tex()), (at, vc) -> {
             Brush b = new Brush(at, vc, light);
             for (int flip : new int[]{1, -1}) {
@@ -274,19 +302,21 @@ public final class PhoneMesh {
         return rounded(-hw - out, -hh - out, hw + out, hh + out, m.frameR + out);
     }
 
-    /** A split ring on a loop, a chain of links going outwards and down, a jump ring and the charm itself. */
-    private static void charm(Brush b, PhoneStyle.Charm charm, float side, float reach, float size, int tint) {
+    /** A split ring on a loop and a chain of links along the points to where the charm hangs. */
+    private static void chain(Brush b, float side, float[] points) {
         int metal = 0xFFB4B8C4, dark = 0xFF70747F;
-        float px = side * reach, top = -66;
         b.box(-4, -4, -3.5f, 4, 4, 3.5f, dark);
         ring(b, side * 6, -3, 8, 1.6f, metal);
+        float length = 0;
+        for (int i = 0; i < Dangle.LINKS; i++) {
+            length += (float) Math.hypot(points[2 * i + 2] - points[2 * i], points[2 * i + 3] - points[2 * i + 1]);
+        }
         // Links in turn open, facing the front, and edge on.
-        float x0 = side * 9.5f, y0 = -10, x1 = px, y1 = top - 1;
-        float length = (float) Math.hypot(x1 - x0, y1 - y0), dx = (x1 - x0) / length, dy = (y1 - y0) / length;
         int links = Math.max(2, Math.round(length / 10));
         float step = length / links;
         for (int i = 0; i < links; i++) {
-            float cx = x0 + dx * step * (i + 0.5f), cy = y0 + dy * step * (i + 0.5f), half = step * 0.7f;
+            float[] l = along(points, step * (i + 0.5f));
+            float cx = l[0], cy = -l[1], dx = l[2], dy = -l[3], half = step * 0.7f;
             if (i % 2 == 0) {
                 float lastX = cx + dx * half, lastY = cy + dy * half;
                 for (int j = 1; j <= 8; j++) {
@@ -301,10 +331,27 @@ public final class PhoneMesh {
                 b.bar(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half, 1.2f, 3.5f, dark);
             }
         }
-        ring(b, px, top - 4, 5.5f, 1.4f, metal);
+    }
+
+    /** The point and direction that far along the chain: x, y, dx, dy, as the points have them. */
+    static float[] along(float[] points, float distance) {
+        for (int i = 0; ; i++) {
+            float x = points[2 * i], y = points[2 * i + 1], dx = points[2 * i + 2] - x, dy = points[2 * i + 3] - y;
+            float length = (float) Math.max(0.001, Math.hypot(dx, dy));
+            if (distance <= length || i == Dangle.LINKS - 1) {
+                float t = distance / length;
+                return new float[]{x + dx * t, y + dy * t, dx / length, dy / length};
+            }
+            distance -= length;
+        }
+    }
+
+    /** A jump ring and the charm itself, hanging straight down from (0, 0). */
+    private static void charm(Brush b, PhoneStyle.Charm charm, float size, int tint) {
+        ring(b, 0, -1, 5.5f, 1.4f, 0xFFB4B8C4);
         if (charm == PhoneStyle.Charm.CUSTOM) { // a clear plate; its picture is drawn over it
-            float y = top - 8 - PLATE;
-            float[] plate = rounded(px - PLATE, y - PLATE, px + PLATE, y + PLATE, 12);
+            float y = -5 - PLATE;
+            float[] plate = rounded(-PLATE, y - PLATE, PLATE, y + PLATE, 12);
             b.band(plate, -PLATE_DEEP, plate, PLATE_DEEP, 0xFFDDE6F4, 0);
             b.face(plate, PLATE_DEEP, 0xFFEFF4FF, 1);
             b.face(plate, -PLATE_DEEP, 0xFFEFF4FF, -1);
@@ -312,7 +359,7 @@ public final class PhoneMesh {
         }
         ByteBuffer data = load("charms/" + charm.file());
         float scale = 0.0115f * size;
-        mesh(b.vc, b.at, b.light, OverlayTexture.NO_OVERLAY, data, px, top - 8, scale, scale, scale, tint);
+        mesh(b.vc, b.at, b.light, OverlayTexture.NO_OVERLAY, data, 0, -5, scale, scale, scale, tint);
     }
 
     /** Models' triangles, read when first needed; tools/make_charms.py writes them. */
@@ -394,6 +441,10 @@ public final class PhoneMesh {
             }
             case NONE -> {
             }
+        }
+        if (m == PhoneModel.CRAFT) {
+            b.face(rounded(-16, hh - 9.5f, 16, hh - 6.5f, 0), front, 0xFF2A2A2E, 1);
+            b.face(rounded(22, hh - 10.5f, 27, hh - 5.5f, 0), front, 0xFF1E2A3A, 1);
         }
         if (m == PhoneModel.RETRO) {
             float ear = hh - m.top / 2f;
@@ -508,6 +559,12 @@ public final class PhoneMesh {
                 lens(b, hw - 104, hh - 48, 23, -HALF - 5, color);
                 b.slab(disc(hw - 145, hh - 48, 6), -HALF - 5, -HALF - 6, 0xFFF5EBC0);
             }
+            case CRAFT -> { // a square block of a camera
+                b.slab(rounded(hw - 108, hh - 108, hw - 12, hh - 12, 4), -HALF, -HALF - 5, Draw.mix(color, 0xFF000000, 0.3f));
+                blockLens(b, hw - 36, hh - 36, -HALF - 5, color);
+                blockLens(b, hw - 36, hh - 84, -HALF - 5, color);
+                b.slab(rounded(hw - 86, hh - 42, hw - 74, hh - 30, 0), -HALF - 5, -HALF - 6, 0xFFF5EBC0);
+            }
             case FLIP -> { // the small screen of the lid, and the seam it folds along
                 b.face(rounded(-hw + 14, 12, hw - 14, hh - 14, 16), -HALF - 0.6f, LENS, -1);
                 lens(b, hw - 44, hh - 44, 17, -HALF - 0.6f, color);
@@ -522,6 +579,13 @@ public final class PhoneMesh {
         b.slab(disc(x, y, r - 4), z - 5, z - 5.6f, LENS);
         b.slab(disc(x, y, r * 0.45f), z - 5.6f, z - 5.8f, 0xFF18233F);
         b.slab(disc(x + r * 0.2f, y + r * 0.2f, r * 0.22f), z - 5.8f, z - 6.2f, GLINT);
+    }
+
+    private static void blockLens(Brush b, float x, float y, float z, int color) {
+        b.slab(rounded(x - 16, y - 16, x + 16, y + 16, 4), z, z - 5, Draw.mix(color, 0xFFFFFFFF, 0.25f));
+        b.slab(rounded(x - 12, y - 12, x + 12, y + 12, 0), z - 5, z - 5.6f, LENS);
+        b.slab(rounded(x - 8, y - 8, x + 8, y + 8, 0), z - 5.6f, z - 5.8f, 0xFF18233F);
+        b.slab(rounded(x + 4, y + 4, x + 8, y + 8, 0), z - 5.8f, z - 6.2f, GLINT);
     }
 
     private static float[] disc(float x, float y, float r) {

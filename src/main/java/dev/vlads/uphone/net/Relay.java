@@ -56,7 +56,7 @@ public final class Relay {
             return;
         }
         String url = PhoneConfig.get().server;
-        if (url == null || url.isBlank()) {
+        if (url == null || url.isBlank() || !keepsSecret(url)) {
             status = Status.NO_SERVER;
             return;
         }
@@ -67,6 +67,22 @@ public final class Relay {
             WebSocket ws = socket;
             // A protocol ping keeps the line open; the relay answers it without waking up, so it costs nothing.
             if (ws != null) ws.sendPing(java.nio.ByteBuffer.allocate(0));
+        }
+    }
+
+    /**
+     * The phone's key goes in the first frame, so the line must be encrypted: a plain {@code ws://} is taken only for a
+     * relay on this very computer.
+     */
+    private static boolean keepsSecret(String url) {
+        try {
+            URI to = URI.create(url);
+            if ("wss".equalsIgnoreCase(to.getScheme())) return true;
+            String host = to.getHost();
+            return "ws".equalsIgnoreCase(to.getScheme()) && host != null
+                    && (host.equalsIgnoreCase("localhost") || host.equals("127.0.0.1") || host.equals("[::1]"));
+        } catch (IllegalArgumentException e) {
+            return false;
         }
     }
 
@@ -96,6 +112,7 @@ public final class Relay {
                     hello.addProperty("phones", true); // reads payments for phone models too
                     hello.addProperty("wear", true); // and for headphones, stickers and the later charms
                     hello.addProperty("requests", true); // shows the seller which orders came without money
+                    hello.addProperty("dark", true); // shows a chat whose sender goes by another name
                     send(hello);
                 }));
     }
@@ -160,6 +177,17 @@ public final class Relay {
 
     static void onMarket(boolean has) {
         market = has;
+    }
+
+    private static boolean services;
+
+    /** The marketplace takes services too; a relay not yet updated would list one as a thing. */
+    public static boolean services() {
+        return status == Status.ONLINE && services;
+    }
+
+    static void onServices(boolean has) {
+        services = has;
     }
 
     private static boolean table;

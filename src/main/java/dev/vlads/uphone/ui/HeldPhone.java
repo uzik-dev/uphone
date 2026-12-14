@@ -40,13 +40,14 @@ final class HeldPhone {
         float side = rightHand ? 1 : -1;
         Dangle.Hang hang = Dangle.hang(model, style, true);
         // Where the middle of the charm is seen from the eye, then turned back by as much as the phone is rolled.
-        float out = (model.bodyW() + widen) / 2f + PhoneMesh.grow(style) + 3 - hang.inset() + hang.out();
-        float cx = x + (side * out - widen / 2f) * unit;
-        float cy = y + (model.bodyH() / 2f - hang.y() - hang.drop()) * unit;
+        float out = (model.bodyW() + widen) / 2f + PhoneMesh.grow(style) + 3 - hang.inset(); // to the ring
+        float[] chain = Dangle.swing(hang, model.bodyH(), side, roll), middle = Dangle.middle(chain);
+        float cx = x + (side * out + middle[0] - widen / 2f) * unit;
+        float cy = y + (model.bodyH() / 2f - hang.y() - middle[1]) * unit;
         float cos = Mth.cos(roll), sin = Mth.sin(roll);
         PhoneMesh.pressing = Fx.depths(); // one's own buttons only, not those of phones seen in others' hands
         PhoneMesh.submit(pose, collector, model, color, picture, style, side, -(cx * cos + cy * sin) / depth,
-                (cx * sin - cy * cos) / depth, Dangle.swing(hang, model.bodyH(), side, roll), light, widen);
+                (cx * sin - cy * cos) / depth, chain, light, widen);
         PhoneMesh.pressing = NONE;
         pose.popPose();
     }

@@ -57,7 +57,7 @@ public class MarketApp extends App implements Market.Events {
     private final TextField title = new TextField(Market.MAX_TITLE);
     private final TextArea about = new TextArea(Market.MAX_TEXT);
     private final TextField price = new TextField(9);
-    private boolean auction, attach = true;
+    private boolean service, auction, attach = true;
     private int hours = 1;
     private String nonce = "";
     /** When the listing was sent; 0 while none is on its way. */
@@ -89,9 +89,6 @@ public class MarketApp extends App implements Market.Events {
     @Override
     public void open(Phone phone) {
         super.open(phone);
-        title.placeholder = tr("uphone.market.title_hint");
-        about.placeholder = tr("uphone.market.about_hint");
-        buyer.placeholder = tr("uphone.market.buyer_hint");
         words.placeholder = tr("uphone.market.review_hint");
         page = Page.LIST;
         asked = "";
@@ -287,10 +284,11 @@ public class MarketApp extends App implements Market.Events {
             say(tr(name.isEmpty() ? "uphone.market.error.title" : "uphone.market.error.price"));
             return;
         }
-        ItemStack item = attach ? held() : ItemStack.EMPTY;
+        boolean offer = service && Relay.services();
+        ItemStack item = attach && !offer ? held() : ItemStack.EMPTY;
         nonce = UUID.randomUUID().toString();
-        if (Market.post(name, about.value().strip(), sum, auction ? hours : 0,
-                item.isEmpty() ? "" : BuiltInRegistries.ITEM.getKey(item.getItem()).toString(), nonce)) {
+        if (Market.post(name, about.value().strip(), sum, auction && !offer ? hours : 0,
+                item.isEmpty() ? "" : BuiltInRegistries.ITEM.getKey(item.getItem()).toString(), offer, nonce)) {
             postingAt = System.currentTimeMillis();
         }
     }
@@ -412,7 +410,7 @@ public class MarketApp extends App implements Market.Events {
         Draw.right(g, sum, w - 18, y + 9, Ui.LABEL);
         Draw.text(g, Draw.fit(l.title(), w - 76 - Draw.font().width(sum)), 52, y + 9, Ui.LABEL);
         String state = !l.done() ? l.auction() ? tr("uphone.market.state.auction", shortLeft(l.ends()))
-                : l.offer().isEmpty() ? "" : tr("uphone.market.state.offer")
+                : !l.offer().isEmpty() ? tr("uphone.market.state.offer") : l.service() ? tr("uphone.market.service") : ""
                 : !l.sold() ? tr(l.auction() ? "uphone.market.state.ended" : "uphone.market.state.expired")
                 : tr(l.bought() ? "uphone.market.state.yours" : "uphone.market.state.sold");
         Draw.right(g, state, w - 18, y + 25, l.done() ? l.bought() ? GREEN : Ui.SECONDARY : ORANGE);
@@ -429,7 +427,8 @@ public class MarketApp extends App implements Market.Events {
     private void renderItem(GuiGraphicsExtractor g) {
         int w = Phone.W;
         Market.Listing l = Market.open();
-        header(g, tr(l != null && l.auction() ? "uphone.market.auction" : "uphone.market.listing"));
+        header(g, tr(l != null && l.auction() ? "uphone.market.auction"
+                : l != null && l.service() ? "uphone.market.service" : "uphone.market.listing"));
         if (l == null) {
             Draw.centered(g, tr(Market.gone() ? "uphone.market.gone" : "uphone.market.loading"), w / 2f, 180, Ui.SECONDARY);
             return;
@@ -480,7 +479,7 @@ public class MarketApp extends App implements Market.Events {
 
         if (l.done()) {
             y = line(g, !l.sold() ? tr(l.auction() ? "uphone.market.ended_none" : "uphone.market.expired")
-                    : l.bought() ? tr("uphone.market.you_got")
+                    : l.bought() ? tr(l.service() ? "uphone.market.you_ordered" : "uphone.market.you_got")
                     : l.buyer().isEmpty() ? tr("uphone.market.sold_hidden")
                     : tr("uphone.market.sold_to", PhoneConfig.nameOf(l.buyer())), y, l.bought() ? GREEN : Ui.SECONDARY);
         }
@@ -489,16 +488,19 @@ public class MarketApp extends App implements Market.Events {
                 if (!l.offer().isEmpty()) {
                     y = line(g, tr("uphone.market.offer_wait", PhoneConfig.nameOf(l.offer())), y, ORANGE);
                 }
+                buyer.placeholder = tr(l.service() ? "uphone.market.client_hint" : "uphone.market.buyer_hint");
                 y = field(g, buyer, y);
-                y = button(g, tr("uphone.market.mark_sold"), y, Ui.BLUE, () -> markSold(l));
+                y = button(g, tr(l.service() ? "uphone.market.mark_client" : "uphone.market.mark_sold"), y, Ui.BLUE, () -> markSold(l));
             }
             if (l.done() && !l.buyer().isEmpty()) {
                 y = button(g, tr("uphone.market.write_buyer"), y, Ui.BLUE, () -> write(l.buyer()));
             }
         } else {
+            if (l.service() && !l.done() && !l.offered()) y = line(g, tr("uphone.market.service_how"), y, Ui.SECONDARY);
             if (l.offered()) {
-                y = line(g, tr("uphone.market.offer_ask"), y, ORANGE);
-                y = button(g, tr("uphone.market.offer_yes"), y, GREEN, () -> Market.answer(l.id(), true));
+                y = line(g, tr(l.service() ? "uphone.market.offer_ask_service" : "uphone.market.offer_ask"), y, ORANGE);
+                y = button(g, tr(l.service() ? "uphone.market.offer_yes_service" : "uphone.market.offer_yes"), y, GREEN,
+                        () -> Market.answer(l.id(), true));
                 y = button(g, tr("uphone.market.offer_no"), y, RED, () -> Market.answer(l.id(), false));
             }
             if (l.auction() && !l.done()) {
@@ -560,30 +562,47 @@ public class MarketApp extends App implements Market.Events {
     private void renderNew(GuiGraphicsExtractor g) {
         int w = Phone.W;
         header(g, tr("uphone.market.new"));
-        field(g, title, 40);
-        Draw.roundRect(g, 14, 70, w - 28, 58, Ui.RADIUS, Ui.CELL);
-        about.render(g, 24, 77, w - 48, 46, Ui.LABEL, 0xFF9A9AA0);
-        segments(g, 136, auction ? 1 : 0, i -> auction = i == 1, tr("uphone.market.sale"), tr("uphone.market.auction"));
-        price.placeholder = tr(auction ? "uphone.market.start_hint" : "uphone.market.price_hint");
-        field(g, price, 164);
-        if (auction) {
-            segments(g, 196, hours == 1 ? 0 : hours == 6 ? 1 : 2, i -> hours = i == 0 ? 1 : i == 1 ? 6 : 24,
+        // Everything below the header, one under another: nothing may lie over the title.
+        float y = VIEW + 2;
+        boolean offer = service && Relay.services();
+        if (Relay.services()) {
+            segments(g, y, offer ? 1 : 0, i -> service = i == 1, tr("uphone.market.goods"), tr("uphone.market.service"));
+            y += 26;
+        }
+        title.placeholder = tr(offer ? "uphone.market.service_title_hint" : "uphone.market.title_hint");
+        about.placeholder = tr(offer ? "uphone.market.service_about_hint" : "uphone.market.about_hint");
+        y = field(g, title, y);
+        Draw.roundRect(g, 14, y, w - 28, 58, Ui.RADIUS, Ui.CELL);
+        about.render(g, 24, y + 7, w - 48, 46, Ui.LABEL, 0xFF9A9AA0);
+        y += 64;
+        if (!offer) {
+            segments(g, y, auction ? 1 : 0, i -> auction = i == 1, tr("uphone.market.sale"), tr("uphone.market.auction"));
+            y += 26;
+        }
+        price.placeholder = tr(auction && !offer ? "uphone.market.start_hint" : "uphone.market.price_hint");
+        y = field(g, price, y);
+        if (auction && !offer) {
+            segments(g, y, hours == 1 ? 0 : hours == 6 ? 1 : 2, i -> hours = i == 0 ? 1 : i == 1 ? 6 : 24,
                     tr("uphone.market.hours.1"), tr("uphone.market.hours.6"), tr("uphone.market.hours.24"));
+            y += 26;
         }
 
-        ItemStack item = held();
-        Draw.roundRect(g, 14, 224, w - 28, 28, Ui.RADIUS, Ui.CELL);
-        if (item.isEmpty()) {
-            Draw.text(g, Draw.fit(tr("uphone.market.no_item"), w - 44), 22, 234, Ui.SECONDARY);
-        } else {
-            icon(g, item, 20, 230, 16);
-            Draw.text(g, Draw.fit(item.getHoverName().getString(), w - 100), 42, 234, Ui.LABEL);
-            Ui.toggle(g, w - 54, 228, attach);
-            hit(14, 224, w - 28, 28, () -> attach = !attach);
+        if (!offer) {
+            ItemStack item = held();
+            Draw.roundRect(g, 14, y, w - 28, 28, Ui.RADIUS, Ui.CELL);
+            if (item.isEmpty()) {
+                Draw.text(g, Draw.fit(tr("uphone.market.no_item"), w - 44), 22, y + 10, Ui.SECONDARY);
+            } else {
+                icon(g, item, 20, y + 6, 16);
+                Draw.text(g, Draw.fit(item.getHoverName().getString(), w - 100), 42, y + 10, Ui.LABEL);
+                Ui.toggle(g, w - 54, y + 4, attach);
+                hit(14, y, w - 28, 28, () -> attach = !attach);
+            }
+            y += 34;
         }
-        button(g, tr(postingAt > 0 ? "uphone.market.posting" : "uphone.market.post"), 260,
+        y = button(g, tr(postingAt > 0 ? "uphone.market.posting" : "uphone.market.post"), y,
                 postingAt == 0 && Relay.market() ? Ui.BLUE : FAINT, this::post);
-        lines(g, wrap(tr("uphone.market.hint"), w - 32), 16, 296, Ui.SECONDARY);
+        lines(g, wrap(tr(offer ? "uphone.market.service_hint" : "uphone.market.hint"), w - 32), 16, y + 4, Ui.SECONDARY);
     }
 
     private void renderSeller(GuiGraphicsExtractor g) {

@@ -9,16 +9,20 @@ import net.minecraft.resources.Identifier;
 import java.util.List;
 
 /**
- * Stickers on the back of the phone, put and turned as the player likes. One is a single number: its turn * 1000000 +
- * picture * 10000 + x * 100 + y, where x and y (0 to 99) are its middle as shares of the back seen from behind and the
- * turn is clockwise in steps of {@link #STEP} degrees. Pictures are drawn by tools/make_stickers.py, but for
+ * Stickers on the back of the phone, put, turned and sized as the player likes. One is a single number: its size *
+ * 100000000 + turn * 1000000 + picture * 10000 + x * 100 + y, where x and y (0 to 99) are its middle as shares of the
+ * back seen from behind and the turn is clockwise in steps of {@link #STEP} degrees. Size 0 is the usual one, so that
+ * stickers put on before there were sizes keep their number. Pictures are drawn by tools/make_stickers.py, but for
  * {@link #CUSTOM}: that one is the player's own picture, approved by the seller.
  */
 public final class Stickers {
     public static final int COUNT = 10, MAX = 3, CUSTOM = 99;
     public static final int STEP = 5, TURNS = 360 / STEP;
-    /** A sticker's width as a share of the back's. */
+    /** A sticker's usual width as a share of the back's. */
     public static final float SIZE = 0.34f;
+    /** Sizes go from 1 (0.6 of the usual width) to {@link #LARGEST} (twice it); {@link #USUAL} is kept as 0. */
+    public static final int USUAL = 5, LARGEST = 15;
+    private static final int SIZE_STEP = 100_000_000;
 
     private Stickers() {
     }
@@ -38,7 +42,28 @@ public final class Stickers {
 
     /** In steps of {@link #STEP} degrees, clockwise. */
     public static int turn(int sticker) {
-        return sticker / 1000000;
+        return sticker / 1000000 % 100;
+    }
+
+    public static int size(int sticker) {
+        int size = sticker / SIZE_STEP;
+        return size == 0 ? USUAL : size;
+    }
+
+    /** Its width as a share of the back's. */
+    public static float width(int sticker) {
+        return SIZE * (5 + size(sticker)) / 10f;
+    }
+
+    /** The same sticker in another size. */
+    public static int sized(int sticker, int size) {
+        int kept = Math.max(1, Math.min(LARGEST, size));
+        return (kept == USUAL ? 0 : kept * SIZE_STEP) + sticker % SIZE_STEP;
+    }
+
+    /** The same sticker, in its size, somewhere else or turned. */
+    public static int moved(int sticker, int x, int y, int turn) {
+        return sized(of(picture(sticker), x, y, turn), size(sticker));
     }
 
     /** The turn as an angle in radians. */
@@ -76,7 +101,8 @@ public final class Stickers {
 
     private static boolean exists(int sticker) {
         int picture = picture(sticker);
-        return sticker > 0 && turn(sticker) < TURNS && (picture >= 1 && picture <= COUNT || picture == CUSTOM);
+        return sticker > 0 && sticker / SIZE_STEP <= LARGEST && turn(sticker) < TURNS
+                && (picture >= 1 && picture <= COUNT || picture == CUSTOM);
     }
 
     /** Only stickers there can be pictures of, and no more than fit. */

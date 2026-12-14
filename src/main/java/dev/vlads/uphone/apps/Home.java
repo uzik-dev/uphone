@@ -37,7 +37,7 @@ public final class Home {
     }
 
     public static boolean has(App app) {
-        if (app == Apps.STASH) return PhoneConfig.get().darknet;
+        if (app == Apps.STASH || app == Apps.DARK) return PhoneConfig.get().darknet;
         if (app == Apps.BOUTIQUE) return dev.vlads.uphone.net.Shop.seller();
         return app instanceof FolderApp || app instanceof HomeWidget || app == Apps.SHOP || basic(app)
                 || PhoneConfig.get().installed.contains(app.id);
