@@ -1,0 +1,100 @@
+{
+ "units": "160 to a block; x right, y up, z to the front",
+ "phone_height": 99,
+ "wire": {
+  "radius": 1.5,
+  "color": "#14b8a2"
+ },
+ "devices": {
+  "charger_home": {
+   "wire": [
+    -3,
+    9.5,
+    24.0
+   ]
+  },
+  "charger_tower": {
+   "wire": [
+    0,
+    10,
+    25.0
+   ]
+  },
+  "charger_cube": {
+   "wire": [
+    0,
+    15,
+    28.0
+   ]
+  },
+  "plug_home": {
+   "wire": [
+    0,
+    -18,
+    0.0
+   ]
+  },
+  "plug_tower": {
+   "wire": [
+    0,
+    -18,
+    0.0
+   ]
+  },
+  "plug_cube": {
+   "wire": [
+    0,
+    -18,
+    0.0
+   ]
+  },
+  "stand_home": {
+   "phone": [
+    0.0,
+    16.41,
+    6.12
+   ],
+   "tilt": 62
+  },
+  "stand_tower": {
+   "phone": [
+    0,
+    14.3,
+    30.0
+   ],
+   "tilt": 0
+  },
+  "stand_cube": {
+   "phone": [
+    0,
+    10.2,
+    30.0
+   ],
+   "tilt": 0
+  },
+  "bank_home": {
+   "wire": [
+    0,
+    6,
+    32.8
+   ],
+   "leds": 4
+  },
+  "bank_tower": {
+   "wire": [
+    0,
+    12,
+    16.0
+   ],
+   "leds": 4
+  },
+  "bank_cube": {
+   "wire": [
+    0,
+    3.5,
+    30.0
+   ],
+   "leds": 4
+  }
+ }
+}
