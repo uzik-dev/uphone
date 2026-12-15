@@ -32,6 +32,10 @@ public final class Banner {
     private static App from;
     private static long shownAt;
     public static int shown; // for tests
+    /** How far a finger has pulled the card, in the card's units: sideways, and up (never down). */
+    private static float slideX, slideY;
+    /** A drag this long to a side, or this far up, sends the card away. */
+    private static final float SWIPE_SIDE = 30, SWIPE_UP = 20;
 
     private Banner() {
     }
@@ -184,7 +188,7 @@ public final class Banner {
         }
         for (Card c : cards) queue.add(c.show);
         if (messages != null) Ringtones.message();
-        else if (sound) Phone.alert(SoundEvents.NOTE_BLOCK_CHIME.value(), 1.6f, 0.6f);
+        else if (sound) Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 0.63f, 0.6f);
     }
 
     /** The held messages as one card; null when they have all been read, muted or blocked meanwhile. */
@@ -212,7 +216,10 @@ public final class Banner {
     }
 
     private static String body(Messenger.Chat chat) {
-        if (chat.last.media == null) return Waypoint.parse(chat.last.text) != null ? I18n.get("uphone.msg.point") : chat.last.text;
+        if (chat.last.media == null) {
+            String said = dev.vlads.uphone.apps.ChatText.preview(chat.last.text);
+            return Waypoint.parse(said) != null ? I18n.get("uphone.msg.point") : said;
+        }
         return Drop.arrived(chat)
                 ? I18n.get("uphone.drop.banner", PhoneConfig.nameOf(chat.last.from))
                 : I18n.get("uphone.msg." + chat.last.media.kind());
@@ -230,6 +237,7 @@ public final class Banner {
         from = app;
         icon = (app == null ? Apps.MESSAGES : app).icon();
         shownAt = System.currentTimeMillis();
+        slideX = slideY = 0;
         shown++;
         Fx.buzz();
     }
@@ -249,6 +257,18 @@ public final class Banner {
 
     public static void dismiss() {
         title = null;
+        slideX = slideY = 0;
+    }
+
+    /** The card follows a finger that holds it; down is not a way to send it off, so it stays. */
+    static void slide(float dx, float dy) {
+        slideX = dx;
+        slideY = Math.min(0, dy);
+    }
+
+    /** Whether a drag of {@code dx} sideways and {@code dy} (up is negative) throws the card away to the left, right or up. */
+    static boolean swiped(double dx, double dy) {
+        return Math.abs(dx) >= SWIPE_SIDE && Math.abs(dx) > Math.abs(dy) || -dy >= SWIPE_UP && -dy > Math.abs(dx);
     }
 
     /** 0..1: how far it has dropped in, easing in and back out. */
@@ -263,7 +283,8 @@ public final class Banner {
     public static float draw(GuiGraphicsExtractor g, float x, float top, float w) {
         if (!active()) return 0;
         float h = 40, d = drop();
-        float y = top - (h + top + 4) * (1 - d);
+        float y = top - (h + top + 4) * (1 - d) + slideY;
+        x += slideX;
         Draw.roundRect(g, x, y, w, h, 13, 0xF0F2F2F7);
         Draw.image(g, icon, x + 8, y + 8, 24, 24, 96, 96);
         Draw.text(g, Draw.fit(title, w - 80), x + 40, y + 9, 0xFF000000);

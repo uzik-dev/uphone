@@ -104,6 +104,11 @@ public class ClockApp extends App {
         return tRunning ? tLeft() : 0;
     }
 
+    /** The running stopwatch's time in milliseconds, or -1 when it is not running. */
+    public long stopwatchMs() {
+        return swRunning ? swBefore + System.currentTimeMillis() - swStart : -1;
+    }
+
     private boolean tIdle() {
         return !tRunning && tLeftWhenPaused < 0;
     }
@@ -499,7 +504,7 @@ public class ClockApp extends App {
         if (rings > 0 && now >= nextRing) {
             rings--;
             nextRing = now + 700;
-            Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 1.2f, 0.8f);
+            Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 0.6f, 0.8f);
         }
 
         PhoneConfig config = PhoneConfig.get();
@@ -517,7 +522,7 @@ public class ClockApp extends App {
         }
         if (now < ringUntil && now >= nextBell) {
             nextBell = now + 600;
-            Phone.alarm(SoundEvents.NOTE_BLOCK_BELL.value(), 1.7f);
+            Phone.alarm(SoundEvents.NOTE_BLOCK_BELL.value(), 0.85f);
             if (!Banner.active()) Banner.notify(this, tr("uphone.clock.alarm"), time(ringMinute));
         }
     }

@@ -31,8 +31,44 @@ public final class PhoneConfig {
     public boolean caseUnsent;
     /** Silent mode: no clicks, chimes or ringtones. */
     public boolean silent;
+    /** The Wi-Fi tile of the control centre: off, the phone is off the network as in flight mode, but calls to nobody are the only thing lost. */
+    public boolean wifi = true;
+    /** The control centre's tiles for the mobile network and Bluetooth. Without Bluetooth wireless headphones are off. */
+    public boolean mobile = true, bluetooth = true;
+    /** Whether the first-launch "Hello" screen has been gone through; null in a config from before it was there. */
+    public Boolean hello;
+    /** The phone was switched off with its button (not flat): the screen is black until it is switched on. */
+    public boolean off;
+    /** A charger, a wireless stand or a Wi-Fi router the player put down (or a friend's router, cached): see {@code ui.Devices}. */
+    public static final class Placed {
+        /** "charger", "stand" or "router". */
+        public String kind = "";
+        /** Who owns it: empty for the player's own, else the friend's nick. */
+        public String owner = "";
+        /** Which of the three looks. */
+        public int model;
+        public String server = "", dim = "";
+        public double x, y, z;
+        /** Degrees round the upright axis, as {@code Axis.YP} turns it. */
+        public float yaw;
+        /** When a friend's was last heard of. */
+        public long at;
+    }
+
+    public java.util.List<Placed> placed = new java.util.ArrayList<>();
+    /** The routers of friends who share theirs: kept, so that one still catches Wi-Fi from them when offline. */
+    public java.util.List<Placed> friendRouters = new java.util.ArrayList<>();
+    /** The phone lies on the wireless stand and is not in the hand. */
+    public boolean docked;
+    /** The look chosen for each kind to put down next: charger, stand, router and power bank. */
+    public int[] pick = new int[4];
+    /** The power bank in the pocket: its look, or -1 for none, and what it holds in percent of a phone's charge. */
+    public int bank = -1;
+    public float bankCharge;
     /** Players and chats that make no sound and show no notifications (lower-case nicks, or group chat ids). */
     public java.util.Set<String> muted = new java.util.HashSet<>();
+    /** Players whose music from their speaker is not heard; the rest of them still gets through. */
+    public java.util.Set<String> hushed = new java.util.HashSet<>();
     /** Players and chats that are blocked: nothing from them is shown, and their calls are declined. */
     public java.util.Set<String> blocked = new java.util.HashSet<>();
     /** A player saved in Contacts: the nick they are reached by and the name this phone shows for them. */
@@ -63,7 +99,15 @@ public final class PhoneConfig {
     public java.util.List<Death> deaths = new java.util.ArrayList<>();
     public boolean clock24h = true;
     public boolean sounds = true;
+    /** The clicks of the keys in the phone's text fields ({@code audio/KeySounds}). */
+    public boolean keySounds = true;
     public boolean notifications = true;
+    /** The player does not want friends to call them in the Taxi app: calls are turned down without a notification. */
+    public boolean taxiOff;
+    /** The same for the Courier app: orders are turned down without a notification. */
+    public boolean courierOff;
+    /** How fast voice messages play, in percent: 100, 150 or 200. */
+    public int voiceSpeed = 100;
     /** Whether notifications and ringing wait while the player is in a fight. */
     public boolean combatQuiet = true;
     /** Whether the phone warns that an item in a hand or a piece of armour is about to break. */
@@ -72,7 +116,7 @@ public final class PhoneConfig {
     public boolean pushToTalk;
     /** Whether a fall with the phone out can crack its screen. */
     public boolean cracks = true;
-    /** How cracked the screen is: 0 whole, up to 3. */
+    /** How cracked the screen is: 0 whole, up to 4 (by the height of the fall). */
     public int cracked;
     /** When the free repair is done, 0 for none under way; since when a paid one is awaited. */
     public long repairAt, paidRepairSince;
@@ -173,6 +217,8 @@ public final class PhoneConfig {
     public int clipQuality = 1, clipSize = 1;
     /** Keep the solid phone while a shader pack runs. Off: shaders may draw it wrongly, or not at all. */
     public boolean shaderPhone;
+    /** Screen effects by place: sand, frost, rain, petals and the rest. */
+    public boolean screenEffects = true;
     /** The spot the arrow over the game leads to, or null. */
     public dev.vlads.uphone.ui.Waypoint.Target waypoint;
     /** Address of the UPhone relay. Empty means messages are off. */
@@ -240,6 +286,15 @@ public final class PhoneConfig {
                     c.uiScale = Math.max(80, Math.min(150, c.uiScale));
                     c.textScale = Math.max(100, Math.min(150, c.textScale));
                     c.torchLevel = Math.max(1, Math.min(15, c.torchLevel));
+                    if (c.hello == null) c.hello = true; // a phone that was in use before the first-launch screen needs none
+                    if (c.placed == null) c.placed = new java.util.ArrayList<>();
+                    c.placed.removeIf(d -> d == null || d.kind == null || d.server == null || d.dim == null);
+                    if (c.friendRouters == null) c.friendRouters = new java.util.ArrayList<>();
+                    c.friendRouters.removeIf(d -> d == null || d.owner == null || d.server == null || d.dim == null);
+                    if (c.pick == null || c.pick.length != 4) c.pick = new int[4];
+                    for (int i = 0; i < 4; i++) c.pick[i] = Math.max(0, Math.min(2, c.pick[i]));
+                    c.bank = Math.max(-1, Math.min(2, c.bank));
+                    if (!(c.bankCharge >= 0 && c.bankCharge <= 300)) c.bankCharge = 0;
                     c.eqLow = Math.max(-12, Math.min(12, c.eqLow));
                     c.eqMid = Math.max(-12, Math.min(12, c.eqMid));
                     c.eqHigh = Math.max(-12, Math.min(12, c.eqHigh));
@@ -252,6 +307,7 @@ public final class PhoneConfig {
                     if (c.callTone == null) c.callTone = "";
                     if (c.messageTone == null) c.messageTone = "";
                     if (c.muted == null) c.muted = new java.util.HashSet<>();
+                    if (c.hushed == null) c.hushed = new java.util.HashSet<>();
                     if (c.blocked == null) c.blocked = new java.util.HashSet<>();
                     if (c.contacts == null) c.contacts = new java.util.ArrayList<>();
                     c.contacts.removeIf(p -> p == null || p.nick == null || p.nick.isBlank());
@@ -268,7 +324,9 @@ public final class PhoneConfig {
             UPhone.LOG.warn("Could not read {}, using defaults", FILE, e);
             UPhone.keepBroken(FILE); // it holds the contacts and this phone's key
         }
-        return new PhoneConfig();
+        PhoneConfig fresh = new PhoneConfig();
+        fresh.hello = false; // a new phone says hello first
+        return fresh;
     }
 
     public Contact contact(String nick) {

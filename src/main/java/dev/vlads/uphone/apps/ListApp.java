@@ -312,7 +312,7 @@ public class ListApp extends App {
         dirty = true;
         if (Messenger.muted(from)) return;
         Banner.notify(this, title(), tr("uphone.list.invites", PhoneConfig.nameOf(from), invite.name));
-        Phone.alert(SoundEvents.NOTE_BLOCK_CHIME.value(), 1.6f, 0.6f);
+        Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 0.63f, 0.6f);
     }
 
     // ---- what the player does ----

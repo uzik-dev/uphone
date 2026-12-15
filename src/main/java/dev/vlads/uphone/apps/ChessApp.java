@@ -26,6 +26,11 @@ public class ChessApp extends DuelApp<ChessBoard> {
     private int from = -1, promoting = -1;
     /** The board {@code from} was picked on: another one has come, and the choice is void. */
     private ChessBoard picked;
+    /** The move last shown and when the piece began to slide: a piece goes over to its cell, it does not jump. */
+    private ChessBoard seen;
+    private int seenFrom = -1, seenTo = -1, seenPiece;
+    private long slideAt;
+    private static final long SLIDE_MS = 220;
 
     public ChessApp() {
         super("chess", "chess-");
@@ -104,6 +109,18 @@ public class ChessApp extends DuelApp<ChessBoard> {
         boolean choosing = canMove && picked == board && from >= 0 && board.own(from);
         List<Integer> targets = choosing ? board.targets(from) : List.of();
         int check = board.checked();
+        // A new move: its piece slides from the cell it left to the one it reached.
+        int lastFrom = board.lastFrom(), lastTo = board.lastTo();
+        long now = System.currentTimeMillis();
+        if (board != seen || lastFrom != seenFrom || lastTo != seenTo || lastTo >= 0 && board.piece(lastTo) != seenPiece) {
+            slideAt = seen != null && lastFrom >= 0 && lastTo >= 0 ? now : 0;
+            seen = board;
+            seenFrom = lastFrom;
+            seenTo = lastTo;
+            seenPiece = lastTo >= 0 ? board.piece(lastTo) : 0;
+        }
+        float slide = slideAt == 0 ? 1 : Math.min(1, (now - slideAt) / (float) SLIDE_MS);
+        boolean sliding = slide < 1 && lastTo >= 0 && board.piece(lastTo) != 0;
         Draw.rect(g, x0 - 2, TOP - 2, 8 * c + 4, 8 * c + 4, 0xFF5A3A22);
         for (int shown = 0; shown < 64; shown++) {
             int at = flip ? 63 - shown : shown;
@@ -117,8 +134,22 @@ public class ChessApp extends DuelApp<ChessBoard> {
             if (canMove && promoting < 0 && (target || board.own(at)) && Draw.inside(mx, my, x, y, c, c)) {
                 Draw.rect(g, x, y, c, c, 0x44FFFFFF);
             }
-            if (board.piece(at) != 0) piece(g, board.piece(at), x, y, c);
-            else if (target) Draw.circle(g, x + c / 2, y + c / 2, c * 0.16f, 0xAA2D6B3F);
+            if (sliding && at == lastTo) continue; // drawn below, on its way
+            if (board.piece(at) != 0) {
+                boolean lifted = choosing && at == from;
+                if (lifted) Draw.circle(g, x + c / 2, y + c * 0.86f, c * 0.3f, 0x44000000); // a shadow under the raised piece
+                piece(g, board.piece(at), x, lifted ? y - c * 0.09f : y, c);
+            } else if (target) {
+                Draw.circle(g, x + c / 2, y + c / 2, c * 0.16f, 0xAA2D6B3F);
+            }
+        }
+        if (sliding) {
+            int a = flip ? 63 - lastFrom : lastFrom, b = flip ? 63 - lastTo : lastTo;
+            float t = 1 - (1 - slide) * (1 - slide) * (1 - slide); // it slows as it arrives
+            float fx = x0 + a % 8 * c, fy = TOP + a / 8 * c, tx = x0 + b % 8 * c, ty = TOP + b / 8 * c;
+            // A little lift in the middle of the way, and a knight really does jump.
+            float arc = (float) Math.sin(slide * Math.PI) * c * (Math.abs(board.piece(lastTo)) == ChessBoard.KNIGHT ? 0.3f : 0.1f);
+            piece(g, board.piece(lastTo), fx + (tx - fx) * t, fy + (ty - fy) * t - arc, c);
         }
         if (!choosing || promoting < 0) return;
         Draw.rect(g, x0, TOP, 8 * c, 8 * c, 0x99101018);

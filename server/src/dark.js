@@ -170,7 +170,7 @@ export class Dark {
     ] : undefined;
     const now = Date.now();
     this.hub.send(ws, { t: "dark", sul: w.sul, agreed: !!w.agreed, trace: w.trace, vpn: Math.max(0, w.vpn - now), burners: w.burners,
-      armed: !!w.armed, scanIn: Math.max(0, w.scanned + SCAN_WAIT_MS - now), jobs, lots, cashouts, disputes,
+      armed: !!w.armed, scanIn: Math.max(0, w.scanned + SCAN_WAIT_MS - now), jobs, lots, cashouts, disputes, ...(this.mayGrant(ws, nick) ? { grant: true } : {}),
       // Money for Sulana is lost on a seller's phone that cannot read it: the phone offers none until it can.
       topup: !!this.one("SELECT 1 FROM users WHERE nick = ? AND dark = 1", this.h.SELLER) });
   }
@@ -363,6 +363,19 @@ export class Dark {
 
   // ---- the referee ----
 
+  /** The author, and the cashier for ore while their key is taken on this connection. */
+  mayGrant(ws, nick) {
+    return this.referee(nick) || this.hub.isCashier(ws, nick);
+  }
+
+  /** The author gives Sulana to a player (a prize, a mistake put right): only the referee, and the ledger keeps it. */
+  grant(ws, nick, m) {
+    if (!this.mayGrant(ws, nick)) return "bad";
+    if (!this.h.isNick(m.to) || !amount(m.sum)) return "bad";
+    this.move(m.to, m.sum, "grant", "grant:" + nick.toLowerCase() + ":" + Date.now());
+    this.news(m.to, "money");
+  }
+
   verdict(ws, nick, m) {
     if (!this.referee(nick)) return "bad";
     const pay = m.pay === true;
@@ -517,6 +530,6 @@ const OPS = {
   cashout: "cashout", vpn: "vpn", burner: "burner", arm: "arm",
   job_post: "jobPost", job_take: "jobTake", job_report: "jobReport", job_close: "jobClose",
   lot_post: "lotPost", lot_buy: "lotBuy", lot_close: "lotClose",
-  verdict: "verdict", scan: "scan",
+  verdict: "verdict", scan: "scan", grant: "grant",
   onion_join: "onionJoin", onion_leave: "onionLeave", onion_say: "onionSay",
 };

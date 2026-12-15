@@ -159,6 +159,7 @@ public final class TextField implements Selectable {
     public boolean chr(CharacterEvent event) {
         if (!focused || !event.isAllowedChatCharacter()) return false;
         insert(event.codepointAsString());
+        dev.vlads.uphone.audio.KeySounds.typed(event.codepoint());
         return true;
     }
 
@@ -183,6 +184,7 @@ public final class TextField implements Selectable {
         var keyboard = Minecraft.getInstance().keyboardHandler;
         if (key == InputConstants.KEY_BACKSPACE) {
             if (anchor == caret && caret > 0) anchor = ctrl ? wordStart() : value.offsetByCodePoints(caret, -1);
+            if (anchor != caret) dev.vlads.uphone.audio.KeySounds.deleted();
             replace("");
         } else if (key == InputConstants.KEY_DELETE) {
             if (anchor == caret && caret < value.length()) anchor = value.offsetByCodePoints(caret, 1);

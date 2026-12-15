@@ -43,7 +43,7 @@ public final class PhoneItems {
         int known = style.code(); // PhoneStyle.of made it one of the real ones, whatever the relay passed on
         // Whose phone it is matters for their picture and for a half heart, which looks for the other half near them.
         boolean theirs = style.cover() == PhoneStyle.Case.CUSTOM || style.charm() == PhoneStyle.Charm.CUSTOM
-                || style.charm() == PhoneStyle.Charm.HEART_LEFT || style.charm() == PhoneStyle.Charm.HEART_RIGHT;
+                || PhoneStyle.partner(style.charm()) != null;
         String art = theirs || style.stickers().stream().anyMatch(s -> Stickers.picture(s) == Stickers.CUSTOM) ? owner : "";
         int broken = Math.max(0, Math.min(Cracks.MAX, cracked));
         List<Float> numbers = List.of((float) known, (float) style.spot().ordinal(), (float) broken);

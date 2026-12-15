@@ -2,6 +2,7 @@ package dev.vlads.uphone.apps;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.vlads.uphone.PhoneConfig;
+import dev.vlads.uphone.net.Relay;
 import dev.vlads.uphone.ui.Banner;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
@@ -77,6 +78,7 @@ public class StoreApp extends App {
         List<App> list = new ArrayList<>();
         for (App a : Apps.all()) {
             if (a == this) continue;
+            if (a == Apps.LOOPS && !Relay.loops() && !Home.has(a)) continue; // only where the relay keeps loops
             boolean here = tab == 2 ? Home.has(a) && !Home.basic(a)
                     : !Home.basic(a) && Apps.game(a) == (tab == 1);
             if (!wanted.isEmpty()) here = !Home.basic(a) && a.title().toLowerCase(Phone.locale()).contains(wanted);
@@ -87,7 +89,7 @@ public class StoreApp extends App {
 
     @Override
     public void backgroundTick() {
-        if (loading.isEmpty() || PhoneConfig.get().airplane) return;
+        if (loading.isEmpty() || dev.vlads.uphone.net.Link.down()) return;
         App next = loading.keySet().iterator().next(); // one at a time, as they came
         float got = loading.get(next) + 1f / (20 + size(next) * 0.7f);
         if (got < 1) {
@@ -102,6 +104,7 @@ public class StoreApp extends App {
     }
 
     private void get(App app) {
+        if (app == Apps.LOOPS && !Relay.loops()) return;
         if (!Home.has(app)) loading.putIfAbsent(app, 0f);
     }
 
@@ -191,7 +194,7 @@ public class StoreApp extends App {
         if (got != null) {
             Draw.roundRect(g, x, y, w, BUTTON_H, BUTTON_H / 2, Style.tint());
             Draw.roundRect(g, x, y, Math.max(BUTTON_H, w * got), BUTTON_H, BUTTON_H / 2, Draw.withAlpha(Style.accent(), 0.45f));
-            String text = PhoneConfig.get().airplane ? tr("uphone.store.waiting") : Math.round(got * 100) + "%";
+            String text = dev.vlads.uphone.net.Link.down() ? tr("uphone.store.waiting") : Math.round(got * 100) + "%";
             Draw.centered(g, Draw.fit(text, w - 6), x + w / 2, y + 6, Style.text());
         } else if (Home.has(a)) {
             Style.button(g, x, y, w, BUTTON_H, tr("uphone.store.open"), Style.accent(), false);

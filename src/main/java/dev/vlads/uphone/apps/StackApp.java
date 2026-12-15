@@ -7,6 +7,8 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.sounds.SoundEvents;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 
 /** The well: falling figures of four squares; a full row disappears. Buttons below, arrows or swipes. */
@@ -19,12 +21,19 @@ public class StackApp extends GameApp {
     private static final int[] SIZES = {4, 4, 3, 3, 3, 3, 3};
     private static final int[] COLORS = {0xFF64D2FF, 0xFFFFD60A, 0xFFBF5AF2, Ui.BLUE, 0xFFFF9F0A, 0xFF30D158, 0xFFFF453A};
     private static final int[] POINTS = {0, 100, 300, 500, 800};
+    private static final long BURST_MS = 520, SHAKE_MS = 300;
 
     private final Random random = new Random();
     private final int[] well = new int[COLS * ROWS]; // 0 is empty, else the figure's number + 1
     private int[] piece;
     private int kind, next, px, py, wait, score, lines;
     private boolean started, over, record;
+    /** The cells of rows that just went, as column, row, colour: they burst into chips. */
+    private final List<int[]> burst = new ArrayList<>();
+    private long burstAt, shakeAt, frameAt;
+    private float shakePower;
+    /** Where the falling figure is drawn: it glides to its place instead of jumping from cell to cell. */
+    private float drawX, drawY;
 
     public StackApp() {
         super("stack");
@@ -35,6 +44,8 @@ public class StackApp extends GameApp {
         java.util.Arrays.fill(well, 0);
         score = lines = wait = 0;
         started = over = record = false;
+        burst.clear();
+        burstAt = shakeAt = 0;
         next = random.nextInt(SHAPES.length);
         spawn();
     }
@@ -45,6 +56,8 @@ public class StackApp extends GameApp {
         piece = SHAPES[kind].clone();
         px = (COLS - SIZES[kind]) / 2;
         py = 0;
+        drawX = px;
+        drawY = py;
         if (!fits(piece, px, py)) {
             over = true;
             record = record(score, false);
@@ -85,7 +98,7 @@ public class StackApp extends GameApp {
             py++;
             score++;
         }
-        land();
+        land(true);
     }
 
     private void fall() {
@@ -94,15 +107,23 @@ public class StackApp extends GameApp {
     }
 
     private void land() {
+        land(false);
+    }
+
+    /** {@code hard}: it was dropped from a height, and the well jolts. */
+    private void land(boolean hard) {
         for (int i = 0; i < 8; i += 2) {
             int y = py + piece[i + 1];
             if (y >= 0) well[y * COLS + px + piece[i]] = kind + 1;
         }
         int cleared = 0;
+        burst.clear();
         for (int y = ROWS - 1; y >= 0; y--) {
             boolean full = true;
             for (int x = 0; x < COLS; x++) full &= well[y * COLS + x] != 0;
             if (!full) continue;
+            // The row as it was drawn (the rows above it have already moved down by the ones cleared before).
+            for (int x = 0; x < COLS; x++) burst.add(new int[]{x, y - cleared, well[y * COLS + x]});
             // Everything above moves down one, and the same row is looked at again.
             System.arraycopy(well, 0, well, COLS, y * COLS);
             java.util.Arrays.fill(well, 0, COLS, 0);
@@ -111,6 +132,13 @@ public class StackApp extends GameApp {
         }
         lines += cleared;
         score += POINTS[cleared];
+        if (cleared > 0) {
+            burstAt = shakeAt = System.currentTimeMillis();
+            shakePower = Math.min(1, 0.35f + 0.2f * cleared);
+        } else if (hard) {
+            shakeAt = System.currentTimeMillis();
+            shakePower = 0.3f;
+        }
         Phone.sound(cleared > 0 ? SoundEvents.EXPERIENCE_ORB_PICKUP : SoundEvents.WOOD_PLACE, 1, 0.4f);
         wait = 0;
         spawn();
@@ -204,14 +232,54 @@ public class StackApp extends GameApp {
     public void render(GuiGraphicsExtractor g, double mx, double my) {
         header(g, tr("uphone.game.score", score), tr("uphone.game.best", Math.max(best(), score)));
         float size = cell(), bx = wellX(), by = wellY();
+        long now = System.currentTimeMillis();
+        float dt = Math.min(0.05f, (now - frameAt) / 1000f);
+        frameAt = now;
+        // The figure glides toward its cell (quickly), and the well twitches when a row goes or a figure is dropped.
+        float glide = 1 - (float) Math.exp(-dt * 26);
+        drawX += (px - drawX) * glide;
+        drawY += (py - drawY) * glide;
+        var pose = g.pose();
+        pose.pushMatrix();
+        long shaking = now - shakeAt;
+        if (shaking < SHAKE_MS) {
+            float amp = shakePower * 3.5f * (1 - shaking / (float) SHAKE_MS);
+            int slot = (int) (shaking / 40);
+            pose.translate((EndScreen.unit(slot, 5) - 0.5f) * 2 * amp, (EndScreen.unit(slot, 6) - 0.5f) * 2 * amp);
+        }
         Draw.rect(g, bx - 2, by - 2, COLS * size + 4, ROWS * size + 4, 0xFF343A4E);
         Draw.rect(g, bx, by, COLS * size, ROWS * size, 0xFF181B26);
         for (int i = 0; i < well.length; i++) {
             if (well[i] != 0) square(g, bx + i % COLS * size, by + i / COLS * size, COLORS[well[i] - 1]);
         }
         if (!over) {
-            for (int i = 0; i < 8; i += 2) square(g, bx + (px + piece[i]) * size, by + (py + piece[i + 1]) * size, COLORS[kind]);
+            // Where it would land, as a faint shadow.
+            int ghost = py;
+            while (fits(piece, px, ghost + 1)) ghost++;
+            if (ghost > py) {
+                for (int i = 0; i < 8; i += 2) {
+                    Draw.roundRect(g, bx + (px + piece[i]) * size + 0.5f, by + (ghost + piece[i + 1]) * size + 0.5f, size - 1, size - 1, 2.5f,
+                            Draw.withAlpha(COLORS[kind], 0.18f));
+                }
+            }
+            for (int i = 0; i < 8; i += 2) square(g, bx + (drawX + piece[i]) * size, by + (drawY + piece[i + 1]) * size, COLORS[kind]);
         }
+        long age = now - burstAt;
+        if (age < BURST_MS) {
+            float t = age / (float) BURST_MS;
+            for (int[] c : burst) {
+                float x = bx + (c[0] + 0.5f) * size, y = by + (c[1] + 0.5f) * size;
+                // The row flashes white and dissolves into chips that fly up and fall.
+                if (t < 0.25f) Draw.rect(g, x - size / 2, y - size / 2, size, size, Draw.withAlpha(0xFFFFFF, 1 - t * 4));
+                for (int k = 0; k < 3; k++) {
+                    int seed = c[0] * 31 + c[1] * 7 + k;
+                    float vx = (EndScreen.unit(seed, 1) - 0.5f) * 60, vy = -30 - EndScreen.unit(seed, 2) * 55, sec = age / 1000f;
+                    float bit = 1.5f + EndScreen.unit(seed, 3) * 2.2f;
+                    Draw.rect(g, x + vx * sec - bit / 2, y + vy * sec + 150 * sec * sec - bit / 2, bit, bit, Draw.withAlpha(COLORS[c[2] - 1], 1 - t));
+                }
+            }
+        }
+        pose.popMatrix();
         // The one that comes next, small, in the corner (bigger, beside the well, on the open Duo).
         float step = Ui.broad() ? 12 : 5, nx = Ui.broad() ? bx + COLS * size + 24 : 5, ny = Ui.broad() ? 110 : by + 4;
         for (int i = 0; i < 8; i += 2) {

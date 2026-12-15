@@ -10,9 +10,10 @@ import net.minecraft.client.input.KeyEvent;
 
 /** A small game: its best result, swipes and arrow keys, and a pause whenever the player is not at the phone. */
 abstract class GameApp extends App {
-    private static final float AGAIN_Y = 250;
+    static final float AGAIN_Y = 250;
     /** How long a game stands still after the width of the screen changes. */
     private static final long RESIZE_HOLD_MS = 1200;
+    private final EndScreen end = new EndScreen();
     private double fromX, fromY;
     private boolean swiping;
     private long last, resume;
@@ -126,15 +127,20 @@ abstract class GameApp extends App {
         Draw.right(g, best, Phone.W - 14, 64, 0xFFFFD23F);
     }
 
-    /** The card over a finished game, with the button to start another. */
+    /** The card over a finished game, with the button to start another; confetti on a new record. */
     void over(GuiGraphicsExtractor g, double mx, double my, String title, String result, boolean record) {
-        int w = Phone.W;
-        Draw.rect(g, 0, 0, w, Phone.H, 0xC0101018);
-        Draw.centered(g, title, w / 2f, 150, 2, 0xFFFFFFFF);
-        Draw.centered(g, result, w / 2f, 182, 3, 0xFFFFD23F);
-        if (record) Draw.centered(g, tr("uphone.game.record"), w / 2f, 220, 0xFF3DDC84);
-        Draw.roundRect(g, againX(), AGAIN_Y, againW(), 32, 16, onAgain(mx, my) ? 0xFF55E89A : 0xFF3DDC84);
-        Draw.centered(g, tr("uphone.game.again"), w / 2f, AGAIN_Y + 12, 0xFF0B2A18);
+        over(g, mx, my, title, result, record, false);
+    }
+
+    /** The same; {@code win} lets the confetti fall for a won game too. The best result is a number. */
+    void over(GuiGraphicsExtractor g, double mx, double my, String title, String result, boolean record, boolean win) {
+        over(g, mx, my, title, result, record, win, best() > 0 ? tr("uphone.game.best", best()) : null);
+    }
+
+    /** The same with the best result as a line (a time, say), or null for none. */
+    void over(GuiGraphicsExtractor g, double mx, double my, String title, String result, boolean record, boolean win,
+              String bestLine) {
+        end.draw(g, mx, my, title, result, bestLine, record, record || win);
     }
 
     boolean onAgain(double mx, double my) {

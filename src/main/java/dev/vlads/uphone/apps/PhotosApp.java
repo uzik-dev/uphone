@@ -5,6 +5,7 @@ import dev.vlads.uphone.Library;
 import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.net.Drop;
+import dev.vlads.uphone.net.Messenger;
 import dev.vlads.uphone.net.Relay;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
@@ -155,6 +156,27 @@ public class PhotosApp extends App {
                 }
             });
         }
+    }
+
+    /** Opens a photo straight in the marker, as a screenshot of the phone is. */
+    void edit(Gallery.Photo p) {
+        show(p);
+        zoom.reset();
+        editor = new PhotoEditor(p);
+    }
+
+    /** The chats to send the open photo to, as a sheet: the first few, the newest first. */
+    private void share() {
+        Gallery.Photo photo = open;
+        Sheet s = new Sheet(tr("uphone.photos.send_to"));
+        List<Messenger.Chat> chats = Messenger.chats().stream().filter(c -> !Messenger.blocked(c)).limit(6).toList();
+        if (chats.isEmpty() || Relay.status() != Relay.Status.ONLINE) {
+            s.item(tr(chats.isEmpty() ? "uphone.photos.no_chats" : "uphone.settings.offline"), Ui.SECONDARY, () -> {
+            });
+        } else {
+            for (Messenger.Chat c : chats) s.item(Draw.fit(c.title(), 200), () -> MessagesApp.sendPhoto(c, photo.file));
+        }
+        sheet = s;
     }
 
     private void closeEditor() {
@@ -401,13 +423,13 @@ public class PhotosApp extends App {
     }
 
     private void tools(GuiGraphicsExtractor g) {
-        float w = (Phone.W - 24) / 2f;
-        for (int i = 0; i < 2; i++) {
+        float w = (Phone.W - 32) / 3f;
+        for (int i = 0; i < 3; i++) {
             float x = 8 + i * (w + 8);
             boolean on = i == 1 && tagging;
             Draw.roundRect(g, x, TOOL_Y, w, 15, 7.5f, on ? 0xFF0A84FF : 0xFF2C2C2E);
-            Draw.centered(g, Draw.fit(tr(i == 0 ? "uphone.photos.draw" : on ? "uphone.photos.tag_where" : "uphone.photos.tag"),
-                    w - 6), x + w / 2, TOOL_Y + 3.5f, 0xFFFFFFFF);
+            Draw.centered(g, Draw.fit(tr(i == 0 ? "uphone.photos.draw" : i == 2 ? "uphone.photos.send" : on ? "uphone.photos.tag_where"
+                    : "uphone.photos.tag"), w - 6), x + w / 2, TOOL_Y + 3.5f, 0xFFFFFFFF);
         }
     }
 
@@ -584,7 +606,11 @@ public class PhotosApp extends App {
                     tagging = false;
                 }
             } else if (!dropping && !choosingScreen && player == null && my >= TOOL_Y && my < TOOL_Y + 15) {
-                if (mx >= Phone.W / 2f) {
+                if (mx >= Phone.W * 2 / 3f) {
+                    tagging = false;
+                    zoom.reset();
+                    share();
+                } else if (mx >= Phone.W / 3f) {
                     tagging = !tagging;
                     zoom.reset();
                 } else {

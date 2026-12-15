@@ -37,6 +37,7 @@ public class BirdApp extends GameApp {
     private final Random random = new Random();
     private final float[] pipeX = new float[PIPES], gapY = new float[PIPES];
     private final boolean[] passed = new boolean[PIPES];
+    private final EndScreen party = new EndScreen();
     private float y, speed, scroll, clock;
     private int score;
     private boolean started, over, record;
@@ -49,6 +50,7 @@ public class BirdApp extends GameApp {
     private void restart() {
         y = Phone.H / 2f - 30;
         speed = 0;
+        scroll = 0; // a new flight begins in the day
         score = 0;
         started = over = record = false;
         for (int i = 0; i < PIPES; i++) place(i, Phone.COL + 40 + i * SPACING);
@@ -136,6 +138,9 @@ public class BirdApp extends GameApp {
             pipe(g, x, top + GAP + CAP, GROUND);
         }
         ground(g);
+        // Dusk and night darken the whole scene but the bird.
+        float dark = night();
+        if (dark > 0.02f) Draw.rect(g, 0, 0, Phone.W, Phone.H, Draw.withAlpha(0x0A0E2E, dark * 0.4f));
 
         float bob = !started ? (float) Math.round(Math.sin(System.currentTimeMillis() / 220.0) * 2) * P : 0;
         int wing = over ? 1 : (int) ((clock * 10 + (started ? 0 : System.currentTimeMillis() / 120 % 3)) % 3);
@@ -146,12 +151,68 @@ public class BirdApp extends GameApp {
             outlined(g, tr("uphone.game.ready"), Phone.W / 2f, 110, 2, 0xFFFFD23F);
             outlined(g, tr("uphone.game.tap"), Phone.W / 2f, Phone.H / 2f + 20, 1, 0xFFFFFFFF);
         }
-        if (over) board(g, mx, my);
+        if (over) {
+            if (record) EndScreen.confetti(g, party.age(), 56);
+            board(g, mx, my);
+        }
+    }
+
+    /** The time of day, 0 noon to 1 midnight, moving as the bird flies: a day and a night in about 2600 units of the way. */
+    private float night() {
+        float p = (0.2f + scroll / 2600f) % 1;
+        float daylight = (float) Math.sin(p * Math.PI * 2);
+        return Math.max(0, Math.min(1, 0.5f - daylight * 0.9f));
+    }
+
+    private static final int SKY_DAY = 0xFF70C5CE, SKY_NIGHT = 0xFF14183A, SKY_DUSK = 0xFFE8825A;
+
+    /** The sky colour at that time of day, with an orange between day and night. */
+    private static int sky(float night) {
+        float dusk = 1 - Math.abs(2 * night - 1);
+        return Draw.mix(Draw.mix(SKY_DAY, SKY_NIGHT, night), SKY_DUSK, dusk * 0.45f);
+    }
+
+    /** The sun by day and the moon by night, crossing the sky, and stars that come out when it is dark. */
+    private void heavens(GuiGraphicsExtractor g, float night) {
+        float p = (0.2f + scroll / 2600f) % 1;
+        boolean day = p < 0.5f;
+        float q = (p % 0.5f) / 0.5f;
+        float x = Phone.W * (0.1f + 0.8f * q), y = GROUND - 60 - 120 * (float) Math.sin(q * Math.PI);
+        if (night > 0.35f) {
+            for (int i = 0; i < 16; i++) {
+                float tw = 0.6f + 0.4f * (float) Math.sin(clock * 3 + i * 1.7);
+                Draw.rect(g, EndScreen.unit(i, 7) * Phone.W, 10 + EndScreen.unit(i, 8) * (GROUND - 90), 1.5f, 1.5f,
+                        Draw.withAlpha(0xFFFFFF, Math.min(1, (night - 0.35f) * 2) * tw));
+            }
+        }
+        if (day) {
+            Draw.circle(g, x, y, 13, Draw.withAlpha(0xFFE066, 0.3f));
+            Draw.circle(g, x, y, 9, 0xFFFFE066);
+        } else {
+            Draw.circle(g, x, y, 9, 0xFFEFF3FF);
+            Draw.circle(g, x + 3, y - 2, 8, sky(night)); // a bite out of it: the crescent
+        }
+    }
+
+    /** Hills far away, which hardly move. */
+    private void hills(GuiGraphicsExtractor g, float base) {
+        float shift = scroll * 0.05f % 120;
+        int color = Draw.mix(0xFF8FD3B0, SKY_NIGHT, 0.0f);
+        for (int i = -1; i < Phone.W / 120 + 2; i++) {
+            float x = i * 120 - shift;
+            Draw.circle(g, x + 40, base + 8, 44, color);
+            Draw.circle(g, x + 96, base + 14, 34, Draw.mix(color, 0xFF000000, 0.06f));
+        }
     }
 
     /** Clouds, a far town and bushes, repeating, moving slower than the pipes. */
     private void skyline(GuiGraphicsExtractor g) {
         float base = GROUND - 22, cloud = scroll * 0.1f % 52, town = scroll * 0.2f % 60, bush = scroll * 0.35f % 22;
+        // Layers, far to near: the sky and what crosses it, hills, clouds, the town, the bushes.
+        float night = night();
+        Draw.rect(g, 0, 0, Phone.W, GROUND, sky(night));
+        heavens(g, night);
+        hills(g, base - 30);
         for (int i = 0; i < Phone.W / 52 + 3; i++) {
             float x = i * 52 - cloud;
             Draw.circle(g, x + 10, base - 26, 13, 0xFFEAF9E0);

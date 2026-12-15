@@ -23,8 +23,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * The sound of a video being filmed: the player's microphone, and the sounds the game plays meanwhile as heard from
- * where the camera stands. The game's sounds are noted down as they start and mixed from their files at the end, so
+ * The sound of a video being filmed: the player's microphone, the music of the phone's own player, and the sounds the
+ * game plays meanwhile as heard from where the camera stands. The game's sounds are noted down as they start and mixed from their files at the end, so
  * the game's volume sliders do not change them. Menu clicks and background music are left out.
  */
 public final class Soundtrack implements SoundEventListener {
@@ -46,6 +46,10 @@ public final class Soundtrack implements SoundEventListener {
 
     /** The track being filmed with voices on, which the voice mod's thread feeds; null when there is none. */
     private static volatile Soundtrack listening;
+    /** The track being filmed, with or without voices; the phone's player hands its music to it. */
+    private static volatile Soundtrack filming;
+    /** Where the phone's own music is kept among the speakers. */
+    private static final UUID MUSIC = new UUID(0, 1);
     /** At most twenty minutes of 20 ms pieces, from however many speakers. */
     private static final int MAX_HEARD = 60_000;
     private final List<Heard> heard = new ArrayList<>();
@@ -82,6 +86,7 @@ public final class Soundtrack implements SoundEventListener {
     public static Soundtrack start(boolean microphone) {
         Soundtrack s = new Soundtrack();
         Minecraft.getInstance().getSoundManager().addListener(s);
+        filming = s;
         if (microphone) {
             s.mic = Mic.open(s::heard);
             listening = s;
@@ -98,6 +103,18 @@ public final class Soundtrack implements SoundEventListener {
         if (s != null && who != null && raw != null) s.add(who, raw, range);
     }
 
+    /**
+     * A block of the music the phone's player is playing: 16 kHz, one channel, at the player's own volume {@code gain}
+     * (0 to 1), any thread. It goes into the video being filmed, if there is one.
+     */
+    public static void music(short[] block, float gain) {
+        Soundtrack s = filming;
+        if (s == null || block == null || gain <= 0) return;
+        short[] samples = new short[block.length];
+        for (int i = 0; i < samples.length; i++) samples[i] = (short) Mth.clamp(block[i] * Math.min(1, gain), -32768f, 32767f);
+        s.place(MUSIC, samples);
+    }
+
     private void add(UUID who, short[] raw, float range) {
         Float distance = far.get(who);
         float gain = range > 0 && distance != null ? Mth.clamp(1 - distance / range, 0.15f, 1) : 1;
@@ -105,6 +122,10 @@ public final class Soundtrack implements SoundEventListener {
         for (int i = 0; i < samples.length; i++) {
             samples[i] = (short) ((raw[3 * i] + raw[3 * i + 1] + raw[3 * i + 2]) / 3 * gain);
         }
+        place(who, samples);
+    }
+
+    private void place(UUID who, short[] samples) {
         synchronized (heard) {
             if (heard.size() >= MAX_HEARD) return;
             // One speaker's pieces follow each other; after a pause they start again from the present.
@@ -179,6 +200,7 @@ public final class Soundtrack implements SoundEventListener {
     public void stop() {
         Minecraft.getInstance().getSoundManager().removeListener(this);
         if (listening == this) listening = null;
+        if (filming == this) filming = null;
         if (mic != null) mic.close();
         mic = null;
     }

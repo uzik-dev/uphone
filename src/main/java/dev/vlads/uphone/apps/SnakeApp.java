@@ -19,6 +19,10 @@ public class SnakeApp extends GameApp {
     /** Turns asked for and not yet taken, two at most, so that a quick corner is not lost. */
     private final ArrayDeque<int[]> turns = new ArrayDeque<>();
     private int[] heading;
+    /** The cells before the last step, the head first, and when it was taken: the snake glides between the two. */
+    private int[] before;
+    private long stepAt;
+    private int stepMs = 200;
     private int cols, apple, wait;
     private boolean started, over, record;
 
@@ -34,6 +38,7 @@ public class SnakeApp extends GameApp {
         for (int i = 0; i < 3; i++) body.add(ROWS / 2 * cols + 5 - i);
         heading = new int[]{1, 0};
         started = over = record = false;
+        before = null;
         placeApple();
     }
 
@@ -62,6 +67,7 @@ public class SnakeApp extends GameApp {
             for (int n = body.size(); n > 0; n--) body.addLast(wider(body.pollFirst(), want));
             apple = wider(apple, want);
             cols = want;
+            before = null;
         }
     }
 
@@ -95,19 +101,25 @@ public class SnakeApp extends GameApp {
     public void backgroundTick() {
         if (phone != null && phone.app() == this) fit();
         if (!playing() || !started || over) return;
-        if (++wait < Math.max(2, 4 - score() / 8)) return; // faster as it grows
+        int ticks = Math.max(2, 4 - score() / 8);
+        if (++wait < ticks) return; // faster as it grows
         wait = 0;
         if (!turns.isEmpty()) heading = turns.poll();
         int head = body.peekFirst(), x = head % cols + heading[0], y = head / cols + heading[1];
         int next = y * cols + x;
         boolean eats = next == apple;
+        int[] was = body.stream().mapToInt(Integer::intValue).toArray();
         Integer tail = eats ? null : body.pollLast(); // the tail moves out of the way first
         if (x < 0 || x >= cols || y < 0 || y >= ROWS || body.contains(next)) {
             if (tail != null) body.addLast(tail); // crashed: it stays as it was
+            before = null;
             end();
             return;
         }
         body.addFirst(next);
+        before = was;
+        stepAt = System.currentTimeMillis();
+        stepMs = ticks * 50;
         if (eats) {
             Phone.sound(SoundEvents.NOTE_BLOCK_PLING.value(), 1.4f, 0.4f);
             placeApple();
@@ -130,13 +142,59 @@ public class SnakeApp extends GameApp {
         header(g, tr("uphone.game.score", score()), tr("uphone.game.best", Math.max(best(), score())));
         float size = cell(), bx = (Phone.W - cols * size) / 2f;
         Draw.roundRect(g, bx - 3, BY - 3, cols * size + 6, ROWS * size + 6, 5, 0xFF1D3323);
-        int i = 0;
-        for (int cell : body) {
-            float x = bx + cell % cols * size, y = BY + cell / cols * size;
-            Draw.roundRect(g, x + 0.5f, y + 0.5f, size - 1, size - 1, Math.min(3, size * 0.3f), i++ == 0 ? 0xFF9BF27B : 0xFF4FC15A);
+        long now = System.currentTimeMillis();
+        // The apple, with a leaf, breathing a little.
+        float ax = bx + apple % cols * size + size / 2, ay = BY + apple / cols * size + size / 2;
+        float pulse = 1 + 0.07f * (float) Math.sin(now / 160.0);
+        Draw.circle(g, ax, ay + 0.5f, (size / 2 - 1) * pulse, 0xFFFF453A);
+        Draw.circle(g, ax - size * 0.15f, ay - size * 0.12f, size * 0.12f, 0x88FFFFFF);
+        Draw.rect(g, ax, ay - size * 0.62f, Math.max(1, size * 0.12f), size * 0.25f, 0xFF7A4A24);
+        Draw.rect(g, ax + 0.5f, ay - size * 0.62f, size * 0.3f, size * 0.14f, 0xFF4FC15A);
+
+        // Between two steps every part slides from where it was to where it is.
+        float p = before == null || stepMs <= 0 ? 1 : Math.min(1, (now - stepAt) / (float) stepMs);
+        int n = body.size();
+        int[] cells = body.stream().mapToInt(Integer::intValue).toArray();
+        float hx = 0, hy = 0;
+        for (int k = n - 1; k >= 0; k--) { // the tail first, so that the head is on top
+            int cell = cells[k], from = before == null ? cell : before[Math.min(k, before.length - 1)];
+            float x = bx + (from % cols + (cell % cols - from % cols) * p) * size;
+            float y = BY + (from / cols + (cell / cols - from / cols) * p) * size;
+            float taper = k > n - 4 && n > 5 ? 0.08f * (3 - (n - 1 - k)) : 0; // the last few are a little thinner
+            float inset = 0.5f + size * taper;
+            int color = k == 0 ? 0xFF9BF27B : k % 2 == 0 ? 0xFF4FC15A : 0xFF46B552;
+            Draw.roundRect(g, x + inset, y + inset, size - 2 * inset, size - 2 * inset, Math.min(3, size * 0.3f), color);
+            if (k == 0) {
+                hx = x;
+                hy = y;
+            }
         }
-        Draw.circle(g, bx + apple % cols * size + size / 2, BY + apple / cols * size + size / 2, size / 2 - 1, 0xFFFF453A);
+        face(g, hx, hy, size, now);
         if (!started) Draw.centered(g, tr("uphone.game.swipe"), Phone.W / 2f, BY + ROWS * size + 14, 0xFF8FB89A);
         if (over) over(g, mx, my, tr("uphone.game.over"), String.valueOf(score()), record);
+    }
+
+    /** Eyes that look where it goes and a tongue that flicks out now and then, on the head at (x, y). */
+    private void face(GuiGraphicsExtractor g, float x, float y, float size, long now) {
+        float fx = heading[0], fy = heading[1], sx = -fy, sy = fx; // forward and sideways
+        float cx = x + size / 2, cy = y + size / 2;
+        // The tongue is out for a short moment every couple of seconds; it does not go through a wall it has hit.
+        long phase = now % 2200;
+        if (phase < 420 && !over) {
+            float len = size * 0.75f * (float) Math.sin(phase / 420.0 * Math.PI);
+            float tx = cx + fx * (size * 0.5f), ty = cy + fy * (size * 0.5f), w = Math.max(0.8f, size * 0.09f);
+            // The stem, then two points at the end.
+            Draw.rect(g, Math.min(tx, tx + fx * len) - (fx == 0 ? w / 2 : 0), Math.min(ty, ty + fy * len) - (fy == 0 ? w / 2 : 0),
+                    fx == 0 ? w : len, fy == 0 ? w : len, 0xFFFF3B4E);
+            float ex = tx + fx * len, ey = ty + fy * len, tip = Math.max(1.2f, size * 0.2f);
+            Draw.rect(g, ex + sx * tip * 0.5f - w / 2, ey + sy * tip * 0.5f - w / 2, w, w, 0xFFFF3B4E);
+            Draw.rect(g, ex - sx * tip * 0.5f - w / 2, ey - sy * tip * 0.5f - w / 2, w, w, 0xFFFF3B4E);
+        }
+        float white = Math.max(1.3f, size * 0.2f), pupil = Math.max(0.7f, size * 0.1f);
+        for (int side = -1; side <= 1; side += 2) {
+            float ex = cx + fx * size * 0.12f + sx * side * size * 0.24f, ey = cy + fy * size * 0.12f + sy * side * size * 0.24f;
+            Draw.circle(g, ex, ey, white, 0xFFFFFFFF);
+            Draw.circle(g, ex + fx * white * 0.45f, ey + fy * white * 0.45f, pupil, 0xFF10161C);
+        }
     }
 }

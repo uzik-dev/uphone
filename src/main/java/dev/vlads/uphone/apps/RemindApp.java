@@ -109,7 +109,7 @@ public class RemindApp extends App {
                 firedAt = now;
                 unseen.add(r);
                 Banner.notify(this, title(), r.text);
-                Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 1.4f, 0.8f);
+                Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 0.7f, 0.8f);
             }
             changed |= armed != r.armed;
         }

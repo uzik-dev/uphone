@@ -98,6 +98,7 @@ public final class Library {
                     PhoneConfig cfg = PhoneConfig.get();
                     cfg.setOwnWallpaper(PhoneConfig.editingLock, add(f, wallpapers()).getFileName().toString());
                     cfg.save();
+                    intoGallery(f);
                     taken++;
                 } else if (TRACKS.contains(ending(f))) {
                     add(f, music());
@@ -108,6 +109,22 @@ public final class Library {
             }
         }
         return taken;
+    }
+
+    /** A picture the player brought is also kept among the photos, as a PNG, under a name no screenshot has. */
+    private static void intoGallery(Path source) {
+        try {
+            java.awt.image.BufferedImage image = javax.imageio.ImageIO.read(source.toFile());
+            if (image == null) return;
+            Path folder = net.minecraft.client.Minecraft.getInstance().gameDirectory.toPath().resolve("screenshots");
+            Files.createDirectories(folder);
+            String base = "uphone_import_" + System.currentTimeMillis();
+            Path target = folder.resolve(base + ".png");
+            for (int i = 2; Files.exists(target); i++) target = folder.resolve(base + "_" + i + ".png");
+            javax.imageio.ImageIO.write(image, "png", target.toFile());
+        } catch (IOException | RuntimeException e) {
+            UPhone.LOG.warn("Could not copy {} to the photos", source, e);
+        }
     }
 
     public static void openFolder(Path dir) {

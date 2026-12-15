@@ -4,6 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
+import dev.vlads.uphone.apps.Apps;
+import dev.vlads.uphone.apps.Heard;
 import dev.vlads.uphone.apps.MusicApp;
 import dev.vlads.uphone.audio.Adpcm;
 import dev.vlads.uphone.audio.Levels;
@@ -37,7 +39,7 @@ public final class Broadcast {
     private static final byte OWN_SOUND = 4;
     private static final float FULL = 4, REACH = 24;
     private static final int MAX_SOURCES = 16, MAX_PLAYING = 4;
-    private static final long TELL_EVERY_MS = 2000, IDLE_MS = 3000;
+    private static final long TELL_EVERY_MS = 2000, IDLE_MS = 3000, SONG_EVERY_MS = 20_000;
 
     /** What one other player is playing: a disc through the game, or sound through a speaker. */
     private static final class Source {
@@ -48,6 +50,8 @@ public final class Broadcast {
         long heardAt = System.currentTimeMillis();
         /** Switched off here: no speaker is opened for it. */
         boolean silent;
+        /** When a note last rose over the player. */
+        long noteAt;
 
         Source(String nick) {
             this.nick = nick;
@@ -68,6 +72,9 @@ public final class Broadcast {
     private static boolean told;
     private static int toldDisc;
     private static long toldAt;
+    /** Who was last sent the title of the own file, what was sent and when: the title goes once, and again from time to time. */
+    private static String songTo = "", songTitle = "";
+    private static long songAt;
     private static final int[] step = {0};
 
     private Broadcast() {
@@ -75,6 +82,7 @@ public final class Broadcast {
 
     public static void init() {
         Messenger.HANDLERS.put("music", Broadcast::handle);
+        Heard.init();
     }
 
     /** Logged in. */
@@ -130,9 +138,11 @@ public final class Broadcast {
             listened = false;
             if (told) send(near, NOTHING); // stopped, or everyone has gone: once
             told = false;
+            songTo = songTitle = "";
             return;
         }
         long now = System.currentTimeMillis();
+        sing(near, now);
         if (!told || what != toldDisc || now - toldAt >= TELL_EVERY_MS) {
             send(near, what);
             told = true;
@@ -140,6 +150,18 @@ public final class Broadcast {
             toldAt = now;
         }
         listened = what == FILE;
+    }
+
+    /** Names what plays to the players near, by a word between the phones: the relay only knows a disc's number. */
+    private static void sing(List<String> near, long now) {
+        String title = Apps.MUSIC instanceof MusicApp music ? music.nowPlaying() : null;
+        if (title == null) return;
+        String to = near.stream().sorted().collect(java.util.stream.Collectors.joining(","));
+        if (to.equals(songTo) && title.equals(songTitle) && now - songAt < SONG_EVERY_MS) return;
+        songTo = to;
+        songTitle = title;
+        songAt = now;
+        Heard.tell(near, title);
     }
 
     private static void send(List<String> nicks, int what) {
@@ -229,7 +251,9 @@ public final class Broadcast {
                         s.speaker.close();
                         s.speaker = null;
                     } else {
-                        s.speaker.volume(gain(mc, s.nick) * phone);
+                        float gain = gain(mc, s.nick);
+                        s.speaker.volume(gain * phone);
+                        if (gain > 0 && now - s.noteAt > 450) notes(mc, s, now);
                     }
                 }
                 if (idle && (s.sound == null || !mc.getSoundManager().isActive(s.sound))) {
@@ -238,6 +262,42 @@ public final class Broadcast {
                 }
             }
         }
+    }
+
+    /** Who plays near you: their nick, and the disc if it is a game disc, {@link #FILE} if it is their own file. */
+    public record Near(String nick, int disc) {
+    }
+
+    /** The nearest player whose speaker is heard right now, or null. */
+    public static Near nearest() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null) return null;
+        Near best = null;
+        float far = Float.MAX_VALUE;
+        long now = System.currentTimeMillis();
+        synchronized (SOURCES) {
+            for (Source s : SOURCES.values()) {
+                if (s.silent || now - s.heardAt > IDLE_MS) continue;
+                AbstractClientPlayer p = find(mc, s.nick);
+                if (p == null) continue;
+                float d = mc.player.distanceTo(p);
+                if (d < far && gain(mc, s.nick) > 0) {
+                    far = d;
+                    best = new Near(p.getGameProfile().name(), s.disc);
+                }
+            }
+        }
+        return best;
+    }
+
+    /** A note rises over a player whose speaker plays music you can hear, so that you can tell who it is. */
+    private static void notes(Minecraft mc, Source s, long now) {
+        AbstractClientPlayer p = find(mc, s.nick);
+        if (p == null || mc.level == null) return;
+        s.noteAt = now;
+        double colour = mc.level.getRandom().nextInt(24) / 24.0;
+        mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.NOTE, p.getX(), p.getY() + p.getBbHeight() + 0.5, p.getZ(),
+                colour, 0, 0);
     }
 
     private static Source source(String nick) {
@@ -266,7 +326,7 @@ public final class Broadcast {
     }
 
     private static boolean silent(String nick) {
-        return !PhoneConfig.get().hearOthers || Messenger.blocked(nick) || Messenger.muted(nick);
+        return !PhoneConfig.get().hearOthers || Messenger.blocked(nick) || Messenger.muted(nick) || Messenger.hushed(nick);
     }
 
     /** That player in the world around, or null. */

@@ -1,0 +1,5 @@
+{
+  "key.letter": {"sounds": ["uphone:key_letter"]},
+  "key.delete": {"sounds": ["uphone:key_delete"]},
+  "key.space": {"sounds": ["uphone:key_space"]}
+}

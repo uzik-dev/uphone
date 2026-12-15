@@ -92,7 +92,9 @@ public record PhoneStyle(Case cover, Charm charm, String owner, List<Integer> st
         /** Two halves of one heart, which shine while the other is near. */
         HEART_LEFT, HEART_RIGHT,
         /** A picture the seller approved for this one player ({@code net.Personal}); it has no model of its own. */
-        CUSTOM;
+        CUSTOM,
+        /** More paired halves (free, like the hearts): stars, and a sun with a moon. */
+        STAR_LEFT, STAR_RIGHT, SUN_HALF, MOON_HALF;
 
         /** The name of its files. */
         public String file() {
@@ -121,7 +123,7 @@ public record PhoneStyle(Case cover, Charm charm, String owner, List<Integer> st
         if (charm == Charm.GLOW_SKULL) return true;
         Player holder = half(charm) ? holder() : null;
         if (holder == null || !mate(holder).isEmpty()) return false;
-        Charm other = charm == Charm.HEART_LEFT ? Charm.HEART_RIGHT : Charm.HEART_LEFT;
+        Charm other = partner(charm);
         for (var p : holder.level().players()) {
             if (p != holder && p.distanceTo(holder) <= 10 && charmOf(p) == other) return true;
         }
@@ -136,13 +138,26 @@ public record PhoneStyle(Case cover, Charm charm, String owner, List<Integer> st
         if (mate.isEmpty()) return false;
         for (var p : holder.level().players()) {
             if (p != holder && p.getGameProfile().name().equalsIgnoreCase(mate))
-                return p.distanceTo(holder) <= 10 && half(charmOf(p));
+                return p.distanceTo(holder) <= 10 && charmOf(p) == partner(charm);
         }
         return false;
     }
 
+    /** The other half of a paired charm, or null for a charm that is not one of a pair. */
+    public static Charm partner(Charm c) {
+        return switch (c) {
+            case HEART_LEFT -> Charm.HEART_RIGHT;
+            case HEART_RIGHT -> Charm.HEART_LEFT;
+            case STAR_LEFT -> Charm.STAR_RIGHT;
+            case STAR_RIGHT -> Charm.STAR_LEFT;
+            case SUN_HALF -> Charm.MOON_HALF;
+            case MOON_HALF -> Charm.SUN_HALF;
+            default -> null;
+        };
+    }
+
     private static boolean half(Charm c) {
-        return c == Charm.HEART_LEFT || c == Charm.HEART_RIGHT;
+        return partner(c) != null;
     }
 
     private Player holder() {

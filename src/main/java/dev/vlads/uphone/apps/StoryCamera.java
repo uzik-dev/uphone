@@ -137,14 +137,14 @@ public final class StoryCamera {
             shot = cut;
             LIVE.offer(small);
             flashAt = System.currentTimeMillis();
-            Phone.sound(SoundEvents.VAULT_CLOSE_SHUTTER, 1.8f, 0.6f);
+            Phone.sound(SoundEvents.VAULT_CLOSE_SHUTTER, 1.3f, 0.6f);
         });
     }
 
     private void shoot() {
         if (developing || shot != null) return;
         wanted = true;
-        Phone.sound(SoundEvents.UI_BUTTON_CLICK.value(), 2f, 0.5f);
+        Phone.sound(SoundEvents.UI_BUTTON_CLICK.value(), 1.4f, 0.5f);
     }
 
     /** The photo goes into the gallery and from there into the story. */

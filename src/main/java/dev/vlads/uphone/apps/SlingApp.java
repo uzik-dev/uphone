@@ -294,7 +294,7 @@ public class SlingApp extends GameApp {
 
         for (Block b : blocks) block(g, b);
         if (aiming || flying || cats < CATS || over) {
-            if (over) over(g, mx, my, tr(won ? "uphone.game.won" : "uphone.game.over"), String.valueOf(score), record);
+            if (over) over(g, mx, my, tr(won ? "uphone.game.won" : "uphone.game.over"), String.valueOf(score), record, won);
         } else {
             Draw.centered(g, tr("uphone.game.pull"), Phone.W / 2f, 96, 0xFF1E4A66);
         }

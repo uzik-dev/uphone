@@ -53,6 +53,13 @@ public class NotesApp extends App {
         super("notes");
     }
 
+    /** The titles of the saved notes, for the search. */
+    List<String> titles() {
+        List<String> list = new ArrayList<>();
+        for (Note n : notes()) list.add(n.title.isBlank() ? n.text.split("\n", 2)[0] : n.title);
+        return list;
+    }
+
     private List<Note> notes() {
         if (notes == null) {
             notes = new ArrayList<>();

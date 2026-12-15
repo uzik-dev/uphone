@@ -276,7 +276,7 @@ abstract class DuelApp<B extends DuelBoard> extends GameApp {
     private void alert(String key) {
         if (Messenger.muted(opponent)) return;
         Banner.notify(this, title(), tr(key));
-        Phone.alert(SoundEvents.NOTE_BLOCK_CHIME.value(), 1.6f, 0.6f);
+        Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 0.63f, 0.6f);
     }
 
     /** The game is over with a winner or a draw. Our last move, if unanswered, goes on being repeated. */
@@ -347,7 +347,7 @@ abstract class DuelApp<B extends DuelBoard> extends GameApp {
         calledAt = now;
         if (known || Messenger.muted(from)) return;
         Banner.notify(this, title(), tr("uphone.battle.invites", PhoneConfig.nameOf(from)));
-        Phone.alert(SoundEvents.NOTE_BLOCK_CHIME.value(), 1.6f, 0.6f);
+        Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 0.63f, 0.6f);
     }
 
     /** A "game" frame from the relay, whether the app is on screen or not. */

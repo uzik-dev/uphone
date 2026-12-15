@@ -37,24 +37,28 @@ public final class Ringtones {
     private static Tune tune(String name) {
         SoundEvent bell = SoundEvents.NOTE_BLOCK_BELL.value(), wood = SoundEvents.NOTE_BLOCK_XYLOPHONE.value(),
                 harp = SoundEvents.NOTE_BLOCK_HARP.value(), bit = SoundEvents.NOTE_BLOCK_BIT.value();
+        // Kept low and soft, near the UI sounds of a phone: the bells and the xylophone sample sits an octave or two above
+        // the harp, so they are played at the bottom of their range (pitch 0.5 is already 740 Hz).
         return switch (name) {
-            case "marimba" -> new Tune(34, new Note(0, wood, 0.8f, 0.8f), new Note(3, wood, 1, 0.8f),
-                    new Note(6, wood, 1.2f, 0.8f), new Note(9, wood, 1.6f, 0.8f), new Note(15, wood, 1.2f, 0.7f),
-                    new Note(18, wood, 1.6f, 0.7f));
+            case "marimba" -> new Tune(34, new Note(0, wood, 0.5f, 0.8f), new Note(3, wood, 0.63f, 0.8f),
+                    new Note(6, wood, 0.75f, 0.8f), new Note(9, wood, 1, 0.8f), new Note(15, wood, 0.75f, 0.7f),
+                    new Note(18, wood, 1, 0.7f));
             case "harp" -> new Tune(40, new Note(0, harp, 1.189f, 0.9f), new Note(5, harp, 1.498f, 0.9f),
                     new Note(10, harp, 1.782f, 0.9f), new Note(15, harp, 1.498f, 0.9f), new Note(20, harp, 1.189f, 0.7f));
-            case "pulse" -> new Tune(28, new Note(0, bit, 1.4f, 0.5f), new Note(3, bit, 1.4f, 0.5f),
-                    new Note(10, bit, 1.4f, 0.5f), new Note(13, bit, 1.4f, 0.5f));
-            case "chime" -> new Tune(12, new Note(0, SoundEvents.NOTE_BLOCK_CHIME.value(), 1.6f, 0.6f));
-            case "ding" -> new Tune(16, new Note(0, bell, 1.189f, 0.6f), new Note(4, bell, 1.587f, 0.6f));
-            case "pop" -> new Tune(12, new Note(0, SoundEvents.NOTE_BLOCK_PLING.value(), 1.189f, 0.5f),
-                    new Note(3, SoundEvents.NOTE_BLOCK_PLING.value(), 1.782f, 0.5f));
-            case "flute" -> new Tune(18, new Note(0, SoundEvents.NOTE_BLOCK_FLUTE.value(), 1.335f, 0.6f),
-                    new Note(4, SoundEvents.NOTE_BLOCK_FLUTE.value(), 1.782f, 0.6f));
-            // One's own name in a group: three quick notes going up, unlike any tone a message can be given.
-            case "mention" -> new Tune(14, new Note(0, bit, 1.189f, 0.6f), new Note(3, bit, 1.498f, 0.6f),
-                    new Note(6, bit, 2f, 0.7f));
-            default -> new Tune(32, new Note(0, bell, 1.5f, 0.7f), new Note(0, bell, 1.9f, 0.5f)); // "bell"
+            case "pulse" -> new Tune(28, new Note(0, bit, 1.05f, 0.4f), new Note(3, bit, 1.05f, 0.4f),
+                    new Note(10, bit, 1.05f, 0.4f), new Note(13, bit, 1.05f, 0.4f));
+            // Three soft bell notes going up (a major triad, F# A# C#), as a phone's tri-tone does.
+            case "chime" -> new Tune(16, new Note(0, bell, 0.5f, 0.6f), new Note(3, bell, 0.63f, 0.6f),
+                    new Note(6, bell, 0.75f, 0.6f));
+            case "ding" -> new Tune(16, new Note(0, bell, 0.6f, 0.6f), new Note(4, bell, 0.8f, 0.6f));
+            case "pop" -> new Tune(12, new Note(0, SoundEvents.NOTE_BLOCK_PLING.value(), 1, 0.4f),
+                    new Note(3, SoundEvents.NOTE_BLOCK_PLING.value(), 1.5f, 0.4f));
+            case "flute" -> new Tune(18, new Note(0, SoundEvents.NOTE_BLOCK_FLUTE.value(), 1, 0.6f),
+                    new Note(4, SoundEvents.NOTE_BLOCK_FLUTE.value(), 1.335f, 0.6f));
+            // One's own name in a group: three quick harp notes going up, a different instrument from the bell tones of messages.
+            case "mention" -> new Tune(14, new Note(0, harp, 1.189f, 0.7f), new Note(3, harp, 1.498f, 0.7f),
+                    new Note(6, harp, 2f, 0.8f));
+            default -> new Tune(32, new Note(0, bell, 0.75f, 0.7f), new Note(0, bell, 0.95f, 0.5f)); // "bell"
         };
     }
 

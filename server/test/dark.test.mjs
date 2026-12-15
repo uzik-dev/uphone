@@ -133,6 +133,18 @@ s = await boss.dark("state");
 check(s.disputes.some((d) => d.id === fought && d.client === ann.nick && d.worker === bob.nick), "the referee sees both");
 await boss.dark("verdict", { of: "job", id: fought, pay: true });
 check(await sul(bob) === 600, "the verdict pays the worker");
+{
+  const before = await sul(bob);
+  check((await bob.dark("grant", { to: bob.nick, sum: 5000 })).code === "bad", "a player cannot give themselves Sulana");
+  check(await sul(bob) === before, "the refused grant changed nothing");
+  await boss.dark("grant", { to: bob.nick, sum: 250 });
+  check(await sul(bob) === before + 250, "the referee grants Sulana");
+  check((await boss.dark("grant", { to: bob.nick, sum: -5 })).code === "bad", "a negative grant is refused");
+  check((await boss.dark("grant", { to: bob.nick, sum: 5000000 })).code === "bad", "a huge grant is refused");
+  check(await sul(bob) === before + 250, "the refused ones changed nothing");
+  await boss.dark("grant", { to: bob.nick, sum: 1 }).catch(() => {});
+  await boss.dark("verdict", { of: "none" }).catch(() => {});
+}
 
 // ---- coordinate lots ----
 s = await ann.dark("lot_post", { kind: "base", note: "богатая база", price: 100, at: here(-500, 700) });

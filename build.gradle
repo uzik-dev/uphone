@@ -23,6 +23,8 @@ dependencies {
     compileOnly files("libs/rinku_fabric_3.0.5_MC_26.3.jar")
     // Simple Voice Chat, for calls between players on one server. Optional too.
     compileOnly files("libs/voicechat-fabric-2.6.27+26.3.jar")
+    // Plasmo Voice, the same for the other voice chat players use. Optional.
+    compileOnly files("libs/plasmovoice-fabric-26.3-2.2.1.jar")
 }
 
 processResources {

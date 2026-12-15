@@ -45,6 +45,14 @@ public class UPhone implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        dev.vlads.uphone.net.Updater.init(); // an update staged last time is armed again
+        if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("plasmovoice")) {
+            try {
+                dev.vlads.uphone.net.PlasmoTap.init(); // the voices of others in a video, as with Simple Voice Chat
+            } catch (Throwable e) {
+                LOG.warn("Plasmo Voice was found but could not be used", e);
+            }
+        }
         openKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.open", InputConstants.KEY_Y, CATEGORY));
         touchKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.touch", InputConstants.KEY_LALT, CATEGORY));
         lockKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.lock", InputConstants.KEY_J, CATEGORY));
@@ -91,11 +99,14 @@ public class UPhone implements ClientModInitializer {
         dev.vlads.uphone.apps.Stock.init();
         dev.vlads.uphone.apps.VillagersApp.init();
         dev.vlads.uphone.apps.HomeShare.init();
+        dev.vlads.uphone.apps.DeviceShare.init();
+        net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents.COLLECT_SUBMITS.register(dev.vlads.uphone.ui.Devices::collect);
         dev.vlads.uphone.apps.ChatSync.init();
         dev.vlads.uphone.apps.ColorOffers.init();
         dev.vlads.uphone.apps.CallExtras.init();
         dev.vlads.uphone.apps.NimApp.init();
         dev.vlads.uphone.apps.BracketApp.init();
+        dev.vlads.uphone.net.Versions.init();
 
         for (var c : FabricLoader.getInstance().getEntrypointContainers("uphone", UPhoneApi.Entrypoint.class)) {
             try {
@@ -108,16 +119,22 @@ public class UPhone implements ClientModInitializer {
         dev.vlads.uphone.apps.Home.keepDataApps();
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            dev.vlads.uphone.net.Link.tick(mc);
             Relay.tick(mc);
             dev.vlads.uphone.net.Broadcast.tick(mc);
             dev.vlads.uphone.ui.Talk.tick(mc);
             dev.vlads.uphone.net.Calls.tick(mc);
             dev.vlads.uphone.net.Radio.tick(mc);
             dev.vlads.uphone.net.Locations.tick(mc);
+            dev.vlads.uphone.net.Versions.tick();
             dev.vlads.uphone.apps.HomeShare.tick();
             Phone phone = Phone.INSTANCE;
             phone.tick();
             dev.vlads.uphone.ui.Cracks.tick(mc);
+            dev.vlads.uphone.ui.Devices.tick(mc);
+            dev.vlads.uphone.apps.DeviceShare.tick(mc);
+            dev.vlads.uphone.ui.Wet.tick(mc);
+            dev.vlads.uphone.ui.Scenery.tick(mc);
             dev.vlads.uphone.ui.Torch.tick(mc);
             Messenger.setPhoneOut(phone.isOut(), phone.looks() / 10, phone.looks() % 10, dev.vlads.uphone.ui.Selfie.local(),
                     phone.atEar(), dev.vlads.uphone.ui.PhoneStyle.own(), dev.vlads.uphone.ui.Buds.worn().ordinal(),
@@ -133,7 +150,14 @@ public class UPhone implements ClientModInitializer {
                     dev.vlads.uphone.apps.CameraApp.stopRecording();
                     continue;
                 }
-                if (mc.gui.screen() == null && mc.player != null) phone.toggle();
+                if (mc.gui.screen() == null && mc.player != null) {
+                    if (dev.vlads.uphone.ui.Devices.docked()) { // taken off the stand, and into the hand
+                        dev.vlads.uphone.ui.Devices.undock();
+                        phone.takeOut();
+                    } else {
+                        phone.toggle();
+                    }
+                }
             }
             while (budsKey.consumeClick()) {
                 if (mc.gui.screen() == null && mc.player != null) {
@@ -157,6 +181,7 @@ public class UPhone implements ClientModInitializer {
             }
             while (touchKey.consumeClick()) {
                 if (mc.gui.screen() != null || mc.player == null) continue;
+                if (dev.vlads.uphone.ui.Devices.docked()) dev.vlads.uphone.ui.Devices.undock();
                 if (!phone.isOut()) phone.takeOut();
                 phone.touch(true);
             }

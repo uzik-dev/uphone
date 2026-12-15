@@ -21,7 +21,7 @@ public class BlocksApp extends App {
     private static final float SLOT_W = 64, LIFT = 30;
     private static final int BG = 0xFF3B4C86, BOARD_BG = 0xFF161D3A, HOLE = 0xFF2B3764;
     private static final int[] COLORS = {0xFFFF5A5F, 0xFFFF9F1C, 0xFFFFD23F, 0xFF3DDC84, 0xFF35C6FF, 0xFFB46CFF};
-    private static final long BURST_MS = 380, FLOAT_MS = 900;
+    private static final long BURST_MS = 520, FLOAT_MS = 900, SHAKE_MS = 320;
 
     private final Random random = new Random();
     private BlockBoard board;
@@ -30,7 +30,10 @@ public class BlocksApp extends App {
     private int heldW;
     private double heldX, heldY;
     private final List<int[]> burst = new ArrayList<>();
-    private long burstAt, floatAt;
+    private final EndScreen end = new EndScreen();
+    private long burstAt, floatAt, shakeAt;
+    /** How hard the board shakes: grows with the lines cleared at once. */
+    private float shakePower;
     private String floatText = "", floatSub = "";
     private float floatY;
     /** The score as shown: it runs up to the real one. */
@@ -141,6 +144,15 @@ public class BlocksApp extends App {
         }
         if (held >= 0 && heldW != w) held = -1;
 
+        // A shake of the board when lines burst: a few twitches that die down.
+        var pose = g.pose();
+        pose.pushMatrix();
+        long shaking = now - shakeAt;
+        if (shaking < SHAKE_MS) {
+            float amp = shakePower * 4.5f * (1 - shaking / (float) SHAKE_MS);
+            int slot = (int) (shaking / 45);
+            pose.translate((EndScreen.unit(slot, 11) - 0.5f) * 2 * amp, (EndScreen.unit(slot, 12) - 0.5f) * 2 * amp);
+        }
         Draw.roundRect(g, bx - 4, by - 4, span + 8, span + 8, 7, BOARD_BG);
         for (int r = 0; r < BlockBoard.N; r++)
             for (int c = 0; c < BlockBoard.N; c++) {
@@ -171,10 +183,12 @@ public class BlocksApp extends App {
             for (int[] c : burst) {
                 float x = bx + c[1] * size + size / 2, y = by + c[0] * size + size / 2, s = size * (1 - t);
                 Draw.roundRect(g, x - s / 2, y - s / 2, s, s, 3, Draw.mix(COLORS[c[2] - 1], 0xFFFFFFFF, 1 - t));
-                for (int k = 0; k < 4; k++) { // sparks flying out of the cell
-                    double a = k * Math.PI / 2 + (c[0] * 7 + c[1] * 3) % 10 * 0.15 + 0.6;
-                    Draw.rect(g, x + (float) Math.cos(a) * t * 20 - 1.5f, y + (float) Math.sin(a) * t * 20 + t * t * 14 - 1.5f,
-                            3, 3, Draw.withAlpha(COLORS[c[2] - 1], 1 - t));
+                int seed = c[0] * 8 + c[1];
+                for (int k = 0; k < 7; k++) { // sparks and chips flying out of the cell, falling as they go
+                    double a = (k + EndScreen.unit(seed, k)) * Math.PI * 2 / 7;
+                    float reach = 14 + EndScreen.unit(seed, 20 + k) * 26, bit = 1.5f + EndScreen.unit(seed, 40 + k) * 2.5f;
+                    Draw.rect(g, x + (float) Math.cos(a) * t * reach - bit / 2, y + (float) Math.sin(a) * t * reach + t * t * 34 - bit / 2,
+                            bit, bit, Draw.withAlpha(k % 3 == 0 ? 0xFFFFFF : COLORS[c[2] - 1], 1 - t));
                 }
             }
         }
@@ -183,6 +197,8 @@ public class BlocksApp extends App {
             float x = (float) heldX - BlockBoard.cols(piece) * size / 2f, y = (float) heldY - LIFT - BlockBoard.rows(piece) * size / 2f;
             for (int[] q : piece) block(g, x + q[1] * size, y + q[0] * size, size, COLORS[b.tray[held][2] - 1], 0.96f);
         }
+
+        pose.popMatrix();
 
         long up = now - floatAt;
         if (up < FLOAT_MS) {
@@ -193,13 +209,9 @@ public class BlocksApp extends App {
         }
 
         if (b.over() && age >= BURST_MS) {
-            Draw.rect(g, 0, 0, w, Phone.H, 0xC0101830);
-            Draw.centered(g, tr("uphone.blocks.over"), w / 2f, 150, 2, 0xFFFFFFFF);
-            Draw.centered(g, String.valueOf(b.score), w / 2f, 180, 4, 0xFFFFD23F);
-            if (b.score >= b.best && b.score > 0) Draw.centered(g, tr("uphone.blocks.record"), w / 2f, 220, 0xFF3DDC84);
-            boolean hover = Draw.inside(mx, my, GameApp.againX(), 250, GameApp.againW(), 32);
-            Draw.roundRect(g, GameApp.againX(), 250, GameApp.againW(), 32, 16, hover ? 0xFF55E89A : 0xFF3DDC84);
-            Draw.centered(g, tr("uphone.blocks.again"), w / 2f, 262, 0xFF0B2A18);
+            boolean record = b.score >= b.best && b.score > 0;
+            end.draw(g, mx, my, tr("uphone.blocks.over"), String.valueOf(b.score),
+                    !record && b.best > 0 ? tr("uphone.game.best", b.best) : null, record, record);
         }
     }
 
@@ -293,13 +305,14 @@ public class BlocksApp extends App {
         if (move.lines() > 0) {
             burst.clear();
             burst.addAll(move.cleared());
-            burstAt = floatAt = System.currentTimeMillis();
+            burstAt = floatAt = shakeAt = System.currentTimeMillis();
+            shakePower = Math.min(1, 0.3f * move.lines() + (move.clean() ? 0.3f : 0));
             floatText = "+" + move.points();
             floatSub = move.clean() ? tr("uphone.blocks.clean") : b.combo > 1 ? tr("uphone.blocks.combo", b.combo) : "";
             floatY = boardY() + Math.max(1, row) * cell();
             // The chime climbs with the combo.
             Phone.sound(SoundEvents.NOTE_BLOCK_PLING.value(), Math.min(2f, 0.9f + b.combo * 0.12f), 0.7f);
-            if (move.lines() > 1) Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 1.6f, 0.5f);
+            if (move.lines() > 1) Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 0.8f, 0.5f);
         } else {
             Phone.sound(SoundEvents.UI_BUTTON_CLICK.value(), 0.9f, 0.3f);
         }

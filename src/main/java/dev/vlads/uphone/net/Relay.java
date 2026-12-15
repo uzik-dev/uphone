@@ -46,7 +46,7 @@ public final class Relay {
     /** Called every client tick. */
     public static void tick(Minecraft mc) {
         if (mc.player == null) return; // the phone is used in a world; stay connected after leaving it
-        if (PhoneConfig.get().airplane) { // flight mode: off the network
+        if (Link.down()) { // flight mode, or no Wi-Fi and no mobile signal: off the network until there is one; the relay keeps the mail
             if (socket != null) {
                 reconnect();
                 Messenger.onDisconnected();
@@ -112,6 +112,7 @@ public final class Relay {
                     hello.addProperty("phones", true); // reads payments for phone models too
                     hello.addProperty("wear", true); // and for headphones, stickers and the later charms
                     hello.addProperty("requests", true); // shows the seller which orders came without money
+                    hello.addProperty("plain", true); // shows posts without a photo
                     hello.addProperty("dark", true); // shows a chat whose sender goes by another name
                     send(hello);
                 }));
@@ -188,6 +189,29 @@ public final class Relay {
 
     static void onServices(boolean has) {
         services = has;
+    }
+
+    private static boolean plain, gifts, loops;
+
+    /** The relay keeps posts without a photo. */
+    public static boolean plain() {
+        return status == Status.ONLINE && plain;
+    }
+
+    /** The relay takes an item bought for another player. */
+    public static boolean gifts() {
+        return status == Status.ONLINE && gifts;
+    }
+
+    /** The relay keeps loops (short videos). */
+    public static boolean loops() {
+        return status == Status.ONLINE && loops;
+    }
+
+    static void onExtras(boolean hasPlain, boolean hasGifts, boolean hasLoops) {
+        plain = hasPlain;
+        gifts = hasGifts;
+        loops = hasLoops;
     }
 
     private static boolean table;

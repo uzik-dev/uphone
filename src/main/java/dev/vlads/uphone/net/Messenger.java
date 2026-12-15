@@ -181,6 +181,18 @@ public final class Messenger {
         for (JsonElement e : arr) HIDDEN.add(key(e.getAsString()));
     }
 
+    /** Only the music from their speaker is switched off; they are not told, and all else comes as before. */
+    public static boolean hushed(String nick) {
+        return dev.vlads.uphone.PhoneConfig.get().hushed.contains(key(nick));
+    }
+
+    public static void hush(String nick, boolean on) {
+        var cfg = dev.vlads.uphone.PhoneConfig.get();
+        if (on) cfg.hushed.add(key(nick));
+        else cfg.hushed.remove(key(nick));
+        cfg.save();
+    }
+
     public static void mute(String nickOrChat, boolean on) {
         var cfg = dev.vlads.uphone.PhoneConfig.get();
         if (on) cfg.muted.add(key(nickOrChat));
@@ -212,8 +224,9 @@ public final class Messenger {
         int look = on ? 1 + make * 10 + color + (selfie ? 100 : 0) + (ear ? 200 : 0) : 0;
         String pair = dev.vlads.uphone.PhoneConfig.get().pairNick;
         int spot = worn.spot().ordinal();
-        int cracked = dev.vlads.uphone.ui.Cracks.level();
-        String said = look + " " + style + " " + buds + " " + worn.stickers() + " " + spot + " " + pair + " " + (on && shut) + " " + cracked;
+        int cracked = dev.vlads.uphone.ui.Cracks.shared();
+        boolean free = !Shop.sellsHere();
+        String said = free + " " + look + " " + style + " " + buds + " " + worn.stickers() + " " + spot + " " + pair + " " + (on && shut) + " " + cracked;
         // A sticker being turned changes many times a second, and the relay takes only so many frames: the latest
         // look goes a little later.
         if (said.equals(sentPhone) || System.currentTimeMillis() - sentPhoneAt < 700) return;
@@ -230,6 +243,7 @@ public final class Messenger {
         o.addProperty("pr", pair);
         o.addProperty("f", on && shut);
         o.addProperty("x", cracked);
+        o.addProperty("free", free);
         JsonArray stickers = new JsonArray();
         worn.stickers().forEach(stickers::add);
         o.add("st", stickers);
@@ -442,6 +456,7 @@ public final class Messenger {
                 Relay.onServices(m.has("services"));
                 Relay.onTable(m.has("table"));
                 Relay.onMore(m.has("more"));
+                Relay.onExtras(m.has("plain"), m.has("gifts"), m.has("loops"));
                 CHATS.clear();
                 readChats(m.getAsJsonArray("chats"));
                 readOnline(m.getAsJsonArray("online"));
@@ -557,7 +572,7 @@ public final class Messenger {
         if (!mine && !blocked(c) && !blocked(m.from)) {
             if (chatId.equals(viewing)) markReadNow(c);
             else c.unread++;
-            boolean named = c.group() && mentions(m.text, me);
+            boolean named = c.group() && mentions(dev.vlads.uphone.apps.ChatText.body(m.text), me);
             if (!muted(m.from) && (named || !muted(c))) (named ? onMention : onIncoming).accept(c);
         }
     }

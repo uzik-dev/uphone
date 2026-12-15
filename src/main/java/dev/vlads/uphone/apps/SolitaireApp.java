@@ -22,6 +22,9 @@ public final class SolitaireApp extends GameApp {
     private final int[] hidden = new int[7];
     private int from = -1, at; // the pile and the place in it of what is picked up
     private boolean won;
+    private final Glide glide = new Glide();
+    private final EndScreen party = new EndScreen();
+    private int wasteSeen;
 
     SolitaireApp() {
         super("solitaire");
@@ -41,6 +44,8 @@ public final class SolitaireApp extends GameApp {
         piles.get(STOCK).addAll(deck);
         from = -1;
         won = false;
+        glide.clear(); // the cards fly out of the stock again
+        wasteSeen = 0;
     }
 
     private static int suit(int card) {
@@ -84,39 +89,56 @@ public final class SolitaireApp extends GameApp {
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
         Draw.rect(g, 0, 0, Phone.W, Phone.H, 0xFF14603A);
+        CardArt.felt(g, 0xFF14603A, TOP - 8, Phone.H - TOP - 44);
         Draw.text(g, title(), 10, Phone.STATUS + 8, 0xFFFFFFFF);
         Draw.right(g, tr("uphone.solitaire.won", best()), Phone.W - 10, Phone.STATUS + 8, 0xFFB7E4C7);
         float w = cardW(), h = cardH();
+        // Every card goes to its place at its own pace: the deal flies out of the stock and turns over, a card that
+        // is moved glides, a card that comes up from below turns.
+        glide.begin();
 
         slot(g, colX(0), TOP);
         if (!piles.get(STOCK).isEmpty()) CardArt.playingBack(g, colX(0), TOP, w, h);
         else Draw.centered(g, "↻", colX(0) + w / 2, TOP + h / 2 - 4, 0xFFFFFFFF);
         slot(g, colX(1), TOP);
-        if (!piles.get(WASTE).isEmpty()) card(g, piles.get(WASTE).getLast(), colX(1), TOP, from == WASTE);
+        List<Integer> waste = piles.get(WASTE);
+        if (!waste.isEmpty()) {
+            boolean turned = waste.size() > wasteSeen; // a card has just come out of the stock
+            glideCard(g, waste.getLast(), colX(1), TOP, true, turned ? colX(0) : Float.NaN, TOP, from == WASTE);
+        }
+        wasteSeen = waste.size();
         for (int i = 0; i < 4; i++) {
             float x = colX(3 + i);
             slot(g, x, TOP);
             List<Integer> home = piles.get(HOME + i);
             if (home.isEmpty()) CardArt.shape(g, i, x + w / 2, TOP + h / 2, w * 0.5f, 0x55FFFFFF);
-            else card(g, home.getLast(), x, TOP, from == HOME + i);
+            else glideCard(g, home.getLast(), x, TOP, true, Float.NaN, TOP, from == HOME + i);
         }
         for (int col = 0; col < 7; col++) {
             List<Integer> pile = piles.get(COLUMN + col);
             if (pile.isEmpty()) slot(g, colX(col), TABLE);
             float y = TABLE;
             for (int i = 0; i < pile.size(); i++) {
-                if (i < hidden[col]) CardArt.playingBack(g, colX(col), y, w, h);
-                else card(g, pile.get(i), colX(col), y, from == COLUMN + col && i >= at);
+                glideCard(g, pile.get(i), colX(col), y, i >= hidden[col], colX(0), TOP, from == COLUMN + col && i >= at);
                 y += step(col, i);
             }
         }
+        glide.end();
         float bx = Phone.W / 2f - 50;
         Draw.roundRect(g, bx, Phone.H - 48, 100, 22, 11, 0x66000000);
         Draw.centered(g, tr("uphone.solitaire.again"), Phone.W / 2f, Phone.H - 41, 0xFFFFFFFF);
         if (won) {
+            EndScreen.confetti(g, party.age(), 56);
             Draw.roundRect(g, 20, 200, Phone.W - 40, 40, 12, 0xEE000000);
             Draw.centered(g, tr("uphone.solitaire.done"), Phone.W / 2f, 216, 0xFFFFD60A);
         }
+    }
+
+    /** One card at (x, y) by its own pace; {@code fromX} is NaN for a card that is just there. */
+    private void glideCard(GuiGraphicsExtractor g, int card, float x, float y, boolean face, float fromX, float fromY, boolean picked) {
+        Glide.Pose p = glide.at(card, x, y, fromX, fromY, face, true);
+        Glide.draw(g, p, cardW(), cardH(), (gg, cx, cy) -> card(gg, card, cx, cy, picked),
+                (gg, cx, cy) -> CardArt.playingBack(gg, cx, cy, cardW(), cardH()));
     }
 
     private static void slot(GuiGraphicsExtractor g, float x, float y) {

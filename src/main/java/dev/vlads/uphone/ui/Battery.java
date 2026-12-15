@@ -5,35 +5,20 @@ import dev.vlads.uphone.apps.Apps;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.resources.language.I18n;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.DustParticleOptions;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.FormattedCharSequence;
-import net.minecraft.world.level.LightLayer;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.phys.AABB;
-
-import net.minecraft.world.phys.Vec3;
 
 /**
- * The phone's battery. It charges near a light: a torch, a lantern, a campfire, the brighter the faster. Much faster
- * pressed right against a block of redstone, with sparks winding up around the player. The sun does
- * not count, and neither does the phone's own torch. It runs down while the screen is on, faster in a game, with the
- * camera or in a call, and a little more while its owner runs. A flat phone shows nothing but that it is flat until it
- * has a little charge again.
+ * The phone's battery. It charges from three things the player puts down or carries (see {@link Devices}): a charger
+ * with a cable, the wireless stand it lies on, and a power bank that is itself filled only at a charger. Light and
+ * redstone no longer charge it. It runs down while the screen is on, faster in a game, with the camera or in a call, and
+ * a little more while its owner runs. A flat phone shows nothing but that it is flat, and a button to put a charger
+ * down, until it has a little charge again.
  */
 public final class Battery {
     /** Percent a tick, 20 ticks a second: full to flat in 90 minutes of screen; 60 with a game or the camera. */
     private static final float DRAIN = 100f / (90 * 60 * 20), HEAVY = 1.5f, RUNNING = DRAIN * 0.7f;
-    /** Flat to full in 2 minutes at the brightest light, about 16 at the weakest that charges. */
-    private static final float BRIGHTEST = 100f / (2 * 60 * 20);
-    private static final int WEAKEST_LIGHT = 8;
-    /** Flat to full in 40 seconds against a block of redstone. */
-    private static final float CONTACT = 100f / (40 * 20);
-    /** How near a block of redstone counts as touching it, in blocks. */
-    private static final double TOUCH = 0.1;
     /** How long the screen shows the fast charging mark: then it would only be in the way, and the icon stays green. */
     private static final long MARK_MS = 3000;
     private static final float LOW = 20, SWITCH_ON = 5;
@@ -41,12 +26,11 @@ public final class Battery {
     private static final int GREEN = 0xFF34C759, RED = 0xFFFF3B30;
 
     private static boolean out, changed;
-    /** The light the phone is charging from, 0 for none. */
-    private static int light;
-    private static int ticks, torchless;
-    /** The block of redstone the player is pressed against, or null. */
-    private static BlockPos charger;
+    private static int ticks;
+    private static boolean wasFast;
     private static long pluggedAt;
+    /** Where the button that puts a charger down was drawn on the flat phone's screen: x, y, width, height. */
+    private static final float[] PLACE = new float[4];
 
     private Battery() {
     }
@@ -68,28 +52,23 @@ public final class Battery {
         return cfg.battery && cfg.flat;
     }
 
-    /** By a light or against redstone, and not yet full. */
+    /** On a cable, on the stand or from a power bank, and not yet full. */
     public static boolean charging() {
         return PhoneConfig.get().battery && powered() && level() < 100;
     }
 
     private static boolean powered() {
-        return light > 0 || charger != null;
+        return Devices.powered();
     }
 
-    /** Charging the fast way. */
+    /** Charging on a cable or the stand. */
     private static boolean fast() {
-        return charger != null && charging();
+        return Devices.fast() && charging();
     }
 
     /** Running low, and not being charged. */
     static boolean low() {
         return PhoneConfig.get().battery && level() <= LOW && !dead();
-    }
-
-    /** Percent a tick that so much block light gives. */
-    static float chargeRate(int light) {
-        return light < WEAKEST_LIGHT ? 0 : BRIGHTEST * (light - WEAKEST_LIGHT + 1) / (16 - WEAKEST_LIGHT);
     }
 
     /**
@@ -100,8 +79,6 @@ public final class Battery {
      */
     static void tick(Minecraft mc, boolean phoneOut, boolean screen, boolean heavy) {
         if (mc.player == null || mc.level == null) {
-            light = 0;
-            charger = null;
             flush();
             return;
         }
@@ -109,28 +86,22 @@ public final class Battery {
         out = phoneOut;
         PhoneConfig cfg = PhoneConfig.get();
         if (!cfg.battery || mc.isPaused()) return;
-        // The phone's own torch stands where the player does; its light lingers a moment after it is switched off.
-        torchless = Torch.on() ? 0 : torchless + 1;
-        if (++ticks % 10 == 0) light = torchless < 20 ? 0 : lightAt(mc);
-        if (ticks % 5 == 0) {
-            BlockPos touched = touching(mc);
-            if (touched != null && charger == null && cfg.charge < 100) {
-                pluggedAt = System.currentTimeMillis();
-                Phone.alert(SoundEvents.AMETHYST_BLOCK_CHIME, 1.6f, 1);
-            }
-            charger = touched;
-        }
-        if (moved && phoneOut) pluggedAt = System.currentTimeMillis(); // taken out while plugged in: shown once more
+        ticks++;
+        boolean plugged = Devices.fast();
+        if (plugged && !wasFast && cfg.charge < 100) pluggedAt = System.currentTimeMillis();
+        wasFast = plugged;
+        if (moved && phoneOut && plugged) pluggedAt = System.currentTimeMillis(); // taken out while plugged in: shown once more
 
         float before = cfg.charge;
         float used = 0;
         if (!cfg.flat) {
             if (screen) used += heavy ? DRAIN * HEAVY : DRAIN;
+            used *= Scenery.drain(); // an overheated phone in the Nether
             if (mc.player.isSprinting()) used += RUNNING;
         }
-        cfg.charge = Math.max(0, Math.min(100, before + (charger != null ? CONTACT : chargeRate(light)) - used));
-        if (charger != null && cfg.charge < 100) sparks(mc);
-        if (charger != null && before < 100 && cfg.charge >= 100) Phone.alert(SoundEvents.NOTE_BLOCK_CHIME.value(), 2, 0.5f);
+        float gain = Devices.gain(before);
+        cfg.charge = Math.max(0, Math.min(100, before + gain - used));
+        if (plugged && before < 100 && cfg.charge >= 100) Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 0.8f, 0.5f);
         changed |= cfg.charge != before;
         boolean flat = cfg.charge <= 0 || cfg.flat && cfg.charge < SWITCH_ON;
         boolean switched = flat != cfg.flat;
@@ -140,42 +111,7 @@ public final class Battery {
         if (moved || switched || ticks % SAVE_EVERY == 0) flush();
     }
 
-    /** The block light where the player is: what torches and fires give, not the sky. */
-    private static int lightAt(Minecraft mc) {
-        int here = Math.max(mc.level.getBrightness(LightLayer.BLOCK, mc.player.blockPosition()),
-                mc.level.getBrightness(LightLayer.BLOCK, BlockPos.containing(mc.player.getEyePosition())));
-        return here >= WEAKEST_LIGHT ? here : 0;
-    }
-
-    /** A block of redstone the player's body touches, from any side or from above, or null. */
-    private static BlockPos touching(Minecraft mc) {
-        AABB body = mc.player.getBoundingBox().inflate(TOUCH);
-        for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(body.minX, body.minY, body.minZ),
-                BlockPos.containing(body.maxX, body.maxY, body.maxZ))) {
-            if (mc.level.getBlockState(pos).is(Blocks.REDSTONE_BLOCK)) return pos.immutable();
-        }
-        return null;
-    }
-
-    /** Sparks jumping off the block and winding up around the player; only this player's game shows them. */
-    private static void sparks(Minecraft mc) {
-        var random = mc.player.getRandom();
-        Vec3 feet = mc.player.position();
-        double up = 0.1 + 1.3 * (ticks % 16) / 16.0;
-        for (int i = 0; i < 2; i++) {
-            double turn = ticks * 0.45 + Math.PI * i;
-            double x = feet.x + Math.cos(turn) * 0.55, z = feet.z + Math.sin(turn) * 0.55;
-            mc.level.addParticle(DustParticleOptions.REDSTONE, x, feet.y + up, z, 0, 0, 0);
-            mc.level.addParticle(DustParticleOptions.REDSTONE, x, feet.y + up - 0.15, z, 0, 0, 0);
-        }
-        // Where the body and the block meet: the point of the block nearest to the knees.
-        double x = Math.clamp(feet.x, charger.getX(), charger.getX() + 1.0), y = Math.clamp(feet.y + 0.5, charger.getY(), charger.getY() + 1.0),
-                z = Math.clamp(feet.z, charger.getZ(), charger.getZ() + 1.0);
-        mc.level.addParticle(ParticleTypes.ELECTRIC_SPARK, x + (random.nextDouble() - 0.5) * 0.6, y + 0.05,
-                z + (random.nextDouble() - 0.5) * 0.6, 0, 0, 0);
-    }
-
-    /** Against redstone a green mark fills up. Otherwise, below a fifth the screen reddens and a mark says so. */
+    /** On the cable or the stand a green mark fills up. Otherwise, below a fifth the screen reddens and a mark says so. */
     static void lowMark(GuiGraphicsExtractor g, float x, float w, float h) {
         if (fast() && System.currentTimeMillis() - pluggedAt < MARK_MS) {
             fastMark(g, x + w / 2);
@@ -237,6 +173,17 @@ public final class Battery {
         if (full > 0) Draw.roundRect(g, x, y + 11.5f - Math.max(1.5f, full), 7, Math.max(1.5f, full), 1.5f, ink(color));
     }
 
+    /**
+     * A tap on the flat phone's screen: the button that puts a charger down, if it was drawn there.
+     *
+     * @return whether the tap was on it
+     */
+    public static boolean tapFlat(double mx, double my) {
+        if (powered() || !Draw.inside(mx, my, PLACE[0], PLACE[1], PLACE[2], PLACE[3]) || PLACE[2] <= 0) return false;
+        if (Devices.place(Devices.CHARGER, true)) Phone.sound(SoundEvents.UI_BUTTON_CLICK.value(), 1.2f, 0.25f);
+        return true;
+    }
+
     /** The whole screen of a flat phone: an empty battery and what to do about it. */
     static void drawEmpty(GuiGraphicsExtractor g, float x, float y, float w, float h) {
         Draw.rect(g, x, y, w, h, 0xFF000000);
@@ -254,8 +201,18 @@ public final class Battery {
             line += 11;
         }
         if (powered()) {
-            String state = I18n.get(charger != null ? "uphone.battery.fast_percent" : "uphone.battery.charging_percent", percent());
+            String state = I18n.get(Devices.fast() ? "uphone.battery.fast_percent" : "uphone.battery.charging_percent", percent());
             Draw.centered(g, Draw.fit(state, room), cx, line + 6, GREEN);
+        } else {
+            // Without a way to charge there is no getting into the settings: the button puts a charger down here.
+            String label = I18n.get("uphone.battery.place_charger");
+            float bw = Math.min(room, Draw.font().width(label) + 28), by = line + 8;
+            PLACE[0] = cx - bw / 2;
+            PLACE[1] = by;
+            PLACE[2] = bw;
+            PLACE[3] = 22;
+            Draw.roundRect(g, PLACE[0], by, bw, 22, 11, 0xFF34C759);
+            Draw.centered(g, label, cx, by + 7, Draw.shrink(label, 1, bw - 8), 0xFF000000);
         }
     }
 }

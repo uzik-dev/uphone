@@ -385,6 +385,36 @@ def debts(d):
     line(d, [(38, 75), (26, 75), (26, 63)], 4.5, WHITE)
 
 
+def mods(d):
+    # A block with an arrow going down into it: things are fetched into the game.
+    line(d, [(50, 20), (50, 52)], 6, WHITE)
+    line(d, [(36, 40), (50, 54), (64, 40)], 6, WHITE)
+    d.polygon([(p(22), p(60)), (p(78), p(60)), (p(78), p(82)), (p(22), p(82))], fill=WHITE)
+    line(d, [(22, 60), (78, 60)], 3, WHITE)
+
+
+def sudoku(d):
+    # A grid of nine with a heavier line between thirds and a few digits.
+    for i in range(4):
+        w = 3 if i in (0, 3) else 1.5
+        line(d, [(20 + i * 20, 20), (20 + i * 20, 80)], w, WHITE)
+        line(d, [(20, 20 + i * 20), (80, 20 + i * 20)], w, WHITE)
+    for x, y in ((30, 30), (70, 50), (50, 70)):
+        dot(d, x, y, 4, WHITE)
+
+
+def nonogram(d):
+    # A grid with a few cells filled in and numbers' ticks along two edges.
+    for i in range(5):
+        line(d, [(30 + i * 12, 30), (30 + i * 12, 78)], 1.5, WHITE)
+        line(d, [(30, 30 + i * 12), (78, 30 + i * 12)], 1.5, WHITE)
+    for cx, cy in ((36, 36), (48, 36), (60, 48), (48, 60), (72, 72)):
+        d.rectangle((p(cx - 5), p(cy - 5), p(cx + 5), p(cy + 5)), fill=WHITE)
+    for i in range(4):
+        dot(d, 36 + i * 12, 22, 2, WHITE)
+        dot(d, 22, 36 + i * 12, 2, WHITE)
+
+
 def radio(d):
     # A mast that sends out waves.
     line(d, [(50, 46), (37, 80)], 5, WHITE)
@@ -467,6 +497,16 @@ def taxi(d):
         dot(d, x, 68, 4, WHITE)
 
 
+def courier(d):
+    """A parcel with a ribbon and a label, and an arrow over it: something carried to a friend."""
+    box(d, 22, 40, 78, 78, WHITE, 5)
+    box(d, 22, 40, 78, 52, "#e8d3b0", 5)
+    box(d, 45, 40, 55, 78, "#b8864b")
+    box(d, 60, 62, 72, 70, "#f4b183", 1.5)
+    line(d, [(26, 28), (62, 28)], 5, WHITE)
+    poly(d, [(60, 17), (77, 28), (60, 39)], WHITE)
+
+
 def dark(d):
     """A domino mask: the darknet's."""
     d.rounded_rectangle((N * .19, N * .36, N * .81, N * .66), N * .15, fill=WHITE)
@@ -547,10 +587,10 @@ ART = {
     "feed": ("#d93f7a", feed),
     "market": ("#e8710a", market), "durak": ("#188038", durak), "uno": ("#4527a0", uno),
     "tamagotchi": ("#ec407a", tamagotchi), "remind": ("#f9ab00", remind), "sos": ("#c5221f", sos),
-    "storage": ("#8d6e63", storage), "debts": ("#188038", debts), "radio": ("#5e35b1", radio), "health": (WHITE, health),
+    "storage": ("#8d6e63", storage), "debts": ("#188038", debts), "radio": ("#5e35b1", radio), "mods": ("#188038", mods), "sudoku": ("#1a73e8", sudoku), "nonogram": ("#e8710a", nonogram), "health": (WHITE, health),
     "ender": ("#37474f", ender), "rename": ("#546e7a", rename),
     "villagers": ("#e6f4ea", villagers), "portal": ("#4527a0", portal), "elytra": ("#4fa3f7", elytra),
-    "potions": ("#ece6f6", potions), "taxi": (YELLOW, taxi), "wheel": ("#f1f3f4", wheel), "match": ("#ff4f7b", match),
+    "courier": ("#a1662f", courier), "potions": ("#ece6f6", potions), "taxi": (YELLOW, taxi), "wheel": ("#f1f3f4", wheel), "match": ("#ff4f7b", match),
     "dark": ("#301854", dark), "runner": ("#2b2018", runner),
     "list": (WHITE, todo), "dice": ("#7b1fa2", dice), "seabattle": ("#0b57a4", seabattle), "sling": ("#b3e5fc", sling),
 }

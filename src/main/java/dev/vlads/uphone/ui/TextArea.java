@@ -248,6 +248,7 @@ public final class TextArea implements Selectable {
     public boolean chr(CharacterEvent event) {
         if (!focused || !event.isAllowedChatCharacter()) return false;
         insert(event.codepointAsString());
+        dev.vlads.uphone.audio.KeySounds.typed(event.codepoint());
         return true;
     }
 
@@ -259,10 +260,12 @@ public final class TextArea implements Selectable {
         boolean moved = false;
         if (key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) {
             insert("\n");
+            dev.vlads.uphone.audio.KeySounds.entered();
         } else if (key == InputConstants.KEY_BACKSPACE) {
             if (!cut() && caret > 0) {
                 anchor = ctrl ? wordStart() : value.offsetByCodePoints(caret, -1);
                 cut();
+                dev.vlads.uphone.audio.KeySounds.deleted();
             }
         } else if (key == InputConstants.KEY_DELETE) {
             if (!cut() && caret < value.length()) {

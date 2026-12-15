@@ -58,7 +58,7 @@ public final class BreakWarning {
         }
         if (names.isEmpty()) return;
         Banner.urgent(Apps.SETTINGS, I18n.get("uphone.break.title"), String.join(", ", names));
-        Phone.sound(SoundEvents.NOTE_BLOCK_BIT.value(), 1.6f, 0.8f * cfg.ringVolume / 100f);
+        Phone.sound(SoundEvents.NOTE_BLOCK_BIT.value(), 1.19f, 0.8f * cfg.ringVolume / 100f);
     }
 
     /** A tenth of its durability or five uses left, whichever is more. */

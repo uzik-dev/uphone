@@ -7,6 +7,7 @@ import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
 import dev.vlads.uphone.ui.Selfie;
 import dev.vlads.uphone.video.Avi;
+import dev.vlads.uphone.video.Clip;
 import dev.vlads.uphone.video.Frames;
 import dev.vlads.uphone.video.LiveTexture;
 import dev.vlads.uphone.video.Soundtrack;
@@ -19,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Locale;
+import java.util.function.Consumer;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -71,10 +73,48 @@ public class CameraApp extends App {
     private boolean saving, videoMode, photoWanted;
     private Recording recording;
     private long flashAt;
+    /** Set while the camera films a loop: given the video's poster file once saved; the video lies beside it, at most {@link Clip#SECONDS} seconds long. */
+    private Consumer<Path> loopDone;
+    private boolean loopSaved, savedVideo, savedLapse;
+    private int savedShape;
 
     public CameraApp() {
         super("camera");
         instance = this;
+    }
+
+    /**
+     * The next time the camera opens it films a loop for the Loops app: video mode, a tall picture, ten seconds at
+     * the most; the saved video's poster file goes to {@code done}. Whatever is not used is forgotten when the camera closes.
+     */
+    public void forLoop(Consumer<Path> done) {
+        if (!loopSaved) { // the player's own settings come back when the loop is done
+            loopSaved = true;
+            savedShape = shape;
+            savedVideo = videoMode;
+            savedLapse = lapseMode;
+        }
+        loopDone = done;
+        shape = 1;
+    }
+
+    /** The loop session is over: the camera is as the player left it. */
+    private void endLoop() {
+        loopDone = null;
+        if (!loopSaved) return;
+        loopSaved = false;
+        shape = savedShape;
+        videoMode = savedVideo;
+        lapseMode = savedLapse;
+    }
+
+    @Override
+    public void open(Phone phone) {
+        super.open(phone);
+        if (loopDone != null) {
+            videoMode = true;
+            lapseMode = false;
+        }
     }
 
     /** Width over height of the picture; on the open Duo the shapes lie on their side, like its screen. */
@@ -165,6 +205,7 @@ public class CameraApp extends App {
     @Override
     public void hidden() {
         stop();
+        endLoop(); // a recording that was stopped has taken its target already
         photoWanted = false;
         countUntil = 0;
         burstLeft = 0;
@@ -214,8 +255,8 @@ public class CameraApp extends App {
         }
         Minecraft.getInstance().execute(() -> {
             flashAt = System.currentTimeMillis();
-            Phone.sound(SoundEvents.UI_BUTTON_CLICK.value(), 2f, 0.5f);
-            Phone.sound(SoundEvents.VAULT_CLOSE_SHUTTER, 1.8f, 0.6f);
+            Phone.sound(SoundEvents.UI_BUTTON_CLICK.value(), 1.4f, 0.5f);
+            Phone.sound(SoundEvents.VAULT_CLOSE_SHUTTER, 1.3f, 0.6f);
             Gallery.save(cut, p -> {
                 saving = false;
                 if (p != null) last = p;
@@ -372,8 +413,10 @@ public class CameraApp extends App {
         if (recording != null) {
             long s = (System.nanoTime() - recording.start) / 1_000_000_000L;
             String time = String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60);
-            Draw.roundRect(g, mid - 28, TOP_Y, 56, 14, 7, 0xCC000000);
-            if (System.currentTimeMillis() % 1000 < 600) Draw.circle(g, mid - 18, TOP_Y + 7, 3.5f, 0xFFFF3B30);
+            if (loopDone != null) time += " / 0:" + Clip.SECONDS;
+            float pillW = loopDone != null ? 84 : 56;
+            Draw.roundRect(g, mid - pillW / 2, TOP_Y, pillW, 14, 7, 0xCC000000);
+            if (System.currentTimeMillis() % 1000 < 600) Draw.circle(g, mid - pillW / 2 + 10, TOP_Y + 7, 3.5f, 0xFFFF3B30);
             Draw.centered(g, time, mid + 5, TOP_Y + 3, 0xFFFFFFFF);
             if (!phone.touching()) {
                 String hint = tr("uphone.camera.stop_hint", UPhone.openKey.getTranslatedKeyMessage().getString());
@@ -386,6 +429,12 @@ public class CameraApp extends App {
             Draw.centered(g, SHAPE_NAMES[shape], shapeX() + 28, TOP_Y + 3, 0xFFFFFFFF);
             Draw.roundRect(g, filterX(), filterY(), 56, 14, 7, filter == 0 ? 0x99000000 : 0xFFFFD60A);
             Draw.centered(g, tr("uphone.camera.filter." + filter), filterX() + 28, filterY() + 3, filter == 0 ? 0xFFFFFFFF : 0xFF000000);
+            if (loopDone != null) {
+                String note = Draw.fit(tr("uphone.camera.loop_hint", Clip.SECONDS), w - 20);
+                float nw = Draw.font().width(note) + 14;
+                Draw.roundRect(g, mid - nw / 2, TOP_Y + 18, nw, 14, 7, 0xFFFFD60A);
+                Draw.centered(g, note, mid, TOP_Y + 21, 0xFF000000);
+            }
         }
 
         if (videoMode) microphone(g);
@@ -512,7 +561,7 @@ public class CameraApp extends App {
                 return true;
             }
         }
-        if (recording == null && Draw.inside(mx, my, shapeX(), TOP_Y, 56, 14)) {
+        if (recording == null && loopDone == null && Draw.inside(mx, my, shapeX(), TOP_Y, 56, 14)) {
             shape = (shape + 1) % SHAPES.length;
             phone.click();
             return true;
@@ -539,7 +588,7 @@ public class CameraApp extends App {
             return true;
         }
         boolean broad = Ui.broad();
-        if (recording == null && (broad ? Draw.inside(mx, my, shutterX() - 32, RAIL_MODE_Y, 64, 66)
+        if (recording == null && loopDone == null && (broad ? Draw.inside(mx, my, shutterX() - 32, RAIL_MODE_Y, 64, 66)
                 : Draw.inside(mx, my, 44, MODE_Y - 14, 112, 28))) {
             int mode = Math.max(0, Math.min(2, broad ? (int) ((my - RAIL_MODE_Y - 2) / 21) : (int) ((mx - 46) / 36)));
             videoMode = mode == 0;
@@ -561,17 +610,19 @@ public class CameraApp extends App {
         if (recording != null || saving) return;
         recording = new Recording();
         phone.touch(false); // the cursor goes away, so the player can look around while filming
-        Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 2f, 0.4f);
+        Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 1f, 0.4f);
     }
 
     private void stop() {
         Recording r = recording;
         if (r == null) return;
         recording = null;
+        Consumer<Path> target = loopDone;
+        endLoop();
         r.sound.stop();
         saving = true;
         flashAt = System.currentTimeMillis();
-        Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 1.2f, 0.4f);
+        Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 0.6f, 0.4f);
         Frames.WORKER.execute(() -> {
             NativeImage first = r.finish();
             Minecraft.getInstance().execute(() -> {
@@ -588,6 +639,7 @@ public class CameraApp extends App {
                 }, p -> {
                     saving = false;
                     if (p != null) last = p;
+                    if (p != null && target != null) target.accept(p.file);
                 });
             });
         });
@@ -599,7 +651,7 @@ public class CameraApp extends App {
             record();
         } else if (lapseMode) {
             if (lapse == null) lapse = new Timelapse(aspect(), crop(), EVERY[every]);
-            Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 2f, 0.4f);
+            Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 1f, 0.4f);
         } else {
             burstLeft = BURSTS[burst] - 1;
             shoot();
@@ -610,7 +662,7 @@ public class CameraApp extends App {
         Timelapse done = lapse;
         if (done == null) return;
         lapse = null;
-        Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 1.2f, 0.4f);
+        Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 0.6f, 0.4f);
         Frames.WORKER.execute(() -> {
             NativeImage first = done.finish();
             Minecraft.getInstance().execute(() -> {
@@ -654,6 +706,6 @@ public class CameraApp extends App {
         }
         if (recording == null) return;
         recording.sound.tick();
-        if ((System.nanoTime() - recording.start) / 1_000_000_000L >= MAX_SECONDS) stop();
+        if ((System.nanoTime() - recording.start) / 1_000_000_000L >= (loopDone != null ? Clip.SECONDS : MAX_SECONDS)) stop();
     }
 }

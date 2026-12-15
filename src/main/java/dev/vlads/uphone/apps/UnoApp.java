@@ -14,6 +14,9 @@ public class UnoApp extends CardApp {
     private static final float PICK_Y = 160, PICK = 56;
     private static final int BG = 0xFF181A38;
 
+    private final Glide glide = new Glide(), pile = new Glide();
+    /** The card on top of the pile as last drawn, and the hand size then: a new one flew in from the hand or from another seat. */
+    private int lastTop = -1, lastHand, topKey;
     private int[] data;
     private UnoRules.View shown;
     /** A wild card waiting for its colour; -1 for none. */
@@ -233,7 +236,19 @@ public class UnoApp extends CardApp {
         CardArt.uunoBack(g, left, PILE_Y, PILE_W, PILE_H);
         Draw.centered(g, mine && v.phase == UnoRules.TURN ? tr("uphone.uno.draw") : Integer.toString(v.pile),
                 left + PILE_W / 2, PILE_Y + PILE_H + 5, SOFT);
-        CardArt.uuno(g, v.top, right, PILE_Y, PILE_W, PILE_H, false);
+        // The new top card flies in: from my hand when I played it, from the top of the screen when another did.
+        boolean mineFlew = v.hand.length < lastHand;
+        if (v.top != lastTop) {
+            topKey++;
+            lastTop = v.top;
+        }
+        lastHand = v.hand.length;
+        pile.begin();
+        Glide.Pose top = pile.at(topKey, right, PILE_Y, Phone.W / 2f - PILE_W / 2, mineFlew ? 320 : 60, true, !mineFlew);
+        final int topCard = v.top;
+        Glide.draw(g, top, PILE_W, PILE_H, (gg, x, y) -> CardArt.uuno(gg, topCard, x, y, PILE_W, PILE_H, false),
+                (gg, x, y) -> CardArt.uunoBack(gg, x, y, PILE_W, PILE_H));
+        pile.end();
         if (v.colour >= 0) {
             String named = colourName(v.colour);
             float x = right + PILE_W / 2 - (Draw.font().width(named) + 11) / 2f;
@@ -271,11 +286,20 @@ public class UnoApp extends CardApp {
 
         float[][] at = hand(v.hand.length);
         int chosen = wild(v);
+        // Cards come from the pile and turn over on the way; the ones played slide to the pile.
+        glide.begin();
+        int[] seen = new int[256];
         for (int i = 0; i < v.hand.length; i++) {
-            float y = at[i][1] - (v.playable[i] == 1 ? 5 : 0);
-            if (v.hand[i] == chosen) Draw.roundRect(g, at[i][0] - 2.5f, y - 2.5f, CARD_W + 5, CARD_H + 5, 7, GOLD);
-            CardArt.uuno(g, v.hand[i], at[i][0], y, CARD_W, CARD_H, mine && v.playable[i] != 1);
+            int kind = v.hand[i] & 0xFF; // two of a kind are told apart by their order
+            Glide.Pose p = glide.at(1000 + kind * 8 + Math.min(7, seen[kind]++), at[i][0], at[i][1], drawPileX(), PILE_Y, true, true);
+            p.y -= v.playable[i] == 1 ? 5 : 0;
+            if (v.hand[i] == chosen && p.visible) Draw.roundRect(g, p.x - 2.5f, p.y - 2.5f, CARD_W + 5, CARD_H + 5, 7, GOLD);
+            final int shownCard = v.hand[i];
+            final boolean dim = mine && v.playable[i] != 1;
+            Glide.draw(g, p, CARD_W, CARD_H, (gg, x, y) -> CardArt.uuno(gg, shownCard, x, y, CARD_W, CARD_H, dim),
+                    (gg, x, y) -> CardArt.uunoBack(gg, x, y, CARD_W, CARD_H));
         }
+        glide.end();
 
         if (naming(v)) {
             Draw.rect(g, 0, 108, Phone.W, 222, 0xF0101020);
@@ -291,7 +315,7 @@ public class UnoApp extends CardApp {
         if (v.over()) {
             String title = v.matchOver ? v.winner == v.me ? tr("uphone.game.won") : tr("uphone.uno.match_lost")
                     : tr(v.winner == v.me ? "uphone.uno.round_won" : "uphone.uno.round_over");
-            result(g, mx, my, title, resultLines(v), tr(v.matchOver ? "uphone.game.again" : "uphone.uno.next_round"));
+            result(g, mx, my, title, resultLines(v), tr(v.matchOver ? "uphone.game.again" : "uphone.uno.next_round"), v.winner == v.me);
         }
     }
 }

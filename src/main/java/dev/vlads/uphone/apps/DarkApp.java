@@ -25,7 +25,7 @@ import java.util.function.IntConsumer;
 
 /** The darknet: Sulana, contracts, places for sale, the sniffer, a borrowed name and the anonymous chat. */
 public class DarkApp extends App {
-    private enum Page { HOME, WALLET, JOBS, JOB_NEW, LOTS, LOT_NEW, SNIFFER, MASK, ONION, DISPUTES }
+    private enum Page { HOME, WALLET, JOBS, JOB_NEW, LOTS, LOT_NEW, SNIFFER, MASK, ONION, DISPUTES, GRANT }
 
     private record Hit(float x, float y, float w, float h, Runnable run) {
     }
@@ -128,6 +128,7 @@ public class DarkApp extends App {
             case SNIFFER -> sniffer(g, mx, my, s);
             case MASK -> mask(g, mx, my);
             case DISPUTES -> disputes(g, mx, my, s);
+            case GRANT -> grant(g, mx, my);
             default -> {
             }
         }
@@ -219,6 +220,7 @@ public class DarkApp extends App {
         for (Page p : new Page[]{Page.JOBS, Page.LOTS, Page.SNIFFER, Page.MASK, Page.ONION, Page.WALLET}) {
             row(g, mx, my, new Btn(tr("uphone.dark.page." + p.name().toLowerCase(java.util.Locale.ROOT)), PURPLE, () -> go(p)));
         }
+        if (s.has("grant")) row(g, mx, my, new Btn(tr("uphone.dark.page.grant"), GREEN, () -> go(Page.GRANT)));
         if (s.has("disputes")) {
             int open = s.getAsJsonArray("disputes").size() + s.getAsJsonArray("cashouts").size();
             row(g, mx, my, new Btn(tr("uphone.dark.page.disputes") + (open > 0 ? " · " + open : ""), RED, () -> go(Page.DISPUTES)));
@@ -422,6 +424,25 @@ public class DarkApp extends App {
             if (Pocket.nick(name.value().strip())) Dark.mask(name.value().strip());
             unfocus();
         }), new Btn(tr("uphone.dark.mask_stop"), GREY, () -> Dark.mask("")));
+    }
+
+    /** The author's and the cashier's: Sulana given to a player. */
+    private void grant(GuiGraphicsExtractor g, double mx, double my) {
+        text(g, tr("uphone.dark.grant"), DIM);
+        input(g, target, "uphone.dark.target");
+        input(g, amount, "uphone.dark.grant_sum");
+        row(g, mx, my, new Btn(tr("uphone.dark.grant_go"), GREEN, () -> {
+            String who = target.value().strip();
+            if (typed() < 1 || !Pocket.nick(who)) return;
+            JsonObject o = Dark.frame("grant");
+            o.addProperty("to", who);
+            o.addProperty("sum", typed());
+            if (Dark.send(o)) {
+                target.set("");
+                amount.set("");
+            }
+            unfocus();
+        }));
     }
 
     private void disputes(GuiGraphicsExtractor g, double mx, double my, JsonObject s) {

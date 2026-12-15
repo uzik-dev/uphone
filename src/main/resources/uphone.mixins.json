@@ -17,7 +17,8 @@
     "LocalPlayerMixin",
     "ContainerScreenAccessor",
     "FireworkRocketAccessor",
-    "SoundEngineMixin"
+    "SoundEngineMixin",
+    "PlayerTabOverlayMixin"
   ],
   "injectors": {
     "defaultRequire": 1

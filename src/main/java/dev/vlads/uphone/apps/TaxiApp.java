@@ -23,7 +23,7 @@ public class TaxiApp extends App {
     private static final long ANSWER_MS = 60_000, SILENT_MS = 60_000;
     /** How near over the ground, and in height, counts as having met. */
     private static final int MET = 8, MET_UP = 4;
-    private static final float LIST_Y = Phone.STATUS + 96, ROW = 34;
+    private static final float SWITCH_Y = Phone.STATUS + 88, SWITCH_H = 28, LIST_Y = Phone.STATUS + 124, ROW = 34;
 
     private enum Stage {
         NONE, CALLING, RINGING, RIDING
@@ -41,6 +41,8 @@ public class TaxiApp extends App {
     private long heard;
     private int ticks;
     private float scroll, scrollMax;
+    /** Too many calls in a hurry make the call button rest. */
+    private final TaxiRules rules = new TaxiRules();
 
     public TaxiApp() {
         super("taxi");
@@ -54,9 +56,14 @@ public class TaxiApp extends App {
 
     // ---- the line ----
 
-    private boolean say(String word) {
+    private static JsonObject answer(String word) {
         JsonObject o = new JsonObject();
         o.addProperty("a", word);
+        return o;
+    }
+
+    private boolean say(String word) {
+        JsonObject o = answer(word);
         LocalPlayer me = Minecraft.getInstance().player;
         // Where one stands goes with a ride only: not with "no", not with "over".
         if (me != null && (word.equals("call") || word.equals("yes") || word.equals("at"))) {
@@ -75,13 +82,18 @@ public class TaxiApp extends App {
         boolean with = from.equalsIgnoreCase(friend);
         if (word.equals("call")) {
             if (stage != Stage.NONE && !with) return;
+            if (stage == Stage.NONE && (!Home.has(this) || PhoneConfig.get().taxiOff)) {
+                // Not a taxi driver, or no taxi on this phone: no notification, and the caller is told at once.
+                Peer.send(from, "taxi", answer("no"));
+                return;
+            }
             friend = from;
             stage = Stage.RINGING;
             waiting = false;
             place(o);
             if (!Messenger.muted(from)) {
                 Banner.notify(this, title(), tr("uphone.taxi.calls", PhoneConfig.nameOf(from)));
-                Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 1.4f, 0.8f);
+                Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 0.7f, 0.8f);
             }
         } else if (!with || stage == Stage.NONE) {
             return;
@@ -126,6 +138,12 @@ public class TaxiApp extends App {
         if (me == null || height == null) return 0;
         int up = height - me.getBlockY();
         return Math.abs(up) > MET_UP ? up : 0;
+    }
+
+    /** What the island shows while a ride is on: the metres to the friend, or dots while the call is not answered. Null when none. */
+    public String live() {
+        if (stage == Stage.NONE) return null;
+        return stage == Stage.RIDING && near() ? tr("uphone.island.metres", Pocket.far(x, z)) : "...";
     }
 
     @Override
@@ -173,6 +191,9 @@ public class TaxiApp extends App {
         if (me == null) return;
         if (stage == Stage.NONE) {
             Pocket.wrap(g, tr(note.isEmpty() ? "uphone.taxi.hint" : note), w / 2f, Phone.STATUS + 44, w - 32, Ui.SECONDARY, true);
+            Draw.roundRect(g, 12, SWITCH_Y, w - 24, SWITCH_H, 9, Ui.CELL);
+            Draw.text(g, Draw.fit(tr("uphone.taxi.not_driver"), w - 90), 22, SWITCH_Y + 10, Ui.LABEL);
+            Ui.toggle(g, w - 58, SWITCH_Y + 4, PhoneConfig.get().taxiOff);
             List<String> friends = Pocket.friends();
             if (friends.isEmpty() || !Relay.tables()) {
                 Pocket.wrap(g, tr(friends.isEmpty() ? "uphone.taxi.no_friends" : "uphone.settings.offline"), w / 2f, 180, w - 40,
@@ -180,6 +201,7 @@ public class TaxiApp extends App {
                 return;
             }
             float bottom = Phone.H - 14;
+            int rest = rules.left(System.currentTimeMillis());
             Draw.clip(g, 0, (int) LIST_Y, w, (int) bottom);
             for (int i = 0; i < friends.size(); i++) {
                 float y = LIST_Y + i * ROW - scroll;
@@ -189,7 +211,8 @@ public class TaxiApp extends App {
                 Avatar.player(g, nick, 18, y + 4, 22, Ui.CELL);
                 Draw.text(g, Draw.fit(PhoneConfig.nameOf(nick), w - 120), 46, y + 11, Ui.LABEL);
                 if (Messenger.online(nick)) {
-                    Pocket.button(g, mx, my, w - 68, y + 5, 50, 20, tr("uphone.taxi.call"), Ui.BLUE, 0xFFFFFFFF);
+                    if (rest > 0) Pocket.button(g, -1, -1, w - 68, y + 5, 50, 20, tr("uphone.taxi.rest", rest), Ui.SECONDARY, 0xFFFFFFFF);
+                    else Pocket.button(g, mx, my, w - 68, y + 5, 50, 20, tr("uphone.taxi.call"), Ui.BLUE, 0xFFFFFFFF);
                 } else {
                     Draw.right(g, tr("uphone.taxi.offline"), w - 20, y + 11, Ui.SECONDARY);
                 }
@@ -239,10 +262,18 @@ public class TaxiApp extends App {
     private boolean touch(double mx, double my) {
         int w = Phone.W;
         if (stage == Stage.NONE) {
+            if (my >= SWITCH_Y && my < SWITCH_Y + SWITCH_H) {
+                PhoneConfig cfg = PhoneConfig.get();
+                cfg.taxiOff = !cfg.taxiOff;
+                cfg.save();
+                phone.click();
+                return true;
+            }
             if (my < LIST_Y || my >= Phone.H - 14 || !Relay.tables()) return false;
             List<String> friends = Pocket.friends();
             int i = (int) ((my - LIST_Y + scroll) / ROW);
             if (i < 0 || i >= friends.size() || mx < w - 68 || !Messenger.online(friends.get(i))) return false;
+            if (!rules.call(System.currentTimeMillis())) return false;
             friend = friends.get(i);
             if (!say("call")) return false;
             stage = Stage.CALLING;

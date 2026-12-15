@@ -78,6 +78,8 @@ public class FeedApp extends App {
     private Gallery.Photo chosen;
     private final TextField caption = new TextField(MAX_CAPTION);
     private boolean posting;
+    /** A post of words only, written without choosing a photo. */
+    private boolean textOnly;
     private long postingAt;
     /** Likes sent and not answered yet. */
     private int liking;
@@ -161,6 +163,7 @@ public class FeedApp extends App {
         if (!nonce.equals(m.get("nonce").getAsString())) return;
         posting = false;
         chosen = null;
+        textOnly = false;
         caption.set("");
         scroll = 0;
         if (page == Page.COMPOSE) {
@@ -298,6 +301,7 @@ public class FeedApp extends App {
     }
 
     private static float photoH(Post p, float w) {
+        if (p.photo.isEmpty()) return 0; // words only
         float h = p.w > 0 && p.h > 0 ? w * p.h / p.w : w * 0.75f;
         return Math.max(w * 0.5f, Math.min(h, Math.min(w * 1.25f, 220)));
     }
@@ -369,9 +373,12 @@ public class FeedApp extends App {
         }
 
         float py = y + HEAD;
-        Draw.rect(g, x, py, w, ph, Ui.TINT);
-        ChatPictures.Picture picture = ChatPictures.get(p.photo);
-        if (picture.tex == null) {
+        boolean bare = p.photo.isEmpty();
+        if (!bare) Draw.rect(g, x, py, w, ph, Ui.TINT);
+        ChatPictures.Picture picture = bare ? null : ChatPictures.get(p.photo);
+        if (bare) {
+            // no picture: the words stand under the name
+        } else if (picture.tex == null) {
             Draw.centered(g, picture.broken ? "✕" : "…", x + w / 2, py + ph / 2 - 4, Ui.SECONDARY);
         } else {
             // cover the box, cutting what sticks out
@@ -382,7 +389,7 @@ public class FeedApp extends App {
             g.disableScissor();
         }
         if (p.video > 0) play(g, x + w / 2, py + ph / 2, 15);
-        hits.add(new Hit(x, py, w, ph, p, Tap.PHOTO));
+        if (!bare) hits.add(new Hit(x, py, w, ph, p, Tap.PHOTO));
 
         float fy = py + ph;
         heart(g, x + 14, fy + 9, p.liked ? RED : 0xFFC7C7CC);
@@ -458,6 +465,7 @@ public class FeedApp extends App {
 
     private void renderPick(GuiGraphicsExtractor g) {
         Draw.text(g, tr("uphone.feed.cancel"), 12, Phone.STATUS + 8, Ui.BLUE);
+        if (!forStory && Relay.plain()) Draw.right(g, tr("uphone.feed.text_only"), Phone.W - 12, Phone.STATUS + 8, Ui.BLUE);
         String title = forStory ? tr("uphone.story.pick", Stories.friends()) : tr("uphone.feed.pick");
         Draw.centered(g, Draw.fit(title, Phone.W - 12), Phone.W / 2f, Phone.STATUS + 22, Ui.LABEL);
         List<Gallery.Photo> list = pickable();
@@ -499,6 +507,7 @@ public class FeedApp extends App {
         Draw.text(g, "<", 12, Phone.STATUS + 8, Ui.BLUE);
         Draw.centered(g, tr("uphone.feed.new"), w / 2f, Phone.STATUS + 8, Ui.LABEL);
         Draw.roundRect(g, 12, PREVIEW_Y, w - 24, PREVIEW_H, 10, Ui.TINT);
+        if (chosen == null && textOnly) Draw.centered(g, Draw.fit(tr("uphone.feed.text_only"), w - 40), w / 2f, PREVIEW_Y + PREVIEW_H / 2 - 4, Ui.SECONDARY);
         if (chosen != null) {
             Gallery.want(chosen);
             if (chosen.tex == null) {
@@ -516,7 +525,7 @@ public class FeedApp extends App {
         Draw.roundRect(g, 12, FIELD_Y, w - 24, 26, 13, 0xFFFFFFFF);
         caption.render(g, 22, FIELD_Y + 9, w - 44, Ui.LABEL, 0xFFB0B0B5);
         Draw.right(g, caption.value().length() + "/" + MAX_CAPTION, w - 16, FIELD_Y + 31, Ui.SECONDARY);
-        boolean ready = !posting && chosen != null && Relay.feed();
+        boolean ready = !posting && (chosen != null || textOnly && !caption.value().isBlank()) && Relay.feed();
         Draw.roundRect(g, 12, POST_Y, w - 24, 26, 13, ready ? Ui.BLUE : 0xFFC7C7CC);
         Draw.centered(g, tr(posting ? "uphone.feed.posting" : "uphone.feed.post"), w / 2f, POST_Y + 9, 0xFFFFFFFF);
         if (chosen == null || !chosen.video) return;
@@ -722,6 +731,13 @@ public class FeedApp extends App {
 
     private void clickPick(double mx, double my) {
         if (my < PICK_Y) {
+            if (!forStory && Relay.plain() && mx > Phone.W - 90 && my < Phone.STATUS + 20) {
+                chosen = null;
+                textOnly = true;
+                page = Page.COMPOSE;
+                phone.click();
+                return;
+            }
             if (mx < 70 || my < Phone.STATUS + 20) back();
             phone.click();
             return;
@@ -738,6 +754,7 @@ public class FeedApp extends App {
             return;
         }
         chosen = list.get(i);
+        textOnly = false;
         page = Page.COMPOSE;
         phone.click();
     }
@@ -767,12 +784,19 @@ public class FeedApp extends App {
 
     /** Shrinks the photo to a size the relay takes and posts it with the caption. */
     private void post() {
-        if (chosen == null || posting || !Relay.feed()) return;
+        if (posting || !Relay.feed() || chosen == null && !(textOnly && !caption.value().isBlank())) return;
         posting = true;
         postingAt = System.currentTimeMillis();
         String sent = nonce = UUID.randomUUID().toString();
-        Path file = chosen.file;
         String text = caption.value().strip();
+        if (chosen == null) { // words only
+            JsonObject o = Relay.json("feed_post");
+            o.addProperty("text", text);
+            o.addProperty("nonce", sent);
+            if (!Relay.send(o)) posting = false;
+            return;
+        }
+        Path file = chosen.file;
         if (chosen.video) {
             postVideo(Gallery.aviOf(file), text, sent);
             return;

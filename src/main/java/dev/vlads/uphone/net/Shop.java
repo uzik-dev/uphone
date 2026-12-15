@@ -103,6 +103,7 @@ public final class Shop {
         for (int i = 3; i <= 14; i++) BUILT_IN.put("h" + i, 150);
         for (int i : new int[]{15, 16, 17, 20, 21}) BUILT_IN.put("h" + i, 200); // New Year ones, halves of a heart
         for (int i : new int[]{18, 19}) BUILT_IN.put("h" + i, 300); // the rare ones
+        for (int i = 23; i <= 26; i++) BUILT_IN.put("h" + i, 200); // star, sun and moon halves (h22 is the picture charm)
         BUILT_IN.put("e2", 250); // headphones: e1, the wired pair, is free
         BUILT_IN.put("e6", 150);
         BUILT_IN.put("e3", 500);
@@ -119,6 +120,10 @@ public final class Shop {
     public static void init() {
         Messenger.HANDLERS.put("owned", Shop::owned);
         Messenger.HANDLERS.put("shop", Shop::readShop);
+        Messenger.HANDLERS.put("gift", m -> Banner.notify(Apps.SETTINGS, I18n.get("uphone.shop.title"),
+                I18n.get("uphone.shop.gift_got", m.get("from").getAsString())));
+        Messenger.HANDLERS.put("gift_sent", m -> Banner.notify(Apps.SETTINGS, I18n.get("uphone.shop.title"),
+                I18n.get("uphone.shop.gift_sent", m.get("to").getAsString())));
         Cashier.init();
         Messenger.HANDLERS.put("shop_error", m -> Banner.notify(Apps.SETTINGS,
                 I18n.get(seller() ? "uphone.admin.title" : "uphone.shop.title"),
@@ -152,6 +157,14 @@ public final class Shop {
 
     public static boolean onOreServer() {
         return on(ORE_SERVER);
+    }
+
+    /**
+     * Things are sold only on the two servers of the shop (NeftGames, where money is sent, and SPMini, where it is ore);
+     * everywhere else, and out of any server, every case, charm, sticker and pair of buds is free to wear.
+     */
+    public static boolean sellsHere() {
+        return onShopServer() || onOreServer();
     }
 
     private static boolean on(String domain) {
@@ -194,6 +207,7 @@ public final class Shop {
         if (item.equals(CUSTOM_STICKER)) return !Personal.STICKER.approved() || !seller() && !PhoneConfig.get().owned.contains(item);
         for (PhoneStyle.Case c : PhoneStyle.Case.values()) if (c.ownerOnly() && item.equals("c" + c.ordinal())) return !seller();
         if (price(item) <= 0) return false;
+        if (!sellsHere() && !number(item)) return false;
         // A number is one player's: even the seller has only their own.
         if (number(item)) return !item.substring(1).equals(Numbers.mine());
         return !seller() && !PhoneConfig.get().owned.contains(item);
@@ -263,7 +277,7 @@ public final class Shop {
 
     /** On another server, where no money can reach the seller, things are only asked for. */
     public static boolean requests() {
-        return Cashier.byOre() || takesRequests && !onShopServer();
+        return Cashier.byOre();
     }
 
     /** The player pressed "order" on another server. */
@@ -287,8 +301,27 @@ public final class Shop {
         return "pay " + (l == null ? SELLER : l.nick()) + " " + price(item) + " uphone " + item;
     }
 
+    /** What can be bought as a gift for another player: priced things of the shop, in the order of their names. */
+    public static List<String> giftable() {
+        List<String> out = new ArrayList<>();
+        for (var e : PRICES.entrySet()) {
+            String item = e.getKey();
+            if (e.getValue() > 0 && item.matches("[chpes][0-9]{1,2}") && !item.equals(PERSONAL) && !item.equals(CUSTOM_CHARM)
+                    && !item.equals(CUSTOM_STICKER) && sold(item) && !GONE.contains(item)) out.add(item);
+        }
+        out.sort(java.util.Comparator.comparing((String s) -> s.charAt(0)).thenComparingInt(s -> Integer.parseInt(s.substring(1))));
+        return out;
+    }
+
     /** The player pressed "pay": the order is noted and the money sent in their name. */
     public static boolean pay(String item) {
+        return pay(item, "");
+    }
+
+    /** The same for a gift: the relay gives the item to {@code gift} once the money is seen ("" is for oneself). */
+    public static boolean pay(String item, String gift) {
+        if (!gift.isEmpty() && (!Relay.gifts() || number(item) || item.equals(PERSONAL) || item.equals(CUSTOM_CHARM)
+                || item.equals(CUSTOM_STICKER) || gift.equalsIgnoreCase(nick()))) return false;
         var net = Minecraft.getInstance().getConnection();
         if (net == null || !onShopServer() || !locked(item) || !sold(item) || price(item) <= 0 || GONE.contains(item)
                 || Relay.status() != Relay.Status.ONLINE) return false;
@@ -302,6 +335,7 @@ public final class Shop {
         JsonObject o = Relay.json("buy");
         o.addProperty("item", item);
         if (l != null) o.addProperty("to", l.nick()); // the relay holds it only if they still own it
+        if (!gift.isEmpty()) o.addProperty("gift", gift);
         if (!Relay.send(o)) return false;
         SENT.put(item, System.currentTimeMillis());
         if (number(item)) { // there is one of it: no money until the relay says it is still there

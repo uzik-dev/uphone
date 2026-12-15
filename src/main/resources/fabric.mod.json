@@ -3,7 +3,7 @@
   "id": "uphone",
   "version": "${version}",
   "name": "UPhone",
-  "description": "A smartphone in your hand: take it out with a key, walk and run while you use it. Messages, camera, notes, clock and more. Client-side only.",
+  "description": "A smartphone in your hand: take it out with a key, walk and run while you use it. Messages, camera, notes, clock and more. Client-side only. Take the mod only from the author's GitHub: github.com/uzik-dev/uphone/releases.",
   "authors": [
     "UZIK"
   ],

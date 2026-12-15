@@ -110,6 +110,11 @@ public final class Frames {
         return toNative(read(data, 8192, 8192), maxSide);
     }
 
+    /** A small picture of any kind (an icon from a trusted host): checked to be no larger than 512 by 512 before it is read. */
+    public static NativeImage decodeIcon(byte[] data, int maxSide) throws IOException {
+        return toNative(read(data, 512, 512), maxSide);
+    }
+
     /** A picture from another player: only JPEG, and small enough that a made-up one cannot fill the memory. */
     public static NativeImage decodeRemote(byte[] data, int maxSide) throws IOException {
         return toNative(readRemote(data, 2048, 2048), maxSide);

@@ -19,6 +19,8 @@ import java.util.List;
  */
 public final class Clip {
     public static final int PARTS = 4, PART = 250_000, FPS = 8, SECONDS = 10;
+    /** The parts of a loop are as large as the relay takes (330 000 bytes), so that ten seconds fit in four. */
+    public static final int LOOP_PART = 320_000;
     private static final int MAGIC = 0x55505631, SOUND = 0x534E4431;
 
     public final int fps;
@@ -43,6 +45,11 @@ public final class Clip {
 
     /** {@code quality} and {@code size} from 0 to 2: what is asked for is tried first, then less until it fits. */
     public static Packed pack(Path avi, int quality, int size) throws IOException {
+        return pack(avi, quality, size, PART);
+    }
+
+    /** The same, in parts of at most {@code part} bytes; {@link #PARTS} of them are the most there can be. */
+    public static Packed pack(Path avi, int quality, int size, int part) throws IOException {
         int widest = new int[]{160, 320, 480}[Math.max(0, Math.min(2, size))];
         float finest = 0.4f + 0.2f * Math.max(0, Math.min(2, quality));
         try (Avi.Reader video = new Avi.Reader(avi)) {
@@ -52,10 +59,10 @@ public final class Clip {
             short[] pcm = video.sound();
             byte[] sound = pcm == null ? null
                     : Adpcm.encode(pcm, (int) Math.min(pcm.length, (long) count * Mic.RATE / fps), new int[1]);
-            int room = PARTS * PART - (sound == null ? 0 : sound.length + 8);
+            int room = PARTS * part - (sound == null ? 0 : sound.length + 8);
             for (int side = widest; side >= 160; side -= 80) {
                 for (float q = finest; q > 0.25f; q -= 0.15f) {
-                    ByteArrayOutputStream bytes = new ByteArrayOutputStream(PART);
+                    ByteArrayOutputStream bytes = new ByteArrayOutputStream(part);
                     DataOutputStream out = new DataOutputStream(bytes);
                     out.writeInt(MAGIC);
                     out.writeByte(fps);
@@ -81,17 +88,17 @@ public final class Clip {
                         out.writeInt(sound.length);
                         out.write(sound);
                     }
-                    return new Packed(split(bytes.toByteArray()), poster, width, height);
+                    return new Packed(split(bytes.toByteArray(), part), poster, width, height);
                 }
             }
             throw new IOException("the video does not shrink enough");
         }
     }
 
-    private static byte[][] split(byte[] whole) {
-        byte[][] parts = new byte[(whole.length + PART - 1) / PART][];
+    private static byte[][] split(byte[] whole, int part) {
+        byte[][] parts = new byte[(whole.length + part - 1) / part][];
         for (int i = 0; i < parts.length; i++) {
-            parts[i] = java.util.Arrays.copyOfRange(whole, i * PART, Math.min(whole.length, (i + 1) * PART));
+            parts[i] = java.util.Arrays.copyOfRange(whole, i * part, Math.min(whole.length, (i + 1) * part));
         }
         return parts;
     }

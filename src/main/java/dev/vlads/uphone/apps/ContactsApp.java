@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
  */
 public class ContactsApp extends App {
     private static final int H = Phone.H;
-    private static final float LIST_Y = 124, ROW = 34, ADD_Y = 150, DELETE_Y = 322;
+    private static final float LIST_Y = 124, ROW = 34, ADD_Y = 150, DELETE_Y = 354;
     private static final int LIST_W = 240, PANE_X = LIST_W + 1; // the two columns of the open Duo
     private static final float MINE_Y = 62, MINE_H = 40;
     private static final float COOL_Y = 90, COOL_ROW = 27, REFUND_Y = 348, REFUND_ROW = 22, PAY_Y = 300, COOL_END = 342;
@@ -40,7 +40,7 @@ public class ContactsApp extends App {
     private static final int RED = 0xFFFF3B30, GREEN = 0xFF29B34A;
     private static final Pattern NICK = Pattern.compile("[A-Za-z0-9_]{1,16}");
 
-    private enum Page {LIST, ADD, CARD, NUMBERS, MARKET, BUY}
+    private enum Page {LIST, ADD, CARD, NUMBERS, MARKET, BUY, GIFT, GIFT_BUY}
 
     private static final float SELL_Y = 82, SELLERS_Y = 130;
 
@@ -54,7 +54,9 @@ public class ContactsApp extends App {
     private PhoneConfig.Contact selected;
     private boolean renaming;
     private long askedAt;
-    private float scroll, addScroll, marketScroll;
+    private float scroll, addScroll, marketScroll, giftScroll;
+    /** The item chosen as a gift for the contact on the card. */
+    private String giving = "";
     /** The players' numbers as last drawn: a click means the row that was seen. */
     private List<Numbers.Listing> offers = List.of();
     /** The cool number whose price is on screen, as a shop item ("n8888888"). */
@@ -204,6 +206,8 @@ public class ContactsApp extends App {
             }
             case ADD -> renderAdd(g, mx, my);
             case CARD -> renderCard(g);
+            case GIFT -> renderGift(g);
+            case GIFT_BUY -> renderGiftBuy(g);
             case NUMBERS -> renderNumbers(g, mx, my);
             case MARKET -> renderMarket(g, mx, my);
             case BUY -> renderBuy(g);
@@ -545,6 +549,10 @@ public class ContactsApp extends App {
         String number = Numbers.format(Numbers.of(who));
         String under = renaming || selected.shown().equals(who) ? number : number.isEmpty() ? who : who + " · " + number;
         if (!under.isEmpty()) Draw.centered(g, Draw.fit(under, Phone.W - 12), Phone.W / 2f, renaming ? 176 : 172, Ui.SECONDARY);
+        if (Relay.gifts() && !who.equalsIgnoreCase(Messenger.me())) {
+            Draw.roundRect(g, Phone.W - 70, 100, 56, 22, 11, Ui.BLUE);
+            Draw.centered(g, Draw.fit(tr("uphone.contacts.gift"), 50), Phone.W - 42, 107, 0xFFFFFFFF);
+        }
         String[] actions = {"message", "call", "video"};
         for (int i = 0; i < 3; i++) {
             float x = 18 + i * ((Phone.W - 36) / 3f) + 2, bw = (Phone.W - 36) / 3f - 4;
@@ -555,16 +563,50 @@ public class ContactsApp extends App {
         if (!Messenger.online(who)) {
             Draw.centered(g, tr(Messenger.hidFromMe(who) ? "uphone.msg.long_ago" : "uphone.contacts.nophone"), Phone.W / 2f, 238, Ui.SECONDARY);
         }
-        Draw.roundRect(g, 18, 248, Phone.W - 36, 64, 10, Ui.GROUP_BG);
+        Draw.roundRect(g, 18, 248, Phone.W - 36, 96, 10, Ui.GROUP_BG);
         Draw.rect(g, 28, 280, Phone.W - 46, 0.5f, Ui.SEPARATOR);
+        Draw.rect(g, 28, 312, Phone.W - 46, 0.5f, Ui.SEPARATOR);
         Draw.text(g, tr("uphone.msg.mute"), 28, 260, Ui.LABEL);
         Ui.toggle(g, Phone.W - 62, 254, Messenger.muted(who));
-        Draw.text(g, tr("uphone.msg.block"), 28, 292, RED);
-        Ui.toggle(g, Phone.W - 62, 286, Messenger.blocked(who));
+        Draw.text(g, tr("uphone.contacts.hush"), 28, 292, Ui.LABEL);
+        Ui.toggle(g, Phone.W - 62, 286, Messenger.hushed(who));
+        Draw.text(g, tr("uphone.msg.block"), 28, 324, RED);
+        Ui.toggle(g, Phone.W - 62, 318, Messenger.blocked(who));
         Draw.roundRect(g, 18, DELETE_Y, Phone.W - 36, 28, 10, Ui.GROUP_BG);
         boolean sure = System.currentTimeMillis() - askedAt < 3000;
         Draw.centered(g, tr(sure ? "uphone.contacts.delete_sure" : "uphone.contacts.delete"), Phone.W / 2f, DELETE_Y + 10, RED);
         g.textWithWordWrap(Draw.font(), Component.literal(tr("uphone.contacts.later")), 20, (int) DELETE_Y + 40, Phone.W - 40, Ui.SECONDARY);
+    }
+
+    private void renderGift(GuiGraphicsExtractor g) {
+        Draw.text(g, tr("uphone.msg.cancel"), 12, Phone.STATUS + 8, Ui.BLUE);
+        Draw.centered(g, Draw.fit(tr("uphone.shop.gift_for", selected.shown()), Phone.W - 90), Phone.W / 2f, Phone.STATUS + 22, Ui.LABEL);
+        List<String> items = Shop.giftable();
+        Draw.clip(g, 0, 62, Phone.W, H - 14);
+        for (int i = 0; i < items.size(); i++) {
+            float y = 62 + i * 22 - giftScroll;
+            if (y < 40 || y > H) continue;
+            Draw.text(g, Draw.fit(SettingsApp.itemName(items.get(i)), Phone.W - 70), 14, y + 7, Ui.LABEL);
+            Draw.right(g, String.valueOf(Shop.price(items.get(i))), Phone.W - 12, y + 7, Ui.SECONDARY);
+        }
+        g.disableScissor();
+    }
+
+    private void renderGiftBuy(GuiGraphicsExtractor g) {
+        Draw.text(g, tr("uphone.msg.cancel"), 12, Phone.STATUS + 8, Ui.BLUE);
+        Draw.centered(g, Draw.fit(tr("uphone.shop.gift_for", selected.shown()), Phone.W - 90), Phone.W / 2f, Phone.STATUS + 22, Ui.LABEL);
+        Draw.centered(g, Draw.fit(SettingsApp.itemName(giving), Phone.W - 16), Phone.W / 2f, 110, 1, Ui.LABEL);
+        Draw.centered(g, tr("uphone.shop.price", Shop.price(giving)), Phone.W / 2f, 200, 2, Ui.LABEL);
+        if (!Shop.onShopServer() || !online()) {
+            Draw.centered(g, Draw.fit(tr(online() ? "uphone.shop.only_neft" : "uphone.settings.offline"), Phone.W - 16), Phone.W / 2f, PAY_Y + 10, 0xFFFF9500);
+            return;
+        }
+        Draw.centered(g, tr("uphone.shop.will_send"), Phone.W / 2f, 266, Ui.SECONDARY);
+        Draw.centered(g, Draw.fit("/" + Shop.command(giving), Phone.W - 12), Phone.W / 2f, 279, Ui.LABEL);
+        boolean sent = Shop.ordered(giving), sure = System.currentTimeMillis() - againAt < 3000;
+        Draw.roundRect(g, 20, PAY_Y, Phone.W - 40, 30, 12, sent ? sure ? RED : 0xFF8E8E93 : Ui.BLUE);
+        Draw.centered(g, Draw.fit(tr(sent ? sure ? "uphone.shop.again_sure" : "uphone.shop.again" : "uphone.shop.pay"), Phone.W - 44),
+                Phone.W / 2f, PAY_Y + 11, 0xFFFFFFFF);
     }
 
     // ---- input ----
@@ -635,6 +677,36 @@ public class ContactsApp extends App {
             case BUY -> {
                 return clickBuy(mx, my);
             }
+            case GIFT -> {
+                if (my < Phone.STATUS + 24) {
+                    show(Page.CARD);
+                } else {
+                    List<String> items = Shop.giftable();
+                    int i = (int) ((my - 62 + giftScroll) / 22);
+                    if (my < 62 || i < 0 || i >= items.size()) return false;
+                    giving = items.get(i);
+                    buyAt = System.currentTimeMillis();
+                    againAt = 0;
+                    show(Page.GIFT_BUY);
+                }
+                phone.click();
+                return true;
+            }
+            case GIFT_BUY -> {
+                long now = System.currentTimeMillis();
+                if (my < 62) {
+                    show(Page.GIFT);
+                } else if (Draw.inside(mx, my, 20, PAY_Y, Phone.W - 40, 30)) {
+                    if (now - buyAt < 600 || now - againAt < 600 || !Shop.onShopServer()) return false;
+                    if (Shop.ordered(giving) && now - againAt >= 3000) againAt = now; // money may have gone once already
+                    else if (Shop.pay(giving, selected.nick)) againAt = 0;
+                    else return false;
+                } else {
+                    return false;
+                }
+                phone.click();
+                return true;
+            }
             default -> {
                 String who = selected.nick;
                 if (my < Phone.STATUS + 24) {
@@ -649,6 +721,9 @@ public class ContactsApp extends App {
                     } else {
                         show(Page.LIST);
                     }
+                } else if (Relay.gifts() && !who.equalsIgnoreCase(Messenger.me()) && Draw.inside(mx, my, Phone.W - 70, 100, 56, 22)) {
+                    giftScroll = 0;
+                    show(Page.GIFT);
                 } else if (renaming && my >= 148 && my < 172) {
                     name.focus(true);
                 } else if (my >= 190 && my <= 236) {
@@ -664,6 +739,8 @@ public class ContactsApp extends App {
                 } else if (my >= 248 && my < 280) {
                     Messenger.mute(who, !Messenger.muted(who));
                 } else if (my >= 280 && my < 312) {
+                    Messenger.hush(who, !Messenger.hushed(who));
+                } else if (my >= 312 && my < 344) {
                     Messenger.block(who, !Messenger.blocked(who));
                 } else if (my >= DELETE_Y && my < DELETE_Y + 28) {
                     if (System.currentTimeMillis() - askedAt < 3000) {
@@ -691,7 +768,7 @@ public class ContactsApp extends App {
     @Override
     public boolean back() {
         if (page == Page.LIST) return false;
-        show(page == Page.BUY ? Page.NUMBERS : Page.LIST);
+        show(page == Page.BUY ? Page.NUMBERS : page == Page.GIFT ? Page.CARD : page == Page.GIFT_BUY ? Page.GIFT : Page.LIST);
         return true;
     }
 
@@ -706,6 +783,9 @@ public class ContactsApp extends App {
             addScroll = Math.max(0, Math.min(max, addScroll - (float) amount * 20));
         } else if (at == Page.MARKET) {
             marketScroll -= (float) amount * 20; // kept in range where it is drawn
+        } else if (at == Page.GIFT) {
+            float max = Math.max(0, Shop.giftable().size() * 22 - (H - 14 - 62));
+            giftScroll = Math.max(0, Math.min(max, giftScroll - (float) amount * 20));
         } else if (at == Page.NUMBERS) {
             coolScroll -= (float) amount * 20; // likewise
         }

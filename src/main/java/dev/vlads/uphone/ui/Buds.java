@@ -50,8 +50,22 @@ public enum Buds {
     /** Puts the chosen pair on or takes it off, and says what that does to the music. */
     public static void wear(boolean on) {
         PhoneConfig cfg = PhoneConfig.get();
+        if (on && own() != WIRED && !cfg.bluetooth) { // wireless ones need Bluetooth
+            Minecraft.getInstance().gui.hud.setOverlayMessage(Component.translatable("uphone.buds.no_bluetooth"), false);
+            return;
+        }
         cfg.headphones = on;
         cfg.save();
         Minecraft.getInstance().gui.hud.setOverlayMessage(Component.translatable(on ? "uphone.buds.on_hint" : "uphone.buds.off_hint"), false);
+    }
+
+    /** Bluetooth was switched off: wireless headphones go off the head, the wired pair stays. */
+    public static void bluetoothOff() {
+        PhoneConfig cfg = PhoneConfig.get();
+        if (cfg.headphones && own() != WIRED) {
+            cfg.headphones = false;
+            cfg.save();
+            Minecraft.getInstance().gui.hud.setOverlayMessage(Component.translatable("uphone.buds.off_hint"), false);
+        }
     }
 }

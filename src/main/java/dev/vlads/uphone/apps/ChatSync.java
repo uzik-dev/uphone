@@ -46,11 +46,12 @@ public final class ChatSync {
         Peer.on("msg-del", ChatSync::heardDelete);
         Peer.on("typing", ChatSync::heardTyping);
         Peer.on("rules", ChatSync::heardRules);
+        Polls.init();
     }
 
     // ---- what a message looks like now ----
 
-    private static String key(Chat c, Msg m) {
+    static String key(Chat c, Msg m) {
         return c.id + "#" + m.id;
     }
 
@@ -251,19 +252,19 @@ public final class ChatSync {
 
     // ---- between phones ----
 
-    private static List<String> others(Chat c) {
+    static List<String> others(Chat c) {
         String me = Pocket.me();
         return c.members.stream().filter(n -> !n.equalsIgnoreCase(me)).toList();
     }
 
-    private static JsonObject about(Chat c) {
+    static JsonObject about(Chat c) {
         JsonObject o = new JsonObject();
         o.addProperty("chat", c.id);
         return o;
     }
 
     /** Says it to those who are there; for those who are not it waits here. */
-    private static void tell(List<String> to, String kind, JsonObject o) {
+    static void tell(List<String> to, String kind, JsonObject o) {
         List<String> there = new ArrayList<>();
         ChatStore.Data d = ChatStore.get();
         String data = o.toString();
@@ -286,7 +287,7 @@ public final class ChatSync {
     }
 
     /** The chat a word is about, when its sender is in it; null otherwise. */
-    private static Chat chat(String from, JsonObject o) {
+    static Chat chat(String from, JsonObject o) {
         Chat c = Messenger.chat(o.get("chat").getAsString());
         return c != null && Pocket.has(c.members, from) ? c : null;
     }

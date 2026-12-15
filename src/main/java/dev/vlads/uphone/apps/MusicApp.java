@@ -6,6 +6,7 @@ import dev.vlads.uphone.Library;
 import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.audio.FilePlayer;
+import dev.vlads.uphone.video.Soundtrack;
 import dev.vlads.uphone.net.Broadcast;
 import dev.vlads.uphone.net.Relay;
 import dev.vlads.uphone.ui.Draw;
@@ -178,6 +179,11 @@ public class MusicApp extends App {
         return i >= 0 && i < TRACKS.length ? TRACKS[i].sound.value() : null;
     }
 
+    /** The name of a built-in disc by its place in the list, or null for a number not known. */
+    public static String discName(int i) {
+        return i >= 0 && i < TRACKS.length ? TRACKS[i].name : null;
+    }
+
     private static float musicVolume() {
         return Math.max(0, Math.min(100, PhoneConfig.get().musicVolume)) / 100f * Levels.phone();
     }
@@ -334,7 +340,10 @@ public class MusicApp extends App {
 
     private void play(Path track) {
         Minecraft.getInstance().getMusicManager().stopPlaying(); // not both at once
-        file = new FilePlayer(track, musicVolume(), Broadcast::audio);
+        file = new FilePlayer(track, musicVolume(), block -> {
+            Broadcast.audio(block);
+            Soundtrack.music(block, musicVolume()); // a video being filmed keeps it too
+        });
         file.equalize = true;
         playingFile = lastFile = track;
     }

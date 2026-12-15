@@ -102,7 +102,7 @@ check(/^[A-Za-z0-9_-]{43}$/.test(key), "the key is 256 random bits");
 const told = await kas.wait((m) => m.t === "cashier");
 check(told.named && !told.on, "the one named is told, and is not a cashier without the key");
 let shop = await shopOf(ben);
-check(shop.ore === undefined && shop.cashier === undefined, "nobody is told of a cashier who has not shown the key");
+check(shop.ore?.to === kas.nick && shop.cashier === undefined, "buyers are told whom to hand the ore to as soon as the key is given, the cashier list stays hidden");
 check((await shopOf(boss)).cashier.nick === kas.nick, "the seller sees whom they named");
 
 // ---- the name and the key together ----
@@ -118,7 +118,7 @@ ben.forget();
 state = await login(kas, key);
 check(state.named && state.on, "the nick and the key make a cashier");
 check((await kas.wait((m) => m.t === "cashier_orders")).orders.length === 0, "with nothing waiting yet");
-shop = await ben.wait((m) => m.t === "shop");
+shop = await shopOf(ben);
 check(shop.ore.to === kas.nick && shop.ore.rate === 10, "buyers are told whom to hand the ore to, and at what rate");
 
 // ---- only orders for ore ----

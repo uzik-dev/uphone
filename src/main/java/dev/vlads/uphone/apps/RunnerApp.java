@@ -54,6 +54,7 @@ public class RunnerApp extends GameApp {
     private int lane, emeralds, revives, score;
     private float x, height, rise, roll, speed, distance, nextRow, safe, clock;
     private boolean record;
+    private final EndScreen party = new EndScreen();
     /** The table as the relay last sent it: "name" and result. */
     private List<String[]> table = List.of();
 
@@ -283,6 +284,7 @@ public class RunnerApp extends GameApp {
                 Pocket.button(g, mx, my, againX(), MENU_Y + 40, againW(), BUTTON_H, tr("uphone.runner.table"), 0xFF3A3450, 0xFFFFFFFF);
             }
             case CRASH -> {
+                if (record) EndScreen.confetti(g, party.age(), 56);
                 Draw.rect(g, 0, 0, w, Phone.H, 0xC0101018);
                 Draw.centered(g, tr("uphone.runner.crash"), cx, 150, 2, 0xFFFFFFFF);
                 Draw.centered(g, score + " m", cx, 182, 3, 0xFFFFD23F);
@@ -309,10 +311,53 @@ public class RunnerApp extends GameApp {
         }
     }
 
+    /** The light at the end of the tunnel: a day and a night in 700 m, 0 noon to 1 midnight. */
+    private float night() {
+        float p = (0.15f + distance / 700f) % 1;
+        return Math.max(0, Math.min(1, 0.5f - (float) Math.sin(p * Math.PI * 2) * 0.9f));
+    }
+
+    /**
+     * Above the horizon: the mouth of the mine far ahead, lit by the sky of the hour (with the sun or the moon and
+     * stars in it), and three layers of rock hanging from the roof that slide sideways with the runner, the nearest
+     * the most.
+     */
+    private void backdrop(GuiGraphicsExtractor g, float cx) {
+        float night = night(), dusk = 1 - Math.abs(2 * night - 1);
+        int sky = Draw.mix(Draw.mix(0xFF6EC6FF, 0xFF0E1430, night), 0xFFE8825A, dusk * 0.5f);
+        float mouthW = 76, mouthTop = HORIZON - 58, sway = -x * 4;
+        float left = cx - mouthW / 2 + sway;
+        Draw.roundRect(g, left - 3, mouthTop - 3, mouthW + 6, HORIZON + 7 - mouthTop, 32, 0xFF1E1914); // the timber frame
+        Draw.roundRect(g, left, mouthTop, mouthW, HORIZON + 4 - mouthTop, 30, sky);
+        float p = (0.15f + distance / 700f) % 1, q = (p % 0.5f) / 0.5f;
+        float bx = left + 12 + (mouthW - 24) * q, by = HORIZON - 12 - 30 * (float) Math.sin(q * Math.PI);
+        if (night > 0.4f) {
+            for (int i = 0; i < 9; i++) {
+                Draw.rect(g, left + 8 + EndScreen.unit(i, 3) * (mouthW - 16), mouthTop + 8 + EndScreen.unit(i, 4) * 34, 1.2f, 1.2f,
+                        Draw.withAlpha(0xFFFFFF, Math.min(1, (night - 0.4f) * 2.5f)));
+            }
+        }
+        if (p < 0.5f) Draw.circle(g, bx, by, 5, 0xFFFFE066);
+        else Draw.circle(g, bx, by, 4.5f, 0xFFEFF3FF);
+        // The nearest rock shows the most; they hang from the top edge of the screen with teeth.
+        for (int layer = 0; layer < 3; layer++) {
+            float roof = 10 + layer * 12, shift = x * (6 + layer * 9) + (float) Math.sin(clock * 0.9 + layer) * 1.5f;
+            int rock = Draw.mix(0xFF2A2420, FOG, 0.55f - layer * 0.2f);
+            Draw.rect(g, 0, 0, Phone.W, roof, rock);
+            for (int i = -1; i < Phone.W / 16 + 2; i++) {
+                float tx = i * 16 - shift % 16 + (layer * 5);
+                float tooth = 6 + EndScreen.unit(((int) Math.floor((i * 16 - shift) / 16) + layer * 50), 9) * (12 + layer * 3);
+                Draw.rect(g, tx, roof, 14, tooth * 0.55f, rock);
+                Draw.rect(g, tx + 3, roof + tooth * 0.55f, 8, tooth * 0.45f, rock);
+            }
+        }
+    }
+
     /** The tunnel: ground in strips coming towards the runner, walls, the tracks and the timber supports. */
     private void mine(GuiGraphicsExtractor g, float cx) {
         int w = Phone.W;
         Draw.rect(g, 0, 0, w, Phone.H, FOG);
+        backdrop(g, cx);
         for (float y = HORIZON + 4; y < Phone.H; y += 3) {
             float s = (y - HORIZON) / (BASE - HORIZON), z = K / s - K, along = z + distance;
             float half = 82 * s;

@@ -70,7 +70,9 @@ public class MessagesApp extends App {
     private static final float LIST_Y = 80, ROW = 48;
     private static final int LIST_W = 240, PANE_X = LIST_W + 1; // the two columns of the open Duo
     private static final float HEAD_H = 84, INPUT_H = 46;
-    private static final float PHOTO_W = 124, PHOTO_H = 150, VOICE_W = 124, EMOJI_CELL = 22;
+    private static final float PHOTO_W = 124, PHOTO_H = 150, VOICE_W = 148, EMOJI_CELL = 22;
+    /** The quote of a reply above its words, a poll's option row, and how wide a poll is. */
+    private static final float QUOTE_H = 12, OPT_H = 17, POLL_W = 150;
     private static final float EMOJI_H = (Emoji.ALL.length + 8) / 9 * EMOJI_CELL + 6;
     private static final float FACE = 18; // the sender's head next to their messages
     private static final float PICK_Y = 62;
@@ -107,6 +109,10 @@ public class MessagesApp extends App {
     private boolean archiveView;
     /** The message being rewritten in the input field, or null. */
     private Msg editing;
+    /** What stands in front of the words being changed (the quote of a reply), put back when they are saved. */
+    private String editHead = "";
+    /** The message the next one answers, or null. */
+    private Msg replying;
     private String typedBefore = "";
     private final TextField search = new TextField(40);
     private float searchScroll, infoScroll, infoHeight, addScroll;
@@ -214,6 +220,8 @@ public class MessagesApp extends App {
         chat = c;
         if (!c.id.equals(draftFor) || editing != null) input.set("");
         editing = null;
+        editHead = "";
+        replying = null;
         sheet = null;
         jumpTo = 0;
         typedBefore = input.value();
@@ -256,6 +264,10 @@ public class MessagesApp extends App {
         }
         if (editing != null) {
             stopEdit();
+            return true;
+        }
+        if (replying != null) {
+            replying = null;
             return true;
         }
         if (emojiOpen) {
@@ -320,6 +332,7 @@ public class MessagesApp extends App {
 
     private String statusText() {
         if (PhoneConfig.get().airplane) return tr("uphone.msg.status.airplane");
+        if (dev.vlads.uphone.net.Link.down()) return tr("uphone.msg.status.no_signal");
         return switch (Relay.status()) {
             case ONLINE -> null;
             case CONNECTING, OFF -> tr("uphone.msg.status.connecting");
@@ -393,7 +406,7 @@ public class MessagesApp extends App {
             String preview = hidden ? tr("uphone.msg.blocked_preview") : c.last == null ? tr("uphone.msg.no_messages")
                     : (c.group() && !c.last.from.equalsIgnoreCase(Messenger.me()) ? PhoneConfig.nameOf(c.last.from) + ": " : "") + summary(c, c.last);
             boolean writing = !blocked && !ChatSync.typists(c).isEmpty();
-            boolean named = c.unread > 0 && !blocked && c.group() && c.last != null && Messenger.mentions(c.last.text, Messenger.me());
+            boolean named = c.unread > 0 && !blocked && c.group() && c.last != null && Messenger.mentions(ChatText.body(c.last.text), Messenger.me());
             float pw = Phone.W - 70 - (c.unread > 0 ? 20 : 0) - (named ? 16 : 0);
             Emoji.draw(g, Emoji.fit(writing ? tr("uphone.msg.typing") : preview, pw), 56, y + 24, writing ? Ui.BLUE : Ui.SECONDARY);
             if (c.unread > 0 && !blocked) badge(g, Phone.W - 14, y + 28, c.unread);
@@ -475,7 +488,7 @@ public class MessagesApp extends App {
     private static String summary(Chat c, Msg m) {
         if (ChatSync.deleted(c, m)) return tr("uphone.msg.deleted");
         if (m.media != null) return tr("uphone.msg." + m.media.kind());
-        String text = ChatSync.text(c, m);
+        String text = ChatText.preview(ChatSync.text(c, m));
         return Waypoint.parse(text) != null ? tr("uphone.msg.point") : text;
     }
 
@@ -489,7 +502,8 @@ public class MessagesApp extends App {
     /** A message laid out for drawing; {@code waiting} instead of {@code msg} for one that has not gone yet. */
     private record Row(Msg msg, ChatStore.Waiting waiting, List<FormattedCharSequence> lines, float width, float bubble,
                        float height, boolean mine, boolean showName, String separator, boolean tail, String reactions,
-                       String note, boolean deleted, boolean named, Waypoint.Target point) {
+                       String note, boolean deleted, boolean named, Waypoint.Target point, ChatText.Quote quote,
+                       ChatText.Poll poll) {
         Media media() {
             return msg == null || deleted ? null : msg.media;
         }
@@ -646,16 +660,28 @@ public class MessagesApp extends App {
             boolean deleted = ChatSync.deleted(chat, m);
             Media media = deleted ? null : m.media;
             String text = deleted ? tr("uphone.msg.deleted") : ChatSync.text(chat, m);
-            Laid said = media == null ? laid(text, textW, deleted) : null;
-            Waypoint.Target point = said != null ? said.point() : null;
+            ChatText.Quote quote = deleted || media != null ? null : ChatText.quote(text);
+            if (quote != null) text = quote.body();
+            ChatText.Poll poll = deleted || media != null || quote != null ? null : ChatText.poll(text);
+            // A poll is narrower than the bubbles of words, so its question is laid out to its own width.
+            int pollTextW = Math.max(40, Math.round((Math.min(POLL_W, Phone.W - 68) - 14) / s));
+            Laid said = media == null ? laid(poll != null ? poll.question() : text, poll != null ? pollTextW : textW, deleted) : null;
+            Waypoint.Target point = said != null && poll == null ? said.point() : null;
             List<FormattedCharSequence> lines = said != null ? said.lines() : List.of();
             float w, bubble;
             if (point != null) {
                 w = CARD_W;
                 bubble = CARD_H;
+            } else if (poll != null) {
+                w = Math.min(POLL_W, Phone.W - 68);
+                bubble = lines.size() * 10 * s + 8 + poll.options().size() * OPT_H + 2;
             } else if (media == null) {
                 w = said.widest() * s + 14;
                 bubble = lines.size() * 10 * s + 8;
+                if (quote != null) {
+                    w = Math.max(w, Math.min(Draw.font().width(quoteLine(quote)) + 20, textW * s + 14));
+                    bubble += QUOTE_H;
+                }
             } else if (media.kind().equals("voice")) {
                 w = VOICE_W;
                 bubble = 28;
@@ -674,23 +700,23 @@ public class MessagesApp extends App {
             boolean named = !mine && chat.group() && media == null && !deleted && Messenger.mentions(text, Messenger.me());
             float total = bubble + (sameAsPrev ? 2 : 7) + (showName ? 11 : 0) + (sep != null ? 18 : 0)
                     + (reactions != null || note != null ? 12 : 0);
-            rows.add(new Row(m, null, lines, w, bubble, total, mine, showName, sep, tail, reactions, note, deleted, named, point));
+            rows.add(new Row(m, null, lines, w, bubble, total, mine, showName, sep, tail, reactions, note, deleted, named, point, quote, poll));
         }
         for (ChatStore.Waiting q : ChatStore.waiting(chat.id)) {
-            Laid said = laid(q.text, textW, false);
+            Laid said = laid(ChatText.body(q.text), textW, false);
             Waypoint.Target point = said.point();
             List<FormattedCharSequence> lines = said.lines();
             float w = point != null ? CARD_W : said.widest() * s + 14;
             float bubble = point != null ? CARD_H : lines.size() * 10 * s + 8;
             String note = q.when == 0 ? tr("uphone.msg.queued") : tr("uphone.msg.scheduled", hm(minutes(q.when)));
-            rows.add(new Row(null, q, lines, w, bubble, bubble + 19, true, false, null, true, null, note, false, false, point));
+            rows.add(new Row(null, q, lines, w, bubble, bubble + 19, true, false, null, true, null, note, false, false, point, null, null));
         }
         return rows;
     }
 
     /** The strip over the input bar: the message being changed, or names to mention. */
     private float stripH() {
-        return editing != null || !mentionChoices().isEmpty() ? 20 : 0;
+        return editing != null || replying != null || !mentionChoices().isEmpty() ? 20 : 0;
     }
 
     /** Where the messages end: above the input bar and, when open, the emoji. */
@@ -770,6 +796,11 @@ public class MessagesApp extends App {
                     voiceBubble(g, media, bx, cy, r.width, r.mine);
                 } else {
                     float ly = cy + 5;
+                    if (r.quote != null) {
+                        Draw.rect(g, bx + 7, ly, 1.6f, QUOTE_H - 2, r.mine ? 0xFFFFFFFF : Ui.BLUE);
+                        Draw.text(g, Draw.fit(quoteLine(r.quote), r.width - 22), bx + 12, ly + 0.5f, r.mine ? 0xCCFFFFFF : Ui.SECONDARY);
+                        ly += QUOTE_H;
+                    }
                     for (FormattedCharSequence line : r.lines) {
                         g.pose().pushMatrix();
                         g.pose().translate(Math.round(bx + 7), Math.round(ly));
@@ -778,6 +809,7 @@ public class MessagesApp extends App {
                         g.pose().popMatrix();
                         ly += 10 * s;
                     }
+                    if (r.poll != null) pollOptions(g, r, bx, ly + 3, fg);
                 }
             }
             if (r.under() > 0) {
@@ -874,7 +906,7 @@ public class MessagesApp extends App {
 
     /** Members whose name starts with what was typed after the last @. */
     private List<String> mentionChoices() {
-        if (chat == null || !chat.group() || editing != null || !input.focused()) return List.of();
+        if (chat == null || !chat.group() || editing != null || replying != null || !input.focused()) return List.of();
         Matcher m = MENTION_END.matcher(input.value());
         if (!m.find()) return List.of();
         String part = m.group(1).toLowerCase(Locale.ROOT);
@@ -886,6 +918,12 @@ public class MessagesApp extends App {
     private void drawStrip(GuiGraphicsExtractor g, float y) {
         if (editing != null) {
             Draw.text(g, Draw.fit(tr("uphone.msg.editing"), Phone.W - 40), 12, y + 6, Ui.BLUE);
+            Draw.right(g, "✕", Phone.W - 14, y + 6, Ui.SECONDARY);
+            return;
+        }
+        if (replying != null) {
+            Draw.rect(g, 12, y + 4, 1.6f, 12, Ui.BLUE);
+            Draw.text(g, Draw.fit(tr("uphone.msg.replying", PhoneConfig.nameOf(replying.from), ChatText.snippet(quoted(chat, replying))), Phone.W - 52), 18, y + 6, Ui.BLUE);
             Draw.right(g, "✕", Phone.W - 14, y + 6, Ui.SECONDARY);
             return;
         }
@@ -905,6 +943,10 @@ public class MessagesApp extends App {
             if (mx > Phone.W - 34) stopEdit();
             return;
         }
+        if (replying != null) {
+            if (mx > Phone.W - 34) replying = null;
+            return;
+        }
         float x = 8;
         for (String n : mentionChoices()) {
             float w = Draw.font().width("@" + n) + 12;
@@ -919,9 +961,12 @@ public class MessagesApp extends App {
         }
     }
 
-    private void startEdit(Msg m, String text) {
+    private void startEdit(Msg m, String raw) {
         editing = m;
+        replying = null;
         emojiOpen = false;
+        editHead = ChatText.head(raw);
+        String text = ChatText.body(raw);
         input.set(text);
         typedBefore = input.value();
         input.focus(true);
@@ -929,6 +974,7 @@ public class MessagesApp extends App {
 
     private void stopEdit() {
         editing = null;
+        editHead = "";
         input.set("");
         typedBefore = "";
     }
@@ -978,7 +1024,7 @@ public class MessagesApp extends App {
         boolean online = Relay.status() == Relay.Status.ONLINE;
         boolean typed = !input.value().isBlank();
         // In flight mode typed words are put by, so the button works then too.
-        boolean sends = online || typed && PhoneConfig.get().airplane;
+        boolean sends = online || typed && dev.vlads.uphone.net.Link.down();
         Draw.circle(g, Phone.W - 18, fy + 11, 11, sends ? Ui.BLUE : 0xFFD1D1D6);
         if (typed) Draw.centered(g, editing != null ? "✔" : "↑", Phone.W - 17.5f, fy + 7, 0xFFFFFFFF);
         else {
@@ -988,6 +1034,35 @@ public class MessagesApp extends App {
             Draw.rect(g, cx + 3.8f, cy - 1, 1.2f, 3, 0xFFFFFFFF);
             Draw.rect(g, cx - 5, cy + 2, 10, 1.2f, 0xFFFFFFFF);
             Draw.rect(g, cx - 0.7f, cy + 3, 1.4f, 3.5f, 0xFFFFFFFF);
+        }
+    }
+
+    /** The line a reply shows over its words: whom it answers, and the start of what was said. */
+    private static String quoteLine(ChatText.Quote q) {
+        return PhoneConfig.nameOf(q.nick()) + ": " + q.snippet();
+    }
+
+    /** What a message is called in a quote: its words, a poll's question, or the kind of attachment. */
+    private static String quoted(Chat c, Msg m) {
+        if (m.media != null) return tr("uphone.msg." + m.media.kind());
+        String text = ChatSync.text(c, m);
+        ChatText.Poll poll = ChatText.poll(text);
+        return poll != null ? poll.question() : ChatText.body(text);
+    }
+
+    /** The options of a poll with how many chose each, from {@code y}; the own choice is ticked. */
+    private void pollOptions(GuiGraphicsExtractor g, Row r, float bx, float y, int fg) {
+        if (r.msg == null) return;
+        Map<String, Integer> votes = Polls.votes(chat, r.msg);
+        Integer mine = votes.get(Messenger.me().toLowerCase(Locale.ROOT));
+        float w = r.width - 14;
+        for (int i = 0; i < r.poll.options().size(); i++) {
+            float oy = y + i * OPT_H;
+            int n = Polls.count(votes, i);
+            Draw.roundRect(g, bx + 7, oy, w, OPT_H - 3, 5, r.mine ? 0x33FFFFFF : 0x14000000);
+            if (n > 0) Draw.roundRect(g, bx + 7, oy, Math.max(8, w * n / votes.size()), OPT_H - 3, 5, r.mine ? 0x66FFFFFF : 0x550A84FF);
+            Draw.text(g, Draw.fit((mine != null && mine == i ? "\u2714 " : "") + r.poll.options().get(i), w - 24), bx + 11, oy + 3.5f, fg);
+            if (n > 0) Draw.right(g, String.valueOf(n), bx + 7 + w - 4, oy + 3.5f, fg);
         }
     }
 
@@ -1022,7 +1097,18 @@ public class MessagesApp extends App {
             float bh = 3 + Math.floorMod(seed >> 5, 11);
             Draw.rect(g, x + 29 + i * 3, cy - bh / 2, 1.8f, bh, i / 20f < done ? ink : Draw.withAlpha(ink, 0.45f));
         }
-        Draw.text(g, clockTime(playing ? (int) (done * media.ms()) : media.ms()), x + w - 31, cy - 4, mine ? 0xFFFFFFFF : Ui.LABEL);
+        Draw.text(g, clockTime(playing ? (int) (done * media.ms()) : media.ms()), x + w - 56, cy - 4, mine ? 0xFFFFFFFF : Ui.LABEL);
+        // The speed it plays at: a tap on the pill changes it.
+        Draw.roundRect(g, x + w - 28, cy - 6, 24, 12, 6, mine ? 0x44FFFFFF : 0x22000000);
+        Draw.centered(g, speedLabel(), x + w - 16, cy - 3.5f, mine ? 0xFFFFFFFF : Ui.LABEL);
+    }
+
+    private static String speedLabel() {
+        return switch (Voice.speed()) {
+            case 150 -> "1.5\u00D7";
+            case 200 -> "2\u00D7";
+            default -> "1\u00D7";
+        };
     }
 
     private static String clockTime(int ms) {
@@ -1395,7 +1481,7 @@ public class MessagesApp extends App {
         int i = (int) ((my - PICK_Y + pickScroll) / RESULT);
         if (i < 0 || i >= list.size()) return;
         String text = Waypoint.message(list.get(i));
-        if (PhoneConfig.get().airplane) ChatSync.later(chat.id, "", text, 0);
+        if (dev.vlads.uphone.net.Link.down()) ChatSync.later(chat.id, "", text, 0);
         else if (!dev.vlads.uphone.net.Dark.write(chat, text)) return;
         page = Page.CHAT;
         chatScroll = 0;
@@ -1436,7 +1522,7 @@ public class MessagesApp extends App {
     }
 
     /** Shrinks the picture to a size the relay takes and sends it. */
-    private static void sendPhoto(Chat to, Path file) {
+    static void sendPhoto(Chat to, Path file) {
         Frames.WORKER.execute(() -> {
             try (NativeImage img = Frames.decode(Files.readAllBytes(file), 960)) {
                 float quality = 0.85f;
@@ -1736,7 +1822,7 @@ public class MessagesApp extends App {
                         sendInput();
                     } else { // let go to send, held to choose when
                         onTap = this::sendInput;
-                        onHold = this::scheduleSheet;
+                        onHold = chat != null && chat.group() ? this::sendMenu : this::scheduleSheet;
                         heldFor = 0;
                     }
                 } else if (editing == null && Relay.status() == Relay.Status.ONLINE) {
@@ -1778,9 +1864,41 @@ public class MessagesApp extends App {
         input.focus(false);
     }
 
+    /** Takes the chat to the message that a reply quotes, when it is still among those loaded. */
+    private void showQuoted(ChatText.Quote q) {
+        for (int i = chat.msgs.size() - 1; i >= 0; i--) {
+            Msg m = chat.msgs.get(i);
+            if (m.id <= 0 || !m.from.equalsIgnoreCase(q.nick()) || ChatSync.deleted(chat, m)) continue;
+            if (ChatText.snippet(quoted(chat, m)).equals(q.snippet())) {
+                jumpTo = m.id;
+                return;
+            }
+        }
+    }
+
     private void tapBubble(Hit h, double mx, double my) {
         Media media = h.row.media();
         Waypoint.Target point = h.row.point;
+        float inside = (float) my - h.top;
+        if (media != null && media.kind().equals("voice") && mx >= h.x + h.w - 30) {
+            Voice.cycleSpeed();
+            phone.click();
+            return;
+        }
+        if (h.row.quote != null && inside < 5 + QUOTE_H) {
+            showQuoted(h.row.quote);
+            phone.click();
+            return;
+        }
+        if (h.row.poll != null && h.row.msg != null) {
+            float first = 8 + h.row.lines.size() * 10 * textScale();
+            int option = (int) Math.floor((inside - first) / OPT_H);
+            if (inside >= first && option >= 0 && option < h.row.poll.options().size()) {
+                Polls.vote(chat, h.row.msg, h.row.poll, Messenger.me(), option);
+                phone.click();
+            }
+            return;
+        }
         URI link = media == null && point == null ? linkAt(h, mx, my) : null;
         if (link != null) {
             unfocus();
@@ -1831,8 +1949,17 @@ public class MessagesApp extends App {
         String text = ChatSync.text(c, m);
         Sheet s = new Sheet(summary(c, m)).faces(ChatSync.REACTIONS,
                 ChatSync.reactions(c, m).get(Pocket.me().toLowerCase(Locale.ROOT)), face -> ChatSync.react(c, m, face));
-        if (m.media == null) s.item(tr("uphone.msg.copy"), () -> Minecraft.getInstance().keyboardHandler.setClipboard(text));
-        if (mine && m.media == null && r.point == null && ChatSync.mayWrite(c)) s.item(tr("uphone.msg.edit"), () -> startEdit(m, text));
+        if (ChatSync.mayWrite(c) && !Messenger.blocked(c)) {
+            s.item(tr("uphone.msg.reply"), () -> {
+                replying = m;
+                editing = null;
+                editHead = "";
+                emojiOpen = false;
+                input.focus(true);
+            });
+        }
+        if (m.media == null) s.item(tr("uphone.msg.copy"), () -> Minecraft.getInstance().keyboardHandler.setClipboard(ChatText.body(text)));
+        if (mine && m.media == null && r.point == null && r.poll == null && ChatSync.mayWrite(c)) s.item(tr("uphone.msg.edit"), () -> startEdit(m, text));
         if (mine) {
             s.item(tr("uphone.msg.delete"), 0xFFFF3B30, () -> sheet = new Sheet(tr("uphone.msg.delete_sure"))
                     .item(tr("uphone.msg.delete"), 0xFFFF3B30, () -> ChatSync.delete(c, m)));
@@ -1844,21 +1971,52 @@ public class MessagesApp extends App {
         String text = input.value().strip();
         if (text.isEmpty() || chat == null || !ChatSync.mayWrite(chat) || Messenger.blocked(chat)) return;
         if (editing != null) {
-            if (!text.equals(ChatSync.text(chat, editing))) ChatSync.edit(chat, editing, text);
+            String full = editHead + text;
+            if (full.length() > ChatText.MAX_TEXT) full = full.substring(0, ChatText.MAX_TEXT);
+            if (!full.equals(ChatSync.text(chat, editing))) ChatSync.edit(chat, editing, full);
             stopEdit();
-        } else if (PhoneConfig.get().airplane) {
+            if (phone != null) phone.click();
+            return;
+        }
+        String out = outgoing(text);
+        if (dev.vlads.uphone.net.Link.down()) {
             // Put by, it would go out later under one's own name.
             if (!dev.vlads.uphone.net.Dark.mask().isEmpty() && chat.direct()) return;
-            ChatSync.later(chat.id, "", text, 0);
+            ChatSync.later(chat.id, "", out, 0);
             input.set("");
             chatScroll = 0;
-        } else if (dev.vlads.uphone.net.Dark.write(chat, text)) {
+        } else if (dev.vlads.uphone.net.Dark.write(chat, out)) {
             input.set("");
             chatScroll = 0;
         } else {
             return;
         }
+        replying = null;
         if (phone != null) phone.click();
+    }
+
+    /** What goes out for the typed words: with the quote of the message that is being answered in front. */
+    private String outgoing(String text) {
+        return replying == null ? text : ChatText.reply(replying.from, quoted(chat, replying), text);
+    }
+
+    /** Holding the send button: sending later, or, in a group, a poll made of "question; option; option". */
+    private void sendMenu() {
+        Chat c = chat;
+        String typed = input.value().strip();
+        if (c == null || typed.isEmpty()) return;
+        String poll = c.group() && replying == null ? ChatText.compose(typed) : null;
+        Sheet s = new Sheet(c.group() ? tr("uphone.poll.hint") : tr("uphone.msg.send_title"))
+                .item(tr("uphone.msg.send_later"), this::scheduleSheet);
+        if (poll != null) {
+            s.item(tr("uphone.poll.send"), Ui.BLUE, () -> {
+                if (dev.vlads.uphone.net.Dark.write(c, poll)) {
+                    input.set("");
+                    chatScroll = 0;
+                }
+            });
+        }
+        sheet = s;
     }
 
     // ---- sending later ----
@@ -1880,9 +2038,10 @@ public class MessagesApp extends App {
 
     private void scheduleSheet() {
         var level = Minecraft.getInstance().level;
-        String text = input.value().strip();
+        String typed = input.value().strip();
         Chat c = chat;
-        if (level == null || c == null || text.isEmpty()) return;
+        if (level == null || c == null || typed.isEmpty()) return;
+        String text = outgoing(typed);
         sendAt = (minutes(level.getOverworldClockTime()) / 10 * 10 + 10) % 1440;
         sheet = new Sheet(() -> {
             long now = level.getOverworldClockTime();
@@ -1896,6 +2055,7 @@ public class MessagesApp extends App {
                 .step(tr("uphone.msg.presets"), () -> sendAt = sendAt < 360 ? 360 : sendAt < 720 ? 720 : sendAt < 1080 ? 1080 : 0)
                 .item(tr("uphone.msg.schedule_send"), Ui.BLUE, () -> {
                     ChatSync.later(c.id, "", text, clockAt(level.getOverworldClockTime(), sendAt));
+                    replying = null;
                     input.set("");
                     chatScroll = 0;
                 });

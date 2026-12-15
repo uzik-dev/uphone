@@ -59,15 +59,16 @@ public class SettingsApp extends App {
     private static final float PICK_Y = 62, PICK_H = 80, REMOVE_Y = Phone.H - 46;
     private static final float TOGGLES_Y = WALL_Y + WALL_H + 18, ROW = 30;
     /** The switches by their numbers, then the rows of a group that are not switches. */
-    private static final int CRACKS_ROW = 9, LOCK_ROW = 10, TONES_ROW = 11, SOUND_ROW = 12, SHARE_ROW = 13, VIEW_ROW = 14;
+    private static final int CRACKS_ROW = 9, LOCK_ROW = 10, TONES_ROW = 11, SOUND_ROW = 12, SHARE_ROW = 13, VIEW_ROW = 14, POWER_ROW = 15, KEYS_ROW = 16, UPDATE_ROW = 17;
     private static final String[] SWITCHES = {"uphone.settings.silent", "uphone.settings.sounds", "uphone.settings.notifications",
             "uphone.settings.combat_quiet", "uphone.settings.break_warning", "uphone.settings.clock24",
             "uphone.settings.battery", "uphone.settings.watch", "uphone.settings.ptt", "uphone.settings.cracks"};
     /** The groups of the main list, and what each one holds. */
     private static final String[] GROUPS = {"uphone.settings.group.notify", "uphone.settings.group.sounds",
-            "uphone.settings.group.screen"};
-    private static final int[][] GROUP_ROWS = {{0, 2, 3, 4}, {1, 8, TONES_ROW, SOUND_ROW}, {VIEW_ROW, 5, 6, 7, LOCK_ROW, CRACKS_ROW, SHARE_ROW}};
-    private static final int[] GROUP_COLORS = {0xFFFF3B30, 0xFFFF2D55, 0xFF007AFF};
+            "uphone.settings.group.screen", "uphone.settings.group.power"};
+    private static final int[][] GROUP_ROWS = {{0, 2, 3, 4}, {1, KEYS_ROW, 8, TONES_ROW, SOUND_ROW}, {VIEW_ROW, 5, 6, 7, LOCK_ROW, CRACKS_ROW, SHARE_ROW},
+            {POWER_ROW, UPDATE_ROW, 6}};
+    private static final int[] GROUP_COLORS = {0xFFFF3B30, 0xFFFF2D55, 0xFF007AFF, 0xFF34C759};
     private static final float GROUP_Y = 76;
     /** The choices for locking by itself, in seconds. */
     private static final int[] AUTO_LOCK = {0, 30, 60, 300};
@@ -135,6 +136,8 @@ public class SettingsApp extends App {
     private boolean repairing;
     /** The page of the theme, sizes and comfort is on screen. */
     private boolean styling;
+    /** The page for chargers, the stand, the router and the power bank is on screen. */
+    private boolean powering;
     private static final float PAY_Y = 354;
 
     public SettingsApp() {
@@ -176,7 +179,7 @@ public class SettingsApp extends App {
     }
 
     private boolean onSubPage() {
-        return sounding || toning || repairing || styling || group >= 0 || sticking || picking != null || proposing != null || !viewing.isEmpty();
+        return sounding || toning || repairing || styling || powering || group >= 0 || sticking || picking != null || proposing != null || !viewing.isEmpty();
     }
 
     /** The page that stands in place of the settings, if one is open. */
@@ -185,6 +188,7 @@ public class SettingsApp extends App {
         else if (toning) TonePage.render(g);
         else if (repairing) RepairPage.render(g);
         else if (styling) DisplayPage.render(g);
+        else if (powering) PowerPage.render(g);
         else if (group >= 0) renderGroup(g);
         else if (picking != null || proposing != null) renderPick(g);
         else if (!viewing.isEmpty()) renderItem(g);
@@ -460,9 +464,15 @@ public class SettingsApp extends App {
             } else if (row < SWITCHES.length) {
                 Draw.text(g, Draw.fit(tr(SWITCHES[row]), w - 84), 24, y, Ui.LABEL);
                 Ui.toggle(g, w - 58, y - 6, values[row]);
+            } else if (row == POWER_ROW || row == UPDATE_ROW) {
+                Draw.text(g, Draw.fit(tr(row == UPDATE_ROW ? "app.uphone.update" : "uphone.settings.power"), w - 84), 24, y, Ui.LABEL);
+                Ui.chevron(g, w - 28, y);
             } else if (row == SHARE_ROW) {
                 Draw.text(g, Draw.fit(tr("uphone.settings.share_screen"), w - 84), 24, y, Ui.LABEL);
                 Ui.toggle(g, w - 58, y - 6, cfg.shareScreen);
+            } else if (row == KEYS_ROW) {
+                Draw.text(g, Draw.fit(tr("uphone.settings.key_sounds"), w - 84), 24, y, Ui.LABEL);
+                Ui.toggle(g, w - 58, y - 6, cfg.keySounds);
             } else if (row == LOCK_ROW) {
                 Draw.text(g, tr("uphone.settings.autolock"), 24, y, Ui.LABEL);
                 Draw.right(g, autoLockName(cfg.autoLock), w - 24, y, Ui.BLUE);
@@ -551,7 +561,7 @@ public class SettingsApp extends App {
         } else {
             drawTryOn(g, with, handset ? i : cfg.model, handset, cover);
         }
-        String note = charm && i >= 15 && i <= 17 ? "uphone.shop.new_year" : charm && (i == 20 || i == 21) ? "uphone.shop.pair" : "";
+        String note = charm && i >= 15 && i <= 17 ? "uphone.shop.new_year" : charm && PhoneStyle.partner(PhoneStyle.Charm.values()[i]) != null ? "uphone.shop.pair" : "";
         if (!note.isEmpty()) Draw.centered(g, Draw.fit(tr(note), w - 82), w / 2f + 34, 86, 0xFF6D28D9);
 
         priced = !viewing.equals("e0") && Shop.locked(viewing);
@@ -1415,7 +1425,7 @@ public class SettingsApp extends App {
         crop = null;
         Ringtones.stopPreview();
         proposing = null;
-        sounding = toning = repairing = styling = sticking = false;
+        sounding = toning = repairing = styling = powering = sticking = false;
         group = -1;
         moving = picked = 0;
         turning = sizing = false;
@@ -1491,6 +1501,10 @@ public class SettingsApp extends App {
             if (!DisplayPage.click(phone, mx, my)) styling = false;
             return true;
         }
+        if (powering) {
+            if (!PowerPage.click(phone, mx, my)) powering = false;
+            return true;
+        }
         if (group >= 0) return clickGroup(mx, my);
         if (picking != null || proposing != null) return clickPick(mx, my);
         if (!viewing.isEmpty()) return clickItem(mx, my);
@@ -1531,7 +1545,7 @@ public class SettingsApp extends App {
         endPair();
         if (sounding) SoundPage.release();
         Ringtones.stopPreview();
-        sounding = toning = repairing = styling = sticking = false;
+        sounding = toning = repairing = styling = powering = sticking = false;
         group = -1;
         proposing = null;
         moving = 0;
@@ -1743,6 +1757,18 @@ public class SettingsApp extends App {
             }
             case LOCK_ROW -> cfg.autoLock = nextAutoLock(cfg.autoLock);
             case SHARE_ROW -> cfg.shareScreen = !cfg.shareScreen;
+            case KEYS_ROW -> cfg.keySounds = !cfg.keySounds;
+            case UPDATE_ROW -> {
+                phone.openApp(Apps.UPDATE, null);
+                phone.click();
+                return true;
+            }
+            case POWER_ROW -> {
+                powering = true;
+                group = -1;
+                phone.click();
+                return true;
+            }
             case VIEW_ROW -> {
                 styling = true;
                 group = -1;

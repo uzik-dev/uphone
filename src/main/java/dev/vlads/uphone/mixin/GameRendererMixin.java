@@ -25,6 +25,7 @@ public class GameRendererMixin {
     @Inject(method = "render()V", at = @At("TAIL"))
     private void uphone$frameDrawn(CallbackInfo ci) {
         dev.vlads.uphone.net.CallMedia.frameDrawn();
+        dev.vlads.uphone.apps.PhoneShot.frameDrawn();
     }
 
     @Inject(method = "renderLevel", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GameRenderer;render3dHud(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lnet/minecraft/client/renderer/state/OptionsRenderState;Z)V"))

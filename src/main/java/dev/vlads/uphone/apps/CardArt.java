@@ -97,6 +97,26 @@ final class CardArt {
         Draw.centered(g, s, cx, cy - 3.5f * scale, scale, color);
     }
 
+    /** The cloth of a card table: a darker rim, a lighter oval-cornered field, a faint weave and a stitched edge. */
+    static void felt(GuiGraphicsExtractor g, int base) {
+        felt(g, base, 104, 226);
+    }
+
+    /** The same on the field from {@code top} down {@code height}. */
+    static void felt(GuiGraphicsExtractor g, int base, float top, float height) {
+        int w = dev.vlads.uphone.ui.Phone.W;
+        Draw.rect(g, 0, 0, w, dev.vlads.uphone.ui.Phone.H, 0x40000000);
+        Draw.roundRect(g, 4, top, w - 8, height, 34, Draw.mix(base, 0xFF000000, 0.15f));
+        Draw.roundRect(g, 6, top + 2, w - 12, height - 4, 32, Draw.mix(base, 0xFFFFFFFF, 0.1f));
+        // The weave: thin lines of cloth, light and dark in turn.
+        for (float x = 14; x < w - 14; x += 6) Draw.rect(g, x, top + 12, 1, height - 24, (int) (x / 6) % 2 == 0 ? 0x0CFFFFFF : 0x08000000);
+        // The stitching along the edge.
+        for (float x = 22; x < w - 22; x += 7) {
+            Draw.rect(g, x, top + 7, 3, 1, 0x30FFFFFF);
+            Draw.rect(g, x, top + height - 8, 3, 1, 0x30FFFFFF);
+        }
+    }
+
     // ---- the deck of thirty-six ----
 
     static String rank(int rank) {

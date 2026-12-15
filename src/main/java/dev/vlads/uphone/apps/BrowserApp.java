@@ -133,7 +133,7 @@ public class BrowserApp extends App {
 
     private void tickPage() {
         // Flight mode takes the pages off the network too.
-        if (Minecraft.getInstance().player == null || PhoneConfig.get().airplane) {
+        if (Minecraft.getInstance().player == null || dev.vlads.uphone.net.Link.down()) {
             close();
             return;
         }
@@ -326,8 +326,8 @@ public class BrowserApp extends App {
 
     /** What is shown while there is no page. */
     void drawState(GuiGraphicsExtractor g) {
-        if (PhoneConfig.get().airplane) {
-            message(g, tr("uphone.browser.airplane"), 180, ink());
+        if (dev.vlads.uphone.net.Link.down()) {
+            message(g, tr(PhoneConfig.get().airplane ? "uphone.browser.airplane" : "uphone.status.no_signal"), 180, ink());
         } else if (!RINKU) {
             message(g, tr(needRinku()), 180, ink());
         } else if (broken || RinkuPage.failed()) {

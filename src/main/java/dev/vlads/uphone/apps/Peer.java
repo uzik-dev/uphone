@@ -13,21 +13,21 @@ import java.util.function.BiConsumer;
  * A short word from one phone to another for the small games between friends. The relay passes on only the tables it
  * knows by name, so these travel as the shared list's, under an id of their own that the list leaves alone.
  */
-final class Peer {
+public final class Peer {
     /** Below what the relay passes on in one frame; a changed message with its quotes fits. */
     private static final int MAX = 5000;
 
     private Peer() {
     }
 
-    static boolean send(String to, String kind, JsonObject o) {
+    public static boolean send(String to, String kind, JsonObject o) {
         if (!Relay.tables() || Messenger.blocked(to)) return false;
         o.addProperty("t", "peer");
         return Relay.table(List.of(to), "list", "x-" + kind, o.toString());
     }
 
     /** The same word to several: the relay takes three names a frame. */
-    static void sendAll(List<String> to, String kind, JsonObject o) {
+    public static void sendAll(List<String> to, String kind, JsonObject o) {
         if (!Relay.tables()) return;
         o.addProperty("t", "peer");
         String data = o.toString();
@@ -38,7 +38,7 @@ final class Peer {
     }
 
     /** {@code handler} gets the sender's nick and what was said. Nothing in it is to be trusted. */
-    static void on(String kind, BiConsumer<String, JsonObject> handler) {
+    public static void on(String kind, BiConsumer<String, JsonObject> handler) {
         Messenger.HANDLERS.merge("table", m -> {
             try {
                 if (!("x-" + kind).equals(m.get("id").getAsString()) || !"list".equals(m.get("app").getAsString())

@@ -26,6 +26,7 @@ import java.util.function.Consumer;
 abstract class CardApp extends GameApp implements CardTable.Game {
     private static final float LIST_Y = 76, ROW = 38, BOTTOM_Y = 394;
     private static final float HAND_TOP = 332, HAND_BOTTOM = 420;
+    private final EndScreen party = new EndScreen();
     static final float CARD_W = 36, CARD_H = 52;
     private static final int HOVER = 0x22FFFFFF;
     static final int SOFT = 0xFFB4C2D8, GOLD = 0xFFFFD23F, GREEN = 0xFF7DE08A, ORANGE = 0xFFFFB04A, WHITE = 0xFFFFFFFF;
@@ -110,7 +111,7 @@ abstract class CardApp extends GameApp implements CardTable.Game {
     private void invitedBy(String nick) {
         if (Messenger.muted(nick)) return;
         Banner.notify(this, title(), tr("uphone.battle.invites", PhoneConfig.nameOf(nick)));
-        Phone.alert(SoundEvents.NOTE_BLOCK_CHIME.value(), 1.6f, 0.6f);
+        Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 0.63f, 0.6f);
     }
 
     private boolean visible() {
@@ -149,7 +150,7 @@ abstract class CardApp extends GameApp implements CardTable.Game {
         if (turn && !wasTurn && !table.alone() && !visible()
                 && (table.hosting() || !Messenger.muted(table.hostNick()))) {
             Banner.notify(this, title(), tr("uphone.game.your_turn"));
-            Phone.alert(SoundEvents.NOTE_BLOCK_CHIME.value(), 1.6f, 0.6f);
+            Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 0.63f, 0.6f);
         }
         wasTurn = turn;
         if (!finished(v)) {
@@ -258,6 +259,12 @@ abstract class CardApp extends GameApp implements CardTable.Game {
 
     /** Over a finished game: a panel with the result and, for the dealer, the button to go on. */
     void result(GuiGraphicsExtractor g, double mx, double my, String title, List<String> lines, String go) {
+        result(g, mx, my, title, lines, go, false);
+    }
+
+    /** The same; confetti falls over a win. */
+    void result(GuiGraphicsExtractor g, double mx, double my, String title, List<String> lines, String go, boolean win) {
+        if (win) EndScreen.confetti(g, party.age(), 48);
         float h = 78 + lines.size() * 14;
         float y = Math.max(116, 210 - h / 2);
         Draw.roundRect(g, 10, y, Phone.W - 20, h, 12, 0xF4101420);
@@ -531,6 +538,7 @@ abstract class CardApp extends GameApp implements CardTable.Game {
     private void drawPlay(GuiGraphicsExtractor g, double mx, double my) {
         int[] v = table.view();
         if (v == null) return;
+        CardArt.felt(g, background());
         boolean sure = System.currentTimeMillis() - sureAt < SURE_MS;
         Draw.text(g, sure ? tr("uphone.battle.sure") : "< " + tr("uphone.battle.leave"), 8, Phone.STATUS + 6,
                 sure ? ORANGE : 0xFF8CC4FF);

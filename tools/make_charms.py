@@ -628,6 +628,51 @@ def HEART_RIGHT():
     half_heart(1)
 
 
+def half_shape(full, side, mat, at, silver):
+    """Half of any outline, broken along a zigzag crack; side -1 is the left one. The two halves of a pair hang from the
+    same spot and fit together when put side by side."""
+    top, bottom = max(z for x, z in full if abs(x) < 2 and z > 0), min(z for x, z in full)
+    curve = [(x, z) for x, z in full if x * side > 1.5]
+    curve.sort(key=lambda p: math.atan2(p[0] * side, p[1]))  # from the notch round to the point
+    unit = (top - bottom) / 72
+    crack = [(0, bottom), (side * -8 * unit, bottom + 14 * unit), (side * 5 * unit, bottom + 26 * unit),
+             (side * -8 * unit, bottom + 38 * unit), (0, top)]
+    outline = [(0, top)] + curve + crack[:-1]
+    middle = side * max(abs(x) for x, z in full) / 2
+    eyelet(silver)
+    puffy([(x - middle, z) for x, z in outline], 13, mat, at=at, flat=0.75)
+
+
+def star_outline():
+    points = []
+    for i in range(10):
+        a = math.radians(90 + 36 * i)
+        r = 42 if i % 2 == 0 else 20
+        points.append((r * math.cos(a), r * math.sin(a)))
+    return [(p[0] + (q[0] - p[0]) * k / 4, p[1] + (q[1] - p[1]) * k / 4)
+            for p, q in zip(points, points[1:] + points[:1]) for k in range(4)]
+
+
+def disc_outline(r, n=64):
+    return [(r * math.sin(math.tau * i / n), r * math.cos(math.tau * i / n)) for i in range(n)]
+
+
+def STAR_LEFT():
+    half_shape(star_outline(), -1, material("star_l", "#ffc233", metal=0.8, rough=0.3), (0, 0, -48), steel())
+
+
+def STAR_RIGHT():
+    half_shape(star_outline(), 1, material("star_r", "#e4e8f4", metal=0.85, rough=0.28), (0, 0, -48), gold())
+
+
+def SUN_HALF():
+    half_shape(disc_outline(36), -1, material("sun", "#ff9f1c", rough=0.2, coat=1), (0, 0, -42), steel())
+
+
+def MOON_HALF():
+    half_shape(disc_outline(36), 1, material("moon", "#6c7be0", rough=0.2, coat=1), (0, 0, -42), gold())
+
+
 # ---- headphones ----
 # Laid out round a head: x to the player's left, -y the face, z up from the chin; ten units to a skin pixel. The head is
 # 80 wide and its second skin layer 90. What is worn is set a little into the head, so that it does not float beside it:
@@ -726,7 +771,7 @@ def UPODS_MAX(ear, worn=False):
 
 
 CHARMS = [HEART, STAR, CAT, CLOVER, GEM, SKULL, MOON, KEY, MUSHROOM, PAW, FLOWER, CROWN, SWORD, BEAR,
-          XMAS_BALL, SNOWMAN, GIFT, GOLD_CAT, GLOW_SKULL, HEART_LEFT, HEART_RIGHT]
+          XMAS_BALL, SNOWMAN, GIFT, GOLD_CAT, GLOW_SKULL, HEART_LEFT, HEART_RIGHT, STAR_LEFT, STAR_RIGHT, SUN_HALF, MOON_HALF]
 # name, how far from the middle of the head each side sits, and how wide the picture of them alone is
 BUDS = [(WIRED, 41, 70), (UPODS, 41, 70), (UPODS_PRO2, 41, 62), (UPODS_MAX, 43, 150), (BUDS3, 41, 70), (GOOZLE_BUDS, 41, 62)]
 

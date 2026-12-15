@@ -9,8 +9,8 @@ import net.minecraft.client.resources.language.I18n;
 /** Settings → look and comfort: the theme, the sizes, the shaking, a slow game and the torch. */
 final class DisplayPage {
     private static final float TOP = 76, ROW = 30;
-    private static final int THEME = 0, SIZE = 1, TEXT = 2, VIBRATION = 3, SLOW = 4, TORCH = 5, REPLY = 6, SHADERS = 7;
-    private static final String[] NAMES = {"theme", "size", "text", "vibration", "slow", "torch", "reply", "shaders"};
+    private static final int THEME = 0, SIZE = 1, TEXT = 2, VIBRATION = 3, SLOW = 4, TORCH = 5, REPLY = 6, SHADERS = 7, EFFECTS = 8;
+    private static final String[] NAMES = {"theme", "size", "text", "vibration", "slow", "torch", "reply", "shaders", "effects"};
     private static final int[] TEXT_SIZES = {100, 115, 130, 150};
 
     private DisplayPage() {
@@ -34,6 +34,7 @@ final class DisplayPage {
                 case SIZE -> stepper(g, cfg.uiScale + "%", y);
                 case REPLY -> Ui.toggle(g, w - 58, y - 6, cfg.autoReply);
                 case SHADERS -> Ui.toggle(g, w - 58, y - 6, cfg.shaderPhone);
+                case EFFECTS -> Ui.toggle(g, w - 58, y - 6, cfg.screenEffects);
                 default -> stepper(g, String.valueOf(cfg.torchLevel), y);
             }
         }
@@ -74,6 +75,7 @@ final class DisplayPage {
             case SLOW -> cfg.lowFpsSaver = !cfg.lowFpsSaver;
             case REPLY -> cfg.autoReply = !cfg.autoReply;
             case SHADERS -> cfg.shaderPhone = !cfg.shaderPhone;
+            case EFFECTS -> cfg.screenEffects = !cfg.screenEffects;
             default -> cfg.torchLevel = Math.max(1, Math.min(15, cfg.torchLevel + step));
         }
         cfg.save();

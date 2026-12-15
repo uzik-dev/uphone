@@ -98,8 +98,14 @@ final class Widgets {
     }
 
     static void drawPage(GuiGraphicsExtractor g, double mx, double my, float left, float width, boolean live) {
-        Draw.clip(g, left, TOP - 4, left + width, BOTTOM); // cards that do not fit are rolled to, not under the dock
-        draw(g, mx, my > BOTTOM ? -1 : my, page(left, width), live);
+        drawPage(g, mx, my, left, width, live, 0);
+    }
+
+    /** The same while the home screen slides: moved by {@code dx}, and only the part still over the display is drawn. */
+    static void drawPage(GuiGraphicsExtractor g, double mx, double my, float left, float width, boolean live, float dx) {
+        // cards that do not fit are rolled to, not under the dock
+        Draw.clip(g, left + Math.max(dx, 0), TOP - 4, left + width + Math.min(dx, 0), BOTTOM);
+        draw(g, mx, my > BOTTOM ? -1 : my, page(left + dx, width), live);
         g.disableScissor();
     }
 

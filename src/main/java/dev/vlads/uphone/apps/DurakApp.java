@@ -14,6 +14,7 @@ public class DurakApp extends CardApp {
     private static final float TABLE_W = 34, TABLE_H = 50;
     private static final int BG = 0xFF0F3B2A;
 
+    private final Glide glide = new Glide();
     private int[] data;
     private DurakRules.View shown;
     /** A card chosen to beat with, when it could beat more than one; -1 for none. */
@@ -214,11 +215,23 @@ public class DurakApp extends CardApp {
 
         int card = chosen(v);
         List<Integer> places = card < 0 ? List.of() : targets(v, card);
+        // Cards travel: one played from a hand glides to the table, one the others played flies in from their side,
+        // the ones dealt come from the pile and turn over on the way.
+        glide.begin();
+        float fromTop = Phone.W / 2f - TABLE_W / 2;
         for (int i = 0; i < v.attack.length; i++) {
             float[] at = place(i);
             if (places.contains(i)) Draw.roundRect(g, at[0] - 3, at[1] - 3, TABLE_W + 6, TABLE_H + 6, 7, GOLD);
-            CardArt.playing(g, v.attack[i], at[0], at[1], TABLE_W, TABLE_H, false);
-            if (v.defence[i] >= 0) CardArt.playing(g, v.defence[i], at[0] + 11, at[1] + 14, TABLE_W, TABLE_H, false);
+            Glide.Pose p = glide.at(v.attack[i], at[0], at[1], fromTop, 70, true, true);
+            final int shownCard = v.attack[i];
+            Glide.draw(g, p, TABLE_W, TABLE_H, (gg, x, y) -> CardArt.playing(gg, shownCard, x, y, TABLE_W, TABLE_H, false),
+                    (gg, x, y) -> CardArt.playingBack(gg, x, y, TABLE_W, TABLE_H));
+            if (v.defence[i] >= 0) {
+                Glide.Pose d = glide.at(v.defence[i], at[0] + 11, at[1] + 14, fromTop, 70, true, true);
+                final int beat = v.defence[i];
+                Glide.draw(g, d, TABLE_W, TABLE_H, (gg, x, y) -> CardArt.playing(gg, beat, x, y, TABLE_W, TABLE_H, false),
+                        (gg, x, y) -> CardArt.playingBack(gg, x, y, TABLE_W, TABLE_H));
+            }
         }
 
         if (!v.over()) {
@@ -235,18 +248,21 @@ public class DurakApp extends CardApp {
         boolean any = false;
         for (int p : v.playable) any |= p == 1;
         for (int i = 0; i < v.hand.length; i++) {
-            float y = at[i][1] - (v.playable[i] == 1 ? 5 : 0);
-            if (v.hand[i] == card) {
-                y -= 6;
-                Draw.roundRect(g, at[i][0] - 2.5f, y - 2.5f, CARD_W + 5, CARD_H + 5, 7, GOLD);
-            }
-            CardArt.playing(g, v.hand[i], at[i][0], y, CARD_W, CARD_H, any && v.playable[i] != 1);
+            Glide.Pose p = glide.at(v.hand[i], at[i][0], at[i][1], 20, 112, true, true);
+            float lift = (v.playable[i] == 1 ? 5 : 0) + (v.hand[i] == card ? 6 : 0);
+            p.y -= lift;
+            if (v.hand[i] == card && p.visible) Draw.roundRect(g, p.x - 2.5f, p.y - 2.5f, CARD_W + 5, CARD_H + 5, 7, GOLD);
+            final int shownCard = v.hand[i];
+            final boolean dim = any && v.playable[i] != 1;
+            Glide.draw(g, p, CARD_W, CARD_H, (gg, x, y) -> CardArt.playing(gg, shownCard, x, y, CARD_W, CARD_H, dim),
+                    (gg, x, y) -> CardArt.playingBack(gg, x, y, CARD_W, CARD_H));
         }
+        glide.end();
 
         if (v.over()) {
             String title = v.loser == DurakRules.DRAW ? tr("uphone.duel.draw")
                     : v.loser == v.me ? tr("uphone.durak.you_fool") : tr("uphone.game.won");
-            result(g, mx, my, title, resultLines(v), tr("uphone.game.again"));
+            result(g, mx, my, title, resultLines(v), tr("uphone.game.again"), v.loser != DurakRules.DRAW && v.loser != v.me);
         }
     }
 }

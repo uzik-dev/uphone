@@ -115,7 +115,7 @@ public final class Waypoint {
         lastX = Double.NaN;
         clear();
         Banner.notify(Apps.PLACES, I18n.get("uphone.waypoint.arrived"), t.name);
-        Phone.alert(SoundEvents.NOTE_BLOCK_CHIME.value(), 1.6f, 0.7f);
+        Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 0.63f, 0.7f);
     }
 
     /** The HUD element. */

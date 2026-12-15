@@ -204,7 +204,8 @@ public class MinesApp extends GameApp {
         Draw.centered(g, tr(flagging ? "uphone.game.flag_on" : "uphone.game.flag_off"), b[0] + b[2] / 2, b[1] + b[3] / 2 - 4,
                 0xFFFFFFFF);
         if (over) {
-            over(g, mx, my, tr(won ? "uphone.game.won" : "uphone.game.boom"), seconds() + "s", record);
+            over(g, mx, my, tr(won ? "uphone.game.won" : "uphone.game.boom"), seconds() + "s", record, won,
+                    best() > 0 ? tr("uphone.game.best", best() + "s") : null);
         }
     }
 }

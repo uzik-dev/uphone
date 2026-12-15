@@ -383,7 +383,7 @@ public class BattleApp extends GameApp {
     private void alert(String key) {
         if (Messenger.muted(opponent)) return;
         Banner.notify(this, title(), tr(key));
-        Phone.alert(SoundEvents.NOTE_BLOCK_CHIME.value(), 1.6f, 0.6f);
+        Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 0.63f, 0.6f);
     }
 
     private void finish(boolean victory, String line) {
@@ -445,7 +445,7 @@ public class BattleApp extends GameApp {
         calledAt = now;
         if (again || Messenger.muted(from)) return;
         Banner.notify(this, title(), tr("uphone.battle.invites", PhoneConfig.nameOf(from)));
-        Phone.alert(SoundEvents.NOTE_BLOCK_CHIME.value(), 1.6f, 0.6f);
+        Phone.alert(SoundEvents.NOTE_BLOCK_BELL.value(), 0.63f, 0.6f);
     }
 
     /** A "game" frame from the relay, whether the app is on screen or not. */
@@ -938,7 +938,7 @@ public class BattleApp extends GameApp {
             if (best() > 0) Draw.text(g, tr("uphone.game.wins", best()), x, ownY() + 54, GOLD);
         }
         if (!started) blue(g, mx, my, button(0, 1), tr("uphone.game.shuffle"));
-        if (over) over(g, mx, my, tr(won ? "uphone.game.won" : "uphone.game.lost"), String.valueOf(best()), record);
+        if (over) over(g, mx, my, tr(won ? "uphone.game.won" : "uphone.game.lost"), String.valueOf(best()), record, won, null);
     }
 
     private void renderDuel(GuiGraphicsExtractor g, double mx, double my) {

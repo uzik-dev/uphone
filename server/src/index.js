@@ -62,6 +62,8 @@ Object.assign(PRICES, { e2: 250, e3: 500, e4: 250, e5: 200, e6: 150 });
 for (let i = 1; i <= 10; i++) PRICES["s" + i] = 50;
 for (const i of [15, 16, 17, 20, 21]) PRICES["h" + i] = 200;
 for (const i of [18, 19]) PRICES["h" + i] = 300;
+// The later paired halves (h22 is the charm with a picture of one's own): stars, a sun and a moon; priced like the hearts.
+for (const i of [23, 24, 25, 26]) PRICES["h" + i] = 200;
 const SEASONAL = ["h15", "h16", "h17"]; // New Year's: on sale until the middle of January
 const SEASON_END = Date.UTC(2027, 0, 15);
 // Phone numbers: everyone gets a random one of eight digits, and the nine made of one digit are sold ("n" + number),
@@ -142,6 +144,28 @@ const FEED_ALL_PER_HOUR = 30; // posts of all players together, so that many nam
 const FEED_TEXT = 140;
 const FEED_PER_10S = 60; // its pages, likes and photos, counted apart so that scrolling holds up no message
 const FEED_TYPES = ["feed", "feed_post", "feed_like", "feed_delete", "feed_comments", "feed_comment", "feed_comment_delete", "feed_part"];
+const LIKES_PER_HOUR = 200; // likes and takings back of one player, in the feed and among the loops together
+// Loops: short videos one swipes through, one after the other. They are made like the feed's videos (a clip in up to four
+// parts, each no bigger than a photo), so one is at most 4 * MAX_MEDIA, about 1.3 MB; the newest 200 are kept, and no more
+// than LOOP_BYTES whatever they weigh, so that the free database is not filled.
+const LOOP_TYPES = ["loop_list", "loop_post", "loop_like", "loop_delete"];
+const LOOP_PAGE = 6;
+const LOOP_KEEP = 200;
+const LOOP_BYTES = 250_000_000;
+const LOOP_PER_HOUR = 3; // loops of one player
+const LOOP_ALL_PER_HOUR = 40; // loops of all players together
+const LOOP_PER_DAY = 10;
+const LOOP_TEXT = 100;
+const LOOP_MAGIC = [0x55, 0x50, 0x56, 0x31]; // "UPV1": what the phone's clips start with
+// Gifts: a thing bought for another player. The order stays the payer's; it names who gets the thing once it is paid for.
+const GIFTS_WAITING = 5; // gifts one player may have waiting for money
+// Connections and new names, counted by the address Cloudflare saw (a hash of it is kept, never the address itself). The
+// limits are for a house, a school or a server's whole crowd behind one address, not for one script.
+const IP_SOCKETS = 40; // open connections from one address
+const IP_CONNECTS_PER_MINUTE = 30;
+const IP_CONNECTS_PER_HOUR = 200;
+const IP_NEW_NICKS_PER_HOUR = 5;
+const IP_NEW_NICKS_PER_DAY = 12;
 const COMMENT_TEXT = 140;
 const COMMENTS_PER_HOUR = 30; // of one player
 const COMMENTS_PER_POST = 100; // newest kept and shown
@@ -261,6 +285,7 @@ export class Hub extends DurableObject {
     this.gameRate = new Map();
     this.tableRate = new Map();
     this.feedRate = new Map();
+    this.ipRate = new Map(); // address hash -> {minute, perMinute}: only to answer a burst quickly; the hour's count is in "hits"
     this.radioRate = new Map();
     this.bazaarRate = new Map();
     this.blockCache = new Map(); // owner -> Set of the nicks they blocked
@@ -377,6 +402,21 @@ export class Hub extends DurableObject {
         CREATE TABLE IF NOT EXISTS health (nick TEXT PRIMARY KEY COLLATE NOCASE, steps INTEGER NOT NULL, mined INTEGER NOT NULL, deaths INTEGER NOT NULL, ts INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS health_to (nick TEXT NOT NULL COLLATE NOCASE, friend TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY (nick, friend));
       `);
+      this.sql.exec(`
+        CREATE TABLE IF NOT EXISTS loops (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT NOT NULL COLLATE NOCASE, text TEXT NOT NULL, parts INTEGER NOT NULL, size INTEGER NOT NULL, ts INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS loop_parts (clip INTEGER NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (clip, part));
+        CREATE TABLE IF NOT EXISTS loop_likes (clip INTEGER NOT NULL, nick TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY (clip, nick));
+        CREATE INDEX IF NOT EXISTS loops_nick ON loops (nick, ts);
+        CREATE TABLE IF NOT EXISTS hits (kind TEXT NOT NULL, k TEXT NOT NULL, hour INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (kind, k));
+        CREATE TABLE IF NOT EXISTS ip_nicks (ip TEXT NOT NULL, nick TEXT NOT NULL COLLATE NOCASE, ts INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS ip_nicks_ip ON ip_nicks (ip, ts);
+      `);
+      try {
+        // Who a thing bought with this order is for; empty when it is for the buyer.
+        this.sql.exec("ALTER TABLE orders ADD COLUMN gift TEXT COLLATE NOCASE");
+      } catch {
+        // already there
+      }
       try {
         // How many parts the video of a post has; empty for a photo.
         this.sql.exec("ALTER TABLE feed ADD COLUMN video INTEGER");
@@ -428,11 +468,48 @@ export class Hub extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/admin")) return this.admin(request, url);
+    // Cloudflare puts the address of the phone in this header. A local run has none, or the machine's own address (every
+    // test and every player of a local relay is that one), and counting those would shut them out.
+    const address = request.headers.get("CF-Connecting-IP");
+    const local = !address || address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+    const ip = local ? null : (await sha256("uphone-ip:" + address)).slice(0, 16);
+    if (ip && this.tooManyConnections(ip)) return new Response("Too many connections", { status: 429, headers: { "Retry-After": "60" } });
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ nick: null });
+    server.serializeAttachment({ nick: null, ip });
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** Counts a new connection from this address; true when it is one too many. */
+  tooManyConnections(ip) {
+    const now = Date.now();
+    let r = this.ipRate.get(ip);
+    if (!r || now - r.minute > 60_000) {
+      if (this.ipRate.size > 5000) this.ipRate.clear();
+      r = { minute: now, perMinute: 0 };
+      this.ipRate.set(ip, r);
+    }
+    // A refused connection costs nothing but this answer: the count is written only for those let in.
+    if (++r.perMinute > IP_CONNECTS_PER_MINUTE) return true;
+    let open = 0;
+    for (const ws of this.ctx.getWebSockets()) if (ws.deserializeAttachment()?.ip === ip) open++;
+    return open >= IP_SOCKETS || this.hourlyOver("ip", ip, IP_CONNECTS_PER_HOUR);
+  }
+
+  /**
+   * Counts one more of this kind for this key in the hour of the clock, in the database, so that a pause (the object
+   * sleeps after a few idle seconds and forgets what it holds in memory) gives no new start. True, and nothing written,
+   * when the hour already holds the most.
+   */
+  hourlyOver(kind, key, max) {
+    const hour = Math.floor(Date.now() / 3_600_000);
+    const row = this.sql.exec("SELECT hour, n FROM hits WHERE kind = ? AND k = ?", kind, key).toArray()[0];
+    const n = row?.hour === hour ? row.n : 0;
+    if (n >= max) return true;
+    if (!row || row.hour !== hour) this.sql.exec("DELETE FROM hits WHERE hour < ?", hour);
+    this.sql.exec("INSERT OR REPLACE INTO hits (kind, k, hour, n) VALUES (?, ?, ?, ?)", kind, key, hour, n + 1);
+    return false;
   }
 
   // ---- connections ----
@@ -532,6 +609,8 @@ export class Hub extends DurableObject {
     const have = new Set(this.owned(nick));
     const gone = new Set(this.gone());
     const seller = nick.toLowerCase() === SELLER;
+    // On a server that is not one of the two where things are sold, the phone says so and everything is free to wear.
+    const free = m.free === true;
     // A personal case is its owner's alone: others see a bare phone.
     const worn = (kind, n) => {
       const item = kind + n;
@@ -540,7 +619,7 @@ export class Hub extends DurableObject {
       if (item === CUSTOM_CHARM || item === CUSTOM_STICKER) return have.has(item) || seller ? n : 0;
       if (have.has(item)) return n;
       if (gone.has(item)) return 0;
-      return seller || !this.priceOf(item, nick) ? n : 0;
+      return seller || free || !this.priceOf(item, nick) ? n : 0;
     };
     const make = worn("p", asked); // a model that was not paid for is shown as the first one
     const stickers = (Array.isArray(m.st) ? m.st.slice(0, 3) : []).filter(
@@ -548,7 +627,7 @@ export class Hub extends DurableObject {
     const spot = Number.isInteger(m.a) && m.a >= 0 && m.a < 8 ? m.a : 0;
     const pair = typeof m.pr === "string" && isNick(m.pr) ? m.pr.toLowerCase() : "";
     this.keep(ws, { nick, spot, pair, buds: worn("e", part(m.b)), charm: worn("h", part(m.h)), stickers, phone: m.on === true, look: make * 10 + color + (m.s === true ? 100 : 0), ear: m.e === true, shut: m.f === true,
-      cracked: Number.isInteger(m.x) && m.x > 0 && m.x <= 3 ? m.x : 0,
+      cracked: Number.isInteger(m.x) && m.x > 0 && m.x <= 4 ? m.x : 0,
       style: worn("c", part(m.k)) * 100 + worn("h", part(m.h)) });
     this.pushPhones();
   }
@@ -789,7 +868,7 @@ export class Hub extends DurableObject {
     }
     // The same for headphones, stickers and the later charms.
     if (!this.sql.exec("SELECT 1 FROM users WHERE nick = ? AND wear = 1", SELLER).toArray().length) {
-      for (const item of Object.keys(shop)) if (/^[es]\d|^h(1[5-9]|2[0-2])$/.test(item)) delete shop[item];
+      for (const item of Object.keys(shop)) if (/^[es]\d|^h(1[5-9]|2[0-6])$/.test(item)) delete shop[item];
     }
     if (!this.takesRequests()) delete shop.s99; // the same for the sticker with the buyer's own picture
     const out = { shop, gone, extra, ...states };
@@ -938,11 +1017,12 @@ export class Hub extends DurableObject {
   ordersFor(nick) {
     const rows = nick.toLowerCase() === SELLER
       // A seller's phone too old to mark them is not shown orders without money: they would look paid for.
-      ? this.sql.exec(`SELECT nick, item, price, away, place, ores FROM orders ${this.takesRequests() ? "" : "WHERE away IS NULL"}
+      ? this.sql.exec(`SELECT nick, item, price, away, place, ores, gift FROM orders ${this.takesRequests() ? "" : "WHERE away IS NULL"}
           ORDER BY ts LIMIT ?`, MAX_ORDERS)
       // A personal order made for an earlier picture is not the buyer's any more: the new one is not paid for.
-      : this.sql.exec(`SELECT nick, item, price, away, place, ores FROM orders o WHERE nick = ? ${CURRENT} ORDER BY ts`, nick);
-    return rows.toArray();
+      : this.sql.exec(`SELECT nick, item, price, away, place, ores, gift FROM orders o WHERE nick = ? ${CURRENT} ORDER BY ts`, nick);
+    // A gift is named only where it is set; an older phone does not look for the field, a null would be one more thing to read.
+    return rows.toArray().map((r) => (r.gift ? r : (delete r.gift, r)));
   }
 
   pushOrders(nick) {
@@ -950,7 +1030,42 @@ export class Hub extends DurableObject {
     if (nick.toLowerCase() === SELLER) this.pushCashier(); // what changed for the seller may have changed for the cashier
   }
 
+  /**
+   * A thing bought for another player ("gift": their nick; "to" already names the owner of a number on sale): the buyer
+   * pays as always and the order names who gets it. Only what the shop
+   * sells to everyone at one price (no numbers, no personal pictures, nothing only the seller wears).
+   */
+  checkGift(ws, nick, m) {
+    const fail = (code) => {
+      this.send(ws, { t: "shop_error", code });
+      return null;
+    };
+    if (!isNick(m.gift) || m.gift.toLowerCase() === nick.toLowerCase()) return fail("gift_to");
+    const item = m.item;
+    if (typeof item !== "string" || !SHOP_ITEM.test(item) || asksOf(item) || OWNER_ITEMS.has(item)) return fail("gift_item");
+    const price = this.priceOf(item, nick);
+    if (price === undefined || price === 0 || this.gone().includes(item)) return fail("gift_item");
+    const to = this.sql.exec("SELECT nick FROM users WHERE nick = ?", m.gift).toArray()[0]?.nick;
+    // A player who blocked the buyer (or was blocked by them) is not found at all.
+    if (!to || this.apart(nick, to)) return fail("gift_to");
+    if (this.owned(to).includes(item)) return fail("gift_has");
+    const waiting = this.sql.exec("SELECT COUNT(*) AS n FROM orders WHERE nick = ? AND gift IS NOT NULL AND ts > ? AND item <> ?",
+      nick, Date.now() - WANT_MS, item).one().n;
+    if (waiting >= GIFTS_WAITING) return fail("gift_many");
+    return to;
+  }
+
   buy(ws, nick, m) {
+    const self = typeof m.gift === "string" && m.gift.toLowerCase() === nick.toLowerCase();
+    if (m.gift !== undefined && m.gift !== null && !self && typeof m.item === "string") {
+      const to = this.checkGift(ws, nick, m);
+      if (!to) return;
+      if (m.away === true) return this.request(ws, nick, m.item, m.place, to);
+      this.order(nick, m.item, false, false, to);
+      this.pushOrders(nick);
+      this.pushOrders(SELLER);
+      return;
+    }
     // Only the shop's own things are asked for without money: a number is one player's, and another's is theirs.
     if (m.away === true && !SHOP_ITEM.test(m.item ?? "")) return this.send(ws, { t: "error", code: "bad_item" });
     if (typeof m.item === "string" && MARKET_ITEM.test(m.item)) return this.buyMarket(ws, nick, m);
@@ -960,13 +1075,13 @@ export class Hub extends DurableObject {
     if (this.owned(nick).includes(m.item)) return this.send(ws, { t: "owned", items: this.owned(nick) });
     if (price === 0 || this.gone().includes(m.item)) return this.send(ws, { t: "error", code: "bad_item" });
     if (m.away === true) return this.request(ws, nick, m.item, m.place);
-    this.order(nick, m.item);
+    this.order(nick, m.item); // for oneself: it ends a gift order of the same thing
     this.pushOrders(nick);
     this.pushOrders(SELLER);
   }
 
   /** From another server no money can be sent: the order waits for the seller to say yes. */
-  request(ws, nick, item, place) {
+  request(ws, nick, item, place, gift = null) {
     const ore = place === ORE_PLACE && !!this.cashier().active;
     if (!ore && !this.takesRequests()) {
       this.pushOrders(nick); // the phone already shows it as sent
@@ -979,14 +1094,14 @@ export class Hub extends DurableObject {
       this.send(ws, { t: "shop_error", code: "waiting" });
     } else if (waiting.filter((o) => o.away && o.item !== item).length >= MAX_REQUESTS
         || this.sql.exec("SELECT COUNT(*) AS n FROM orders WHERE away = 1").one().n >= MAX_OPEN_REQUESTS
-        || !this.order(nick, item, true, ore)) {
+        || !this.order(nick, item, true, ore, gift)) {
       this.send(ws, { t: "shop_error", code: "too_many" });
     }
     this.pushOrders(nick);
     this.pushOrders(SELLER);
   }
 
-  order(nick, item, away = false, ore = false) {
+  order(nick, item, away = false, ore = false, gift = null) {
     // One buyer cannot fill the list: there are only so many items.
     const count = this.sql.exec("SELECT COUNT(*) AS n FROM orders").one().n;
     // A number being paid for right now is never the one thrown out.
@@ -999,16 +1114,24 @@ export class Hub extends DurableObject {
         Date.now() - RESERVE_MS);
     }
     const price = this.priceOf(item, nick) ?? null;
-    this.sql.exec("INSERT OR REPLACE INTO orders (nick, item, ts, price, away, place, ores) VALUES (?, ?, ?, ?, ?, ?, ?)", nick, item,
-      Date.now(), price, away ? 1 : null, ore ? ORE_PLACE : null, ore ? Math.ceil(price / this.cashier().rate) : null);
+    this.sql.exec("INSERT OR REPLACE INTO orders (nick, item, ts, price, away, place, ores, gift) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", nick, item,
+      Date.now(), price, away ? 1 : null, ore ? ORE_PLACE : null, ore ? Math.ceil(price / this.cashier().rate) : null, gift);
     return true;
   }
 
   unlock(buyer, item) {
-    const fresh = !this.owned(buyer).includes(item);
-    this.sql.exec("INSERT OR IGNORE INTO unlocks (nick, item, ts) VALUES (?, ?, ?)", buyer, item, Date.now());
+    // An order paid for may be a gift: then the thing goes to the one it names (to the payer if they have it already).
+    const gift = this.sql.exec("SELECT gift FROM orders WHERE nick = ? AND item = ?", buyer, item).toArray()[0]?.gift ?? null;
+    const target = gift && !this.owned(gift).includes(item) ? gift : buyer;
+    const fresh = !this.owned(target).includes(item);
+    this.sql.exec("INSERT OR IGNORE INTO unlocks (nick, item, ts) VALUES (?, ?, ?)", target, item, Date.now());
     this.sql.exec("DELETE FROM orders WHERE nick = ? AND item = ?", buyer, item);
-    this.sendTo(buyer, { t: "owned", items: this.owned(buyer), ...(fresh ? { fresh: item } : {}) });
+    this.sendTo(target, { t: "owned", items: this.owned(target), ...(fresh ? { fresh: item } : {}) });
+    if (target !== buyer) {
+      this.sendTo(target, { t: "gift", from: buyer, item });
+      this.sendTo(buyer, { t: "gift_sent", to: target, item });
+      this.pushOrders(target);
+    }
     this.pushOrders(buyer);
     this.pushOrders(SELLER);
   }
@@ -1096,7 +1219,7 @@ export class Hub extends DurableObject {
     if (m.t === "cashier_set") {
       // The count of what was handed out goes on for the same player and starts anew for another.
       this.sql.exec(`UPDATE cashiers SET sold = CASE WHEN nick = ? THEN sold ELSE 0 END, ores = CASE WHEN nick = ? THEN ores ELSE 0 END,
-        nick = ?, key_hash = ?, active = 0 WHERE place = ?`, m.nick, m.nick, m.nick, hash, ORE_PLACE);
+        nick = ?, key_hash = ?, active = 1 WHERE place = ?`, m.nick, m.nick, m.nick, hash, ORE_PLACE);
     } else if (m.t === "cashier_revoke") {
       this.sql.exec("UPDATE cashiers SET nick = NULL, key_hash = NULL, active = 0, sold = 0, ores = 0 WHERE place = ?", ORE_PLACE);
     } else {
@@ -1585,7 +1708,7 @@ export class Hub extends DurableObject {
     const table = data.startsWith('{"t":"table"');
     // The photo feed, and its photos by their "f-" ids; a photo that is dropped is asked for again by the phone.
     const feedPhoto = data.startsWith('{"t":"media","id":"f-');
-    const feed = feedPhoto || data.startsWith('{"t":"feed') || data.startsWith('{"t":"story');
+    const feed = feedPhoto || data.startsWith('{"t":"feed') || data.startsWith('{"t":"story') || data.startsWith('{"t":"loop');
     const bazaar = data.startsWith('{"t":"market');
     if (feed) {
       if (this.limited(ws, this.feedRate, FEED_PER_10S)) return feedPhoto ? undefined : this.send(ws, { t: "feed_error", code: "slow_down" });
@@ -1619,7 +1742,7 @@ export class Hub extends DurableObject {
     if (table && m.t !== "table") return;
     if (bazaar && !BAZAAR_TYPES.includes(m.t)) return;
     // Under the feed's count only the feed's photos are served: a second "id" in the frame must not name a chat's.
-    if (feed && !(feedPhoto ? m.t === "media" && typeof m.id === "string" && m.id.startsWith("f-") : FEED_TYPES.includes(m.t) || STORY_TYPES.includes(m.t))) return;
+    if (feed && !(feedPhoto ? m.t === "media" && typeof m.id === "string" && m.id.startsWith("f-") : FEED_TYPES.includes(m.t) || STORY_TYPES.includes(m.t) || LOOP_TYPES.includes(m.t))) return;
     const nick = this.nickOf(ws);
     if (m.t === "hello") return this.hello(ws, m);
     if (!nick) return this.send(ws, { t: "error", code: "not_logged_in" });
@@ -1688,6 +1811,10 @@ export class Hub extends DurableObject {
         case "feed_comment": return this.comment(ws, nick, m);
         case "feed_comment_delete": return this.commentDelete(ws, nick, m);
         case "feed_part": return this.feedPart(ws, nick, m);
+        case "loop_list": return this.loopList(ws, nick, m);
+        case "loop_post": return this.loopPost(ws, nick, m);
+        case "loop_like": return this.loopLike(ws, nick, m);
+        case "loop_delete": return this.loopDelete(ws, nick, m);
         case "story_list": return this.send(ws, this.storiesFor(nick));
         case "story_post": return this.storyPost(ws, nick, m);
         case "story_del": return this.storyDelete(ws, nick, m);
@@ -1760,10 +1887,18 @@ export class Hub extends DurableObject {
     if (!isNick(m.nick ?? "")) return this.send(ws, { t: "error", code: "bad_nick" });
     if (typeof m.token !== "string" || m.token.length < 16 || m.token.length > 200) return this.send(ws, { t: "error", code: "bad_token" });
     const hash = await sha256(m.token);
-    const row = this.sql.exec("SELECT nick, token_hash FROM users WHERE nick = ?", m.nick).toArray()[0];
+    const row = this.sql.exec("SELECT nick, token_hash, digits, phones, wear, requests, dark FROM users WHERE nick = ?", m.nick).toArray()[0];
     let nick = m.nick;
+    const before = ws.deserializeAttachment();
     if (!row) {
+      // A script that makes a name after name from one address is stopped; the real players of a house are not.
+      if (before?.ip && this.tooManyNicks(before.ip)) {
+        this.send(ws, { t: "error", code: "too_many_nicks" });
+        ws.close(4002, "too_many_nicks");
+        return;
+      }
       this.sql.exec("INSERT INTO users (nick, token_hash, created, last_seen) VALUES (?, ?, ?, ?)", nick, hash, Date.now(), Date.now());
+      if (before?.ip) this.sql.exec("INSERT INTO ip_nicks (ip, nick, ts) VALUES (?, ?, ?)", before.ip, nick, Date.now());
     } else if (row.token_hash !== hash) {
       this.send(ws, { t: "error", code: "nick_taken" });
       ws.close(4001, "nick_taken");
@@ -1771,13 +1906,18 @@ export class Hub extends DurableObject {
     } else {
       nick = row.nick;
     }
-    this.sql.exec("UPDATE users SET digits = ?, phones = ?, wear = ?, requests = ?, dark = ? WHERE nick = ?",
-      m.digits === DIGITS ? DIGITS : null, m.phones === true ? 1 : null, m.wear === true ? 1 : null,
-      m.requests === true ? 1 : null, m.dark === true ? 1 : null, nick);
+    // Written only when something changed: a phone that comes back again and again costs no writes.
+    const flags = [m.digits === DIGITS ? DIGITS : null, m.phones === true ? 1 : null, m.wear === true ? 1 : null,
+      m.requests === true ? 1 : null, m.dark === true ? 1 : null];
+    const known = row ? [row.digits, row.phones, row.wear, row.requests, row.dark] : null;
+    if (!known || flags.some((v, i) => v !== known[i])) {
+      this.sql.exec("UPDATE users SET digits = ?, phones = ?, wear = ?, requests = ?, dark = ? WHERE nick = ?", ...flags, nick);
+    }
     this.stopMusic(ws);
     this.radioOff(ws);
     this.radioLeave(ws);
-    ws.serializeAttachment({ nick });
+    // "plain": this phone shows posts without a photo; an older one is not sent them.
+    ws.serializeAttachment({ nick, ip: before?.ip ?? null, plain: m.plain === true });
     // A dropped connection that has not closed yet must not stay in a call, nor go on playing or listening.
     for (const s of this.sockets(nick)) {
       if (s === ws) continue;
@@ -1802,7 +1942,7 @@ export class Hub extends DurableObject {
     } catch (e) {
       console.error(e); // a phone without a number still logs in
     }
-    this.send(ws, { t: "welcome", protocol: PROTOCOL, more: true, games: true, feed: true, table: true, market: true, services: true, dark: true, nick, chats, online: this.onlineFor(nick), hidden: this.hiddenFrom(nick),
+    this.send(ws, { t: "welcome", protocol: PROTOCOL, more: true, games: true, feed: true, plain: true, loops: true, gifts: true, table: true, market: true, services: true, dark: true, nick, chats, online: this.onlineFor(nick), hidden: this.hiddenFrom(nick),
       rooms, avatars: versions("avatars"), cases: versions("cases"), ...this.shopFor(nick), owned: this.owned(nick), orders: this.ordersFor(nick), requests: this.takesRequests(), phones: this.phoneList(), numbers });
     if (this.cashier().nick?.toLowerCase() === nick.toLowerCase()) this.cashierState(ws, nick);
     if (nick.toLowerCase() === SELLER) { // ideas that came while the author was away
@@ -1810,6 +1950,15 @@ export class Hub extends DurableObject {
       if (waiting > 0) this.send(ws, { t: "ideas_waiting", n: waiting });
     }
     this.broadcastOnline();
+  }
+
+  /** True when a new name from this address would be one too many (hour and day, counted from the names it made). */
+  tooManyNicks(ip) {
+    const now = Date.now();
+    this.sql.exec("DELETE FROM ip_nicks WHERE ts < ?", now - 86_400_000);
+    const day = this.sql.exec("SELECT COUNT(*) AS n FROM ip_nicks WHERE ip = ?", ip).one().n;
+    const hour = this.sql.exec("SELECT COUNT(*) AS n FROM ip_nicks WHERE ip = ? AND ts > ?", ip, now - 3_600_000).one().n;
+    return day >= IP_NEW_NICKS_PER_DAY || hour >= IP_NEW_NICKS_PER_HOUR;
   }
 
   chatInfo(id, forNick) {
@@ -2291,7 +2440,7 @@ export class Hub extends DurableObject {
   }
 
   /** Posts older than that one as this player gets them, newest first. The photos are fetched apart, like a chat's. */
-  feedRows(nick, before, limit) {
+  feedRows(nick, before, limit, plain = true) {
     return this.sql.exec(
       `SELECT id, nick AS "from", text, photo, w, h, ts, COALESCE(video, 0) AS video,
          (SELECT COUNT(*) FROM feed_comments c WHERE c.post = feed.id AND NOT EXISTS (SELECT 1 FROM blocks k
@@ -2300,33 +2449,42 @@ export class Hub extends DurableObject {
          EXISTS (SELECT 1 FROM feed_likes WHERE post = feed.id AND nick = ?) AS liked
        FROM feed WHERE id < ? AND NOT EXISTS (SELECT 1 FROM blocks b
          WHERE (b.owner = ? AND b.nick = feed.nick) OR (b.owner = feed.nick AND b.nick = ?))
+         ${plain ? "" : "AND photo <> ''"}
        ORDER BY id DESC LIMIT ?`, nick, nick, nick, before, nick, nick, limit)
       .toArray().map((r) => ({ ...r, liked: !!r.liked }));
   }
 
   feed(ws, nick, m) {
     const before = Number.isInteger(m.before) && m.before > 0 ? m.before : 0;
-    const posts = this.feedRows(nick, before || Number.MAX_SAFE_INTEGER, FEED_PAGE);
+    const posts = this.feedRows(nick, before || Number.MAX_SAFE_INTEGER, FEED_PAGE, ws.deserializeAttachment()?.plain === true);
     this.send(ws, { t: "feed", before, posts, more: posts.length === FEED_PAGE });
   }
 
   feedPost(ws, nick, m) {
     const nonce = typeof m.nonce === "string" ? m.nonce.slice(0, 40) : "";
     const fail = (code) => this.send(ws, { t: "feed_error", code, nonce });
-    if (typeof m.data !== "string" || (m.text !== undefined && typeof m.text !== "string")) return fail("bad_post");
+    // No photo is a post of words only; the phone says it can show those (older ones are not sent them).
+    const bare = m.data === undefined || m.data === "";
+    if ((!bare && typeof m.data !== "string") || (m.text !== undefined && typeof m.text !== "string")) return fail("bad_post");
     const now = Date.now();
     this.tidyParts();
     // Counted apart from the posts, so that deleting one gives no new try.
     this.sql.exec("DELETE FROM feed_log WHERE ts <= ?", now - 3_600_000);
     if (this.sql.exec("SELECT COUNT(*) AS n FROM feed_log WHERE nick = ?", nick).one().n >= FEED_PER_HOUR) return fail("limit");
     if (this.sql.exec("SELECT COUNT(*) AS n FROM feed_log").one().n >= FEED_ALL_PER_HOUR) return fail("busy");
-    let bytes;
-    try {
-      bytes = fromBase64(m.data);
-    } catch {
-      return fail("bad_photo");
+    // One line, without colour codes or marks that turn the writing around.
+    const text = oneLine(m.text, FEED_TEXT);
+    let bytes = new Uint8Array(0);
+    if (bare) {
+      if (!text || Number.isInteger(m.video) && m.video > 0) return fail("bad_post");
+    } else {
+      try {
+        bytes = fromBase64(m.data);
+      } catch {
+        return fail("bad_photo");
+      }
+      if (bytes.length > MAX_MEDIA || bytes[0] !== 0xff || bytes[1] !== 0xd8) return fail("bad_photo");
     }
-    if (bytes.length > MAX_MEDIA || bytes[0] !== 0xff || bytes[1] !== 0xd8) return fail("bad_photo");
     // A video came ahead in parts; the photo of this post is its first picture.
     const parts = Number.isInteger(m.video) ? m.video : 0;
     let video = [];
@@ -2337,11 +2495,9 @@ export class Hub extends DurableObject {
       const recent = this.sql.exec("SELECT COUNT(*) AS n FROM feed WHERE nick = ? AND video > 0 AND ts > ?", nick, now - 3_600_000).one().n;
       if (recent >= VIDEOS_PER_HOUR) return fail("video_limit");
     }
-    // One line, without colour codes or marks that turn the writing around.
-    const text = oneLine(m.text, FEED_TEXT);
     const side = (v) => (Number.isInteger(v) && v > 0 && v <= 4096 ? v : 0);
-    const photo = "f-" + crypto.randomUUID();
-    const w = side(m.w), h = side(m.h);
+    const photo = bare ? "" : "f-" + crypto.randomUUID();
+    const w = bare ? 0 : side(m.w), h = bare ? 0 : side(m.h);
     const id = this.sql.exec("INSERT INTO feed (nick, text, photo, data, w, h, ts) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
       nick, text, photo, bytes.buffer, w, h, now).one().id;
     this.sql.exec("INSERT INTO feed_log (nick, ts) VALUES (?, ?)", nick, now);
@@ -2364,8 +2520,14 @@ export class Hub extends DurableObject {
     }
   }
 
+  /** Counts a like or a like taken back of this player over an hour; true when it is one too many. */
+  tooManyLikes(nick) {
+    return this.hourlyOver("like", nick.toLowerCase(), LIKES_PER_HOUR);
+  }
+
   feedLike(ws, nick, m) {
     if (!Number.isInteger(m.id)) return this.send(ws, { t: "feed_error", code: "bad_post" });
+    if (this.tooManyLikes(nick)) return this.send(ws, { t: "feed_error", code: "slow_down" });
     const post = this.sql.exec("SELECT nick FROM feed WHERE id = ?", m.id).toArray()[0];
     if (!post || this.apart(nick, post.nick)) return this.send(ws, { t: "feed_gone", id: m.id });
     if (m.on === true) this.sql.exec("INSERT OR IGNORE INTO feed_likes (post, nick) VALUES (?, ?)", m.id, nick);
@@ -2461,6 +2623,12 @@ export class Hub extends DurableObject {
         && this.sql.exec("SELECT data FROM feed_video WHERE post = ? AND part = ?", Number(video[1]), Number(video[2])).toArray()[0];
       return this.send(ws, part ? { t: "media", id, data: toBase64(part.data) } : { t: "media", id });
     }
+    const loop = /^f-l(\d{1,12})\.(\d)$/.exec(id);
+    if (loop) {
+      const part = this.seenLoop(nick, Number(loop[1]))
+        && this.sql.exec("SELECT data FROM loop_parts WHERE clip = ? AND part = ?", Number(loop[1]), Number(loop[2])).toArray()[0];
+      return this.send(ws, part ? { t: "media", id, data: toBase64(part.data) } : { t: "media", id });
+    }
     const story = /^f-s(\d{1,12})$/.exec(id);
     if (story) {
       const found = this.seenStory(nick, Number(story[1]));
@@ -2469,6 +2637,87 @@ export class Hub extends DurableObject {
     const row = this.sql.exec("SELECT nick, data FROM feed WHERE photo = ?", id).toArray()[0];
     if (!row || this.apart(nick, row.nick)) return this.send(ws, { t: "media", id });
     this.send(ws, { t: "media", id, data: toBase64(row.data) });
+  }
+
+  // ---- loops: short videos, one swipe after another ----
+
+  /** A loop this player may see, or null. */
+  seenLoop(nick, id) {
+    if (!Number.isInteger(id)) return null;
+    const row = this.sql.exec("SELECT nick FROM loops WHERE id = ?", id).toArray()[0];
+    return row && !this.apart(nick, row.nick) ? row : null;
+  }
+
+  loopRows(nick, before, limit) {
+    return this.sql.exec(
+      `SELECT id, nick AS "from", text, parts, ts,
+         (SELECT COUNT(*) FROM loop_likes WHERE clip = loops.id) AS likes,
+         EXISTS (SELECT 1 FROM loop_likes WHERE clip = loops.id AND nick = ?) AS liked
+       FROM loops WHERE id < ? AND NOT EXISTS (SELECT 1 FROM blocks b
+         WHERE (b.owner = ? AND b.nick = loops.nick) OR (b.owner = loops.nick AND b.nick = ?))
+       ORDER BY id DESC LIMIT ?`, nick, before, nick, nick, limit)
+      .toArray().map((r) => ({ ...r, liked: !!r.liked }));
+  }
+
+  loopList(ws, nick, m) {
+    const before = Number.isInteger(m.before) && m.before > 0 ? m.before : 0;
+    const list = this.loopRows(nick, before || Number.MAX_SAFE_INTEGER, LOOP_PAGE);
+    this.send(ws, { t: "loops", before, list, more: list.length === LOOP_PAGE });
+  }
+
+  /** The video came ahead in parts ("feed_part"); this names how many and what is said under it. */
+  loopPost(ws, nick, m) {
+    const nonce = typeof m.nonce === "string" ? m.nonce.slice(0, 40) : "";
+    const fail = (code) => this.send(ws, { t: "loop_error", code, nonce });
+    const parts = m.parts;
+    if (!Number.isInteger(parts) || parts < 1 || parts > VIDEO_PARTS || !nonce || (m.text !== undefined && typeof m.text !== "string")) return fail("bad_video");
+    const now = Date.now();
+    this.tidyParts();
+    const made = (since) => this.sql.exec("SELECT COUNT(*) AS n FROM loops WHERE nick = ? AND ts > ?", nick, since).one().n;
+    if (made(now - 3_600_000) >= LOOP_PER_HOUR || made(now - 86_400_000) >= LOOP_PER_DAY) return fail("limit");
+    if (this.sql.exec("SELECT COUNT(*) AS n FROM loops WHERE ts > ?", now - 3_600_000).one().n >= LOOP_ALL_PER_HOUR) return fail("busy");
+    const rows = this.sql.exec("SELECT part, data FROM feed_parts WHERE nick = ? AND nonce = ? AND part < ? ORDER BY part", nick, nonce, parts).toArray();
+    if (rows.length !== parts) return fail("failed");
+    const head = new Uint8Array(rows[0].data);
+    if (!LOOP_MAGIC.every((b, i) => head[i] === b)) return fail("bad_video");
+    const size = rows.reduce((n, r) => n + r.data.byteLength, 0);
+    const text = oneLine(m.text, LOOP_TEXT);
+    const id = this.sql.exec("INSERT INTO loops (nick, text, parts, size, ts) VALUES (?, ?, ?, ?, ?) RETURNING id", nick, text, parts, size, now).one().id;
+    for (const r of rows) this.sql.exec("INSERT INTO loop_parts (clip, part, data) VALUES (?, ?, ?)", id, r.part, r.data);
+    this.sql.exec("DELETE FROM feed_parts WHERE nick = ?", nick);
+    // The oldest go, by number and by weight, so that they do not fill the store.
+    this.sql.exec("DELETE FROM loops WHERE id IN (SELECT id FROM loops ORDER BY id DESC LIMIT -1 OFFSET ?)", LOOP_KEEP);
+    while (this.sql.exec("SELECT COALESCE(SUM(size), 0) AS n FROM loops").one().n > LOOP_BYTES) {
+      this.sql.exec("DELETE FROM loops WHERE id = (SELECT MIN(id) FROM loops WHERE id <> ?)", id);
+    }
+    this.tidyLoops();
+    this.send(ws, { t: "loop_posted", nonce, loop: { id, from: nick, text, parts, ts: now, likes: 0, liked: false } });
+  }
+
+  tidyLoops() {
+    for (const table of ["loop_parts", "loop_likes"]) this.sql.exec(`DELETE FROM ${table} WHERE clip NOT IN (SELECT id FROM loops)`);
+  }
+
+  loopLike(ws, nick, m) {
+    if (!Number.isInteger(m.id)) return this.send(ws, { t: "loop_error", code: "bad_video" });
+    if (this.tooManyLikes(nick)) return this.send(ws, { t: "loop_error", code: "slow_down" });
+    if (!this.seenLoop(nick, m.id)) return this.send(ws, { t: "loop_gone", id: m.id });
+    if (m.on === true) this.sql.exec("INSERT OR IGNORE INTO loop_likes (clip, nick) VALUES (?, ?)", m.id, nick);
+    else this.sql.exec("DELETE FROM loop_likes WHERE clip = ? AND nick = ?", m.id, nick);
+    const likes = this.sql.exec("SELECT COUNT(*) AS n FROM loop_likes WHERE clip = ?", m.id).one().n;
+    this.send(ws, { t: "loop_like", id: m.id, likes, liked: m.on === true });
+  }
+
+  /** One's own loop, or any of them for the seller, who looks after the feeds. */
+  loopDelete(ws, nick, m) {
+    if (!Number.isInteger(m.id)) return this.send(ws, { t: "loop_error", code: "bad_video" });
+    const row = this.sql.exec("SELECT nick FROM loops WHERE id = ?", m.id).toArray()[0];
+    if (!row) return this.send(ws, { t: "loop_gone", id: m.id });
+    const me = nick.toLowerCase();
+    if (row.nick.toLowerCase() !== me && me !== SELLER) return this.send(ws, { t: "loop_error", code: "not_yours" });
+    this.sql.exec("DELETE FROM loops WHERE id = ?", m.id);
+    this.tidyLoops();
+    for (const s of this.ctx.getWebSockets()) if (this.nickOf(s)) this.send(s, { t: "loop_gone", id: m.id });
   }
 
   // ---- the marketplace: listings, auctions and reviews of deals ----

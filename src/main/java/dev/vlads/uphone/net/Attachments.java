@@ -39,6 +39,12 @@ public final class Attachments {
         return data;
     }
 
+    /** Lets go of what was kept: a part that has been put together is not needed here any more. */
+    public static void forget(String id) {
+        DATA.remove(id);
+        ASKED.remove(id);
+    }
+
     static void put(String id, byte[] data) {
         DATA.put(id, data);
     }

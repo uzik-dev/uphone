@@ -51,6 +51,8 @@ final class ChatStore {
         LinkedHashSet<String> deleted = new LinkedHashSet<>();
         /** chat#message, then who (lower case) and with what. */
         LinkedHashMap<String, LinkedHashMap<String, String>> reactions = new LinkedHashMap<>();
+        /** chat#message of a poll, then who (lower case) and the option they chose. */
+        LinkedHashMap<String, LinkedHashMap<String, Integer>> polls = new LinkedHashMap<>();
         LinkedHashMap<String, Rules> rules = new LinkedHashMap<>();
         ArrayList<Waiting> queue = new ArrayList<>();
         ArrayList<Frame> outbox = new ArrayList<>();
@@ -79,12 +81,14 @@ final class ChatStore {
         if (d.edits == null) d.edits = new LinkedHashMap<>();
         if (d.deleted == null) d.deleted = new LinkedHashSet<>();
         if (d.reactions == null) d.reactions = new LinkedHashMap<>();
+        if (d.polls == null) d.polls = new LinkedHashMap<>();
         if (d.rules == null) d.rules = new LinkedHashMap<>();
         if (d.queue == null) d.queue = new ArrayList<>();
         if (d.outbox == null) d.outbox = new ArrayList<>();
         d.edits.values().removeIf(Objects::isNull);
         d.reactions.values().removeIf(Objects::isNull);
         d.rules.values().removeIf(Objects::isNull);
+        d.polls.values().removeIf(Objects::isNull);
         d.queue.removeIf(w -> w == null || w.chat == null || w.nick == null || w.text == null || w.server == null);
         d.outbox.removeIf(f -> f == null || f.to == null || f.kind == null || f.data == null);
         data = d;
@@ -100,6 +104,7 @@ final class ChatStore {
         cut(d.edits.keySet().iterator(), d.edits.size());
         cut(d.deleted.iterator(), d.deleted.size());
         cut(d.reactions.keySet().iterator(), d.reactions.size());
+        cut(d.polls.keySet().iterator(), d.polls.size());
     }
 
     private static void cut(Iterator<String> oldest, int size) {
