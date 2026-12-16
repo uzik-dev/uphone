@@ -633,7 +633,7 @@ export class Hub extends DurableObject {
     const make = worn("p", asked); // a model that was not paid for is shown as the first one
     const stickers = (Array.isArray(m.st) ? m.st.slice(0, 3) : []).filter(
       (v) => sticker(v) && worn("s", Math.floor(v / 10000) % 100) > 0);
-    const spot = Number.isInteger(m.a) && m.a >= 0 && m.a < 8 ? m.a : 0;
+    const spot = Number.isInteger(m.a) && m.a >= 0 && m.a < 1100 ? m.a : 0;
     const pair = typeof m.pr === "string" && isNick(m.pr) ? m.pr.toLowerCase() : "";
     this.keep(ws, { nick, spot, pair, buds: worn("e", part(m.b)), charm: worn("h", part(m.h)), stickers, phone: m.on === true, look: make * 10 + color + (m.s === true ? 100 : 0), ear: m.e === true, shut: m.f === true,
       cracked: Number.isInteger(m.x) && m.x > 0 && m.x <= 4 ? m.x : 0,

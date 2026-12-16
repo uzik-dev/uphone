@@ -35,8 +35,12 @@ public final class Torch {
     /** Every client tick: moves the light with the player, and takes it away when the phone is put away. */
     public static void tick(Minecraft mc) {
         if (mc.level == null || mc.player == null || !Phone.INSTANCE.isOut() || Battery.dead()) on = false;
+        boolean wall = PopFilm.torchOn() && mc.level != null; // the phone on the wall shines in front of it
         BlockPos want = null;
-        if (on) { // at the eyes; in the feet's square when something is there, and nowhere when both are taken
+        if (wall) {
+            BlockPos p = PopFilm.torchSpot();
+            if (p.equals(at) && where == mc.level && mine(mc.level, p) || mc.level.getBlockState(p).isAir()) want = p;
+        } else if (on) { // at the eyes; in the feet's square when something is there, and nowhere when both are taken
             BlockPos eyes = BlockPos.containing(mc.player.getEyePosition());
             for (BlockPos p : new BlockPos[]{eyes, mc.player.blockPosition()}) {
                 if (p.equals(at) && where == mc.level && mine(mc.level, p) || mc.level.getBlockState(p).isAir()) {

@@ -31,14 +31,13 @@ import java.util.Map;
 
 /**
  * The phone stuck on a wall, for filming. It is a client-side thing like {@link Devices}: no entity, only a place (the
- * block, its side, the spot on it) that is drawn with the world. Its display shows what the owner does on it: the owner
- * uses the phone as ever (the touch mode on the HUD) and every frame of that is cut from the screen and sent to the
- * players with the mod nearby ({@link PopShare}), who draw it on the wall too.
+ * block, its side, the spot on it) that is drawn with the world. Its display is the home screen picture
+ * or what {@link PopShare} has sent to the players with the mod nearby ({@link PopShare}), who draw it on the wall too.
  *
  * <p>Only the owner can touch it, and that is not a check that could be got round: a viewer's copy is only a place and
- * a picture, and nothing a viewer does goes anywhere. The owner touches it by looking at it from within
- * {@link #USE_RANGE} blocks and pressing the cursor key; the phone is then out ({@link #using}) but not in the hand,
- * so the others see it on the wall alone. A viewer's mount is forgotten after {@link #STALE_MS} without word, when its
+ * a picture, and nothing a viewer does goes anywhere. The owner works it by looking at it from within
+ * {@link #USE_RANGE} blocks: buttons light up on its glass ({@link PopFilm}) and a press of the left button works
+ * one. No screen opens and the phone is never taken in the hand for it. A viewer's mount is forgotten after {@link #STALE_MS} without word, when its
  * owner goes offline, or when the wall behind it is gone. The owner's own is forgotten on leaving the world or the
  * dimension: the phone is then back in the pocket.
  */
@@ -49,11 +48,6 @@ public final class Popsocket {
     /** Used and taken off from about a block away (the ray from the eye to the glass); let go beyond {@link #LET_GO}. REACH is how far a spot is chosen. */
     public static final double USE_RANGE = 1.5, LET_GO = 2.5, REACH = 5.0;
     public static final long STALE_MS = 45_000;
-    /** Held: the crosshair may stray this far from the glass (as a share of it, and in blocks from it) before it is let go. */
-    private static final double HOLD_GROW = 1.35, HOLD_RANGE = 2.0;
-    private static final int GRACE_TICKS = 12;
-    private static boolean pressed, wasDown;
-    private static int lost;
     private static final int MAX_SEEN = 16;
     private static final Identifier SCREEN = UPhone.id("textures/item/screen.png");
     private static final java.util.concurrent.atomic.AtomicInteger TEXTURES = new java.util.concurrent.atomic.AtomicInteger();
@@ -96,10 +90,7 @@ public final class Popsocket {
     }
 
     private static Mount own;
-    private static boolean using;
     private static boolean placing;
-    /** Set while the owner's own code takes the phone out to use it: any other taking out is refused. */
-    private static boolean entering;
     private static final Map<String, Mount> SEEN = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, Mount> eldest) {
@@ -122,14 +113,14 @@ public final class Popsocket {
         return own;
     }
 
-    /** The owner is using it now: the phone is out, but the others see it on the wall, not in a hand. */
+    /** The owner has the crosshair on the phone, close to it: the quick buttons are on it ({@link PopFilm}). */
     public static boolean using() {
-        return own != null && using;
+        return own != null && PopFilm.aimed();
     }
 
-    /** Taking the phone out of the pocket is refused while it is on the wall, unless the owner is going to use it. */
+    /** Taking the phone out of the pocket is refused while it is on the wall; it is taken off it first. */
     public static boolean blocksTakeOut() {
-        return own != null && !entering;
+        return own != null;
     }
 
     public static Mount seen(String nick) {
@@ -193,7 +184,7 @@ public final class Popsocket {
     /** The left click while choosing sticks it, and is not a blow at the wall. True: the click is used up. */
     public static boolean attackClick() {
         Minecraft mc = Minecraft.getInstance();
-        if (using) return fingerDown(); // the finger, not a blow at the wall
+        if (own != null && PopFilm.aimed()) return true; // a press on its buttons, not a blow at the wall
         if (!placing || mc.player == null || mc.level == null) return false;
         confirm(mc);
         return true;
@@ -232,7 +223,6 @@ public final class Popsocket {
         m.style = PhoneStyle.own();
         m.heardAt = System.currentTimeMillis();
         own = m;
-        using = false;
         Phone.sound(SoundEvents.COPPER_PLACE, 1f, 1.2f);
         PopShare.changed();
     }
@@ -244,127 +234,53 @@ public final class Popsocket {
     public static void remove(boolean intoHand) {
         if (own == null) return;
         Phone phone = Phone.INSTANCE;
-        boolean wasUsing = using;
         Mount gone = own;
+        PopFilm.reset(); // a countdown, a recording and the torch end with it
         own = null;
-        using = false;
         PopShare.removed(gone);
         gone.screen.clear();
         Phone.sound(SoundEvents.COPPER_BREAK, 1f, 1.2f);
         if (intoHand) {
-            if (!wasUsing || !phone.isOut()) phone.takeOut();
+            if (!phone.isOut()) phone.takeOut();
         } else if (phone.isOut()) {
             phone.putAway();
         }
     }
 
-    /** The owner reaches for it with the cursor key: used if it is looked at, let go if it is being used. */
+    /** The cursor key while it is on the wall: ends a filming; otherwise says how it is worked (looking at it). */
     public static void touchKey() {
         Minecraft mc = Minecraft.getInstance();
         if (own == null || mc.player == null) return;
-        if (!using && !aimedAt(own, USE_RANGE)) {
-            say("uphone.popsocket.look");
-            return;
-        }
-        startUsing(mc);
-        if (using) Phone.INSTANCE.touch(true); // the overlay with a free cursor and the keyboard, for writing
+        if (PopFilm.filming()) PopFilm.stop();
+        else say("uphone.popsocket.panel");
     }
 
-    /** The phone is taken in hand at the wall: only its owner, and only looking at it. */
-    private static void startUsing(Minecraft mc) {
-        if (using || own == null || !canTouch(own, mc.player.getGameProfile().name())) return;
-        if (dev.vlads.uphone.net.Banned.on()) return;
-        entering = true;
-        try {
-            using = true;
-            lost = 0;
-            pressed = wasDown = false;
-            Phone.INSTANCE.takeOut();
-            Phone.INSTANCE.wallTouch(true);
-        } finally {
-            entering = false;
-        }
-        if (!Phone.INSTANCE.isOut()) using = false; // refused
-    }
-
-    /** Called before the game's own keys are read: while the phone is touched, the left button is the finger, not a blow. */
-    public static void startTick(Minecraft mc) {
-        if (using && mc.player != null) mc.options.keyAttack.setDown(false);
-    }
-
-    /** The left click is used up while the phone is touched. */
-    private static boolean fingerDown() {
-        return using;
-    }
-
-    /** The middle of the phone and its height on the screen, in GUI units, for the phone drawn over it; null if unseen. */
-    static float[] hudRect(int gw, int gh) {
-        if (own == null) return null;
-        Vec3 n = own.face.getUnitVec3(), c = own.center().add(n.scale(0.03));
-        double half = HEIGHT / 2.0;
-        float[] top = dev.vlads.uphone.video.Masks.toGui(c.add(0, half, 0), gw, gh), bottom = dev.vlads.uphone.video.Masks.toGui(c.add(0, -half, 0), gw, gh);
-        if (top == null || bottom == null) return null;
-        return new float[]{(top[0] + bottom[0]) / 2, (top[1] + bottom[1]) / 2, Math.abs(bottom[1] - top[1])};
-    }
-
-    /** Every tick at the wall: takes hold when looked at from close, lets go when not, and turns the crosshair into a finger. */
-    private static void wall(Minecraft mc) {
-        Phone p = Phone.INSTANCE;
-        boolean free = mc.gui.screen() == null; // looking about: the crosshair is the cursor
-        boolean over = aimedAt(own, using ? HOLD_RANGE : USE_RANGE, using ? HOLD_GROW : 1.0);
-        if (!using) {
-            if (free && over) startUsing(mc);
-            return;
-        }
-        if (!free) return; // the overlay is up
-        lost = over || pressed ? 0 : lost + 1;
-        if (lost > GRACE_TICKS) {
-            stopUsing();
-            return;
-        }
-        if (p.typing()) { // a box wants the keyboard: the overlay, with the phone where it is
-            p.touch(true);
-            return;
-        }
-        if (!p.touching() && p.isOut() && over) p.wallTouch(true); // back from the overlay
-        double gx = mc.getWindow().getGuiScaledWidth() / 2.0, gy = mc.getWindow().getGuiScaledHeight() / 2.0;
-        p.setMouse(gx, gy);
-        boolean down = mc.mouseHandler.isLeftPressed();
-        if (down && !wasDown && p.onPhone(gx, gy)) {
-            pressed = true;
-            p.mouseDown(p.lx(gx), p.ly(gy));
-            Selectable box = Selectable.ACTIVE[0]; // after the app has had the click: it may have given a box the keyboard
-            if (box != null) box.press(gx, gy, false);
-        } else if (down && pressed) {
-            p.mouseDrag(p.lx(gx), p.ly(gy));
-        }
-        if (!down && pressed) {
-            pressed = false;
-            p.mouseDrag(p.lx(gx), p.ly(gy));
-            p.mouseUp();
-        }
-        wasDown = down;
-    }
-
-    /** The open key while it is on the wall: taken off into the hand if looked at or in use, else a word. */
+    /** The open key while it is on the wall: ends a filming; else taken off into the hand if looked at, else a word. */
     public static void openKey() {
         Minecraft mc = Minecraft.getInstance();
         if (own == null || mc.player == null) return;
-        if (using || aimedAt(own, USE_RANGE)) {
+        if (PopFilm.filming()) {
+            PopFilm.stop();
+        } else if (aimedAt(own, USE_RANGE)) {
             remove(true);
         } else {
             say("uphone.popsocket.hint");
         }
     }
 
-    private static void stopUsing() {
-        using = false;
-        if (pressed) {
-            pressed = false;
-            Phone.INSTANCE.mouseUp();
-        }
-        wasDown = false;
-        if (Phone.INSTANCE.isOut()) Phone.INSTANCE.putAway();
+    /** The middle of the phone and its height on the screen, in GUI units; null if it is out of sight. */
+    static float[] hudRect(int gw, int gh) {
+        if (own == null) return null;
+        Vec3 c = own.center().add(own.face.getUnitVec3().scale(0.03));
+        double half = HEIGHT / 2.0;
+        float[] top = dev.vlads.uphone.video.Masks.toGui(c.add(0, half, 0), gw, gh), bottom = dev.vlads.uphone.video.Masks.toGui(c.add(0, -half, 0), gw, gh);
+        if (top == null || bottom == null) return null;
+        return new float[]{(top[0] + bottom[0]) / 2, (top[1] + bottom[1]) / 2, Math.abs(bottom[1] - top[1])};
+    }
+
+    /** Where the lens is: at the top of the phone, a little off the wall. */
+    static Vec3 lens(Mount m) {
+        return m.center().add(0, HEIGHT * 0.42, 0).add(m.face.getUnitVec3().scale(0.12));
     }
 
     // ---- looking at it ----
@@ -442,7 +358,7 @@ public final class Popsocket {
                 own.screen.clear();
                 own = null;
             }
-            using = false;
+            PopFilm.reset();
             placing = false;
             clearSeen();
             PopShare.reset();
@@ -458,12 +374,9 @@ public final class Popsocket {
             } else if (mc.level.getGameTime() % 20 == 0 && !stands(mc, own)) {
                 say("uphone.popsocket.fell");
                 remove(false);
-            } else if (using && (!Phone.INSTANCE.isOut() || mc.player.getEyePosition().distanceTo(own.center()) > LET_GO)) {
-                stopUsing(); // put away or walked off: back on the wall
-            } else if (!placing) {
-                wall(mc);
             }
         }
+        PopFilm.tick(mc, placing);
         if (mc.level.getGameTime() % 20 == 0) {
             List<String> gone = new ArrayList<>();
             for (Mount m : SEEN.values()) {
@@ -498,8 +411,8 @@ public final class Popsocket {
         PoseStack pose = ctx.poseStack();
         SubmitNodeCollector out = ctx.submitNodeCollector();
         if (placing && own == null) ghost(mc, pose, out, eye);
-        // Touched, the phone is drawn over it on the screen, and not in the world: the camera must not see itself in it.
-        if (own != null && !using && own.server.equals(server) && own.dim.equals(dim)) draw(mc, pose, out, eye, own, true);
+        // Filming, the view is its own: the phone is behind the camera and is not drawn.
+        if (own != null && !PopFilm.filming() && own.server.equals(server) && own.dim.equals(dim)) draw(mc, pose, out, eye, own, true);
         for (Mount m : SEEN.values()) {
             if (m.server.equals(server) && m.dim.equals(dim)) draw(mc, pose, out, eye, m, false);
         }

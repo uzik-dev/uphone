@@ -549,7 +549,8 @@ public enum PhoneModel {
         float beat = beating ? Dangle.beat() : 0;
         Matrix3x2fStack pose = g.pose();
         // The loop on the phone's edge and the split ring through it.
-        Draw.roundRect(g, x - 3, y - 5, 6, 10, 3, METAL_DARK);
+        if (hang.bottom()) Draw.roundRect(g, x - 5, y - 3, 10, 6, 3, METAL_DARK); // lying along the bottom edge
+        else Draw.roundRect(g, x - 3, y - 5, 6, 10, 3, METAL_DARK);
         ring(g, x + side * 6, y + 2, 6.5f);
         chain(g, x, y, points);
         pose.pushMatrix();

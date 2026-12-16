@@ -193,6 +193,28 @@ public class CameraApp extends App {
         return instance != null && instance.recording != null;
     }
 
+    /** The phone on the wall starts a video of what the game's camera sees now; false if it is busy. */
+    public static boolean wallRecord() {
+        CameraApp c = instance;
+        if (c == null || c.recording != null || c.saving || c.loopDone != null) return false;
+        c.record();
+        return c.recording != null;
+    }
+
+    /** The phone on the wall takes a photo of what the game's camera sees now; false if it is busy. */
+    public static boolean wallPhoto() {
+        CameraApp c = instance;
+        if (c == null || c.recording != null || c.saving || c.photoWanted) return false;
+        c.burstLeft = 0;
+        c.shoot();
+        return c.photoWanted;
+    }
+
+    /** A photo is asked for and not yet taken. */
+    public static boolean photoPending() {
+        return instance != null && instance.photoWanted;
+    }
+
     /** Stops a recording from anywhere (the phone key). */
     public static void stopRecording() {
         if (instance != null) instance.stop();
@@ -609,7 +631,7 @@ public class CameraApp extends App {
     private void record() {
         if (recording != null || saving) return;
         recording = new Recording();
-        phone.touch(false); // the cursor goes away, so the player can look around while filming
+        if (phone != null) phone.touch(false); // the cursor goes away, so the player can look around while filming
         Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 1f, 0.4f);
     }
 

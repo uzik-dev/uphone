@@ -104,7 +104,7 @@ public class UPhone implements ClientModInitializer {
         dev.vlads.uphone.apps.HomeShare.init();
         dev.vlads.uphone.apps.DeviceShare.init();
         dev.vlads.uphone.apps.PopShare.init();
-        ClientTickEvents.START_CLIENT_TICK.register(dev.vlads.uphone.ui.Popsocket::startTick);
+        HudElementRegistry.addLast(id("popsocket"), dev.vlads.uphone.ui.PopFilm::hud);
         net.fabricmc.fabric.api.event.client.player.ClientPreAttackCallback.EVENT.register(
                 (mc, player, clicks) -> dev.vlads.uphone.ui.Popsocket.attackClick()); // the click that sticks it is no blow
         net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents.COLLECT_SUBMITS.register(dev.vlads.uphone.ui.Popsocket::collect);

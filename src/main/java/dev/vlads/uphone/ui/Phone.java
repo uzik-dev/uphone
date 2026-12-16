@@ -176,8 +176,7 @@ public final class Phone {
         // In bed and as a spectator the game draws no hands, so the flat phone stays.
         // Rowing, too, the game keeps the hands to itself.
         boolean hands = mc.player == null || !mc.player.isSleeping() && !mc.player.isSpectator() && !mc.player.isHandsBusy();
-        return hands && mc.options.getCameraType().isFirstPerson() && !Selfie.local() && touch.value() < SOLID_UNTIL
-                && !Popsocket.using(); // at the wall it is the flat one, over the phone there
+        return hands && mc.options.getCameraType().isFirstPerson() && !Selfie.local() && touch.value() < SOLID_UNTIL;
     }
 
     /** The held phone is not drawn while a spyglass is used: the game draws no hands then. */
@@ -246,16 +245,6 @@ public final class Phone {
         if (app != null) app.hidden();
         Messenger.viewing = null;
         sound(SoundEvents.ARMOR_EQUIP_LEATHER.value(), 0.85f, 0.4f);
-    }
-
-    /** Touching the phone on the wall: raised and flat, with no overlay; the crosshair is the finger ({@link Popsocket}). */
-    void wallTouch(boolean on) {
-        if (on) {
-            if (!isOut()) takeOut();
-            touch.go(1);
-        } else {
-            touchEnded();
-        }
     }
 
     /** Touch mode on or off: a cursor for the phone while the player keeps moving. */
@@ -583,7 +572,7 @@ public final class Phone {
         if (locked()) shade.reset();
         cover.tick();
         if (model == PhoneModel.FLIP && isOut()) fold.go(locked() ? 0 : 1); // a clamshell is shut while locked
-        if (touching() && !(mc.gui.screen() instanceof PhoneInputScreen) && !Popsocket.using()) touchEnded();
+        if (touching() && !(mc.gui.screen() instanceof PhoneInputScreen)) touchEnded();
         ear.go(isOut() && !touching() && !shut() && dev.vlads.uphone.net.Calls.inVoice() ? 1 : 0);
     }
 
@@ -696,9 +685,6 @@ public final class Phone {
             float small = pixels * Anim.lerp(DUO_SHUT, 1, fold.value() * (1 - ear.value()));
             pixels = Math.max(small, Math.min(1, pixels));
         }
-        // At the wall the phone is drawn over the one there: as big as that looks from here, with the same middle.
-        float[] wall = Popsocket.using() ? Popsocket.hudRect(gw, gh) : null;
-        if (wall != null) pixels = Math.max(1, pixelsFor(wall[2] * scale / bodyH));
         unit = pixels / scale;
         Draw.k = pixels;
         // The half of the Duo that opens out to the left of the shut phone.
@@ -752,10 +738,6 @@ public final class Phone {
         y = Anim.lerp(y, earY, e);
         ox += extra; // ox is where the shut phone's body is
         oy = Anim.lerp(gh + 8, Math.max(2, y), out.value());
-        if (wall != null) {
-            ox = wall[0] - w / 2 + extra;
-            oy = Anim.lerp(gh + 8, wall[1] - h / 2, out.value());
-        }
     }
 
     /**

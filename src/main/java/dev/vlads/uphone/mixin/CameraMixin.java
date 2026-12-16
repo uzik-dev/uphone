@@ -2,7 +2,11 @@ package dev.vlads.uphone.mixin;
 
 import dev.vlads.uphone.apps.CameraApp;
 import dev.vlads.uphone.apps.StoryCamera;
+import dev.vlads.uphone.ui.PopFilm;
 import dev.vlads.uphone.ui.Selfie;
+import net.minecraft.world.phys.Vec3;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import net.minecraft.client.Camera;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -15,7 +19,25 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * with F5. And the phone camera's 0.5x sees twice as wide as the game does.
  */
 @Mixin(Camera.class)
-public class CameraMixin {
+public abstract class CameraMixin {
+    @Shadow
+    protected abstract void setRotation(float yRot, float xRot);
+
+    @Shadow
+    protected abstract void setPosition(Vec3 position);
+
+    @Shadow
+    private boolean detached;
+
+    /** A phone on a wall that films sees from where its lens is, and the player is one more figure in the world. */
+    @Inject(method = "alignWithEntity", at = @At("TAIL"))
+    private void uphone$wallLens(float partialTick, CallbackInfo ci) {
+        if (!PopFilm.filming()) return;
+        setPosition(PopFilm.eye());
+        setRotation(PopFilm.yaw(), 0);
+        detached = true;
+    }
+
     @ModifyArg(method = "alignWithEntity", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;getMaxZoom(F)F"), index = 0)
     private float uphone$selfieDistance(float distance) {
         // With masks the camera stands farther off, so that ears, crowns and a friend fit in.

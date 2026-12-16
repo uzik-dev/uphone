@@ -125,15 +125,24 @@ def beembam(d, art):
         d.polygon(star(x, y, r, r * 0.34, points=4), fill="#ffffff")
 
 
-ORDER = [heart, gold_star, smile, flame, bolt, cat, crown, ghost, tag_5301, beembam]
+def bb_pixel(art):
+    """The BB tag as the player drew it: black pixel letters on yellow (tools/bb_sticker.png), in a rounded square."""
+    src = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "bb_sticker.png")).convert("RGBA")
+    src = src.resize((S, S), Image.NEAREST)
+    mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, S - 1, S - 1), 96, fill=255)
+    art.paste(src, (0, 0), mask)
+
+
+ORDER = [heart, gold_star, smile, flame, bolt, cat, crown, ghost, tag_5301, bb_pixel]
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     for i, draw in enumerate(ORDER, 1):
         art = Image.new("RGBA", (S, S))
-        if draw is beembam:  # its letters are layers of their own
-            draw(ImageDraw.Draw(art), art)
+        if draw is bb_pixel:  # a picture, not a drawing
+            draw(art)
         else:
             draw(ImageDraw.Draw(art))
         art = art.resize((S - 72, S - 72), Image.LANCZOS)

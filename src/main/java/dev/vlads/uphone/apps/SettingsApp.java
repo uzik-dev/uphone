@@ -117,6 +117,8 @@ public class SettingsApp extends App {
     private Personal proposing;
     /** The sticker page is on screen. */
     private boolean sticking;
+    /** The page where the charm's ring is put, and the ring is held by the hand. */
+    private boolean placing, ringHeld;
     /** The sticker being held, or 0; the others stay in the config meanwhile, so nothing is sent until it lands. */
     private int moving;
     /** It is held by its round handle: it turns instead of moving. */
@@ -179,7 +181,7 @@ public class SettingsApp extends App {
     }
 
     private boolean onSubPage() {
-        return sounding || toning || repairing || styling || powering || group >= 0 || sticking || picking != null || proposing != null || !viewing.isEmpty();
+        return sounding || toning || repairing || styling || powering || group >= 0 || sticking || placing || picking != null || proposing != null || !viewing.isEmpty();
     }
 
     /** The page that stands in place of the settings, if one is open. */
@@ -192,6 +194,7 @@ public class SettingsApp extends App {
         else if (group >= 0) renderGroup(g);
         else if (picking != null || proposing != null) renderPick(g);
         else if (!viewing.isEmpty()) renderItem(g);
+        else if (placing) renderPlacing(g);
         else if (sticking) renderStickers(g);
         else return false;
         return true;
@@ -324,8 +327,9 @@ public class SettingsApp extends App {
 
         float row = STYLE_Y + CASES_H + CHARMS_H - PAIR_ROW - SPOT_ROW;
         Draw.rect(g, 24, row, w - 36, 0.5f, Ui.SEPARATOR);
-        Draw.text(g, tr("uphone.settings.spot"), 24, row + 8, Ui.LABEL);
-        Draw.right(g, tr("uphone.spot." + style.spot().name().toLowerCase(Locale.ROOT)), w - 24, row + 8, Ui.BLUE);
+        String choose = tr("uphone.settings.spot.choose");
+        Draw.text(g, Draw.fit(choose, w - 48 - Draw.font().width(tr("uphone.spot." + style.spot().name().toLowerCase(Locale.ROOT)) + " >") - 6), 24, row + 8, Ui.LABEL);
+        Draw.right(g, tr("uphone.spot." + style.spot().name().toLowerCase(Locale.ROOT)) + " >", w - 24, row + 8, Ui.BLUE);
         row += SPOT_ROW;
         Draw.rect(g, 24, row, w - 36, 0.5f, Ui.SEPARATOR);
         String label = tr("uphone.settings.pair");
@@ -680,6 +684,75 @@ public class SettingsApp extends App {
         g.pose().popMatrix();
     }
 
+    // ---- where the charm's ring is ----
+
+    private static final float PLACE_H = 292;
+
+    /** Where the back is drawn on the page of the ring: its left, top and scale; room is left for the charm beside and under it. */
+    private float[] ringBack(PhoneModel make) {
+        float s = Math.min((Phone.W - 24f) / (make.bodyW() + 80), (PLACE_H - 16f) / (make.bodyH() + 135));
+        return new float[]{(Phone.W - s * (make.bodyW() + 80)) / 2, BACK_Y + 8, s};
+    }
+
+    private float[] ringScreen(PhoneModel make, float[] at, float inset, float y) {
+        return new float[]{at[0] + at[2] * (make.bodyW() - inset), at[1] + at[2] * y};
+    }
+
+    private void renderPlacing(GuiGraphicsExtractor g) {
+        int w = Phone.W;
+        Draw.text(g, "< " + title(), 12, Phone.STATUS + 8, Ui.BLUE);
+        Draw.centered(g, tr("uphone.settings.spot"), w / 2f, Phone.STATUS + 22, Ui.LABEL);
+        PhoneModel make = ownMake();
+        float[] at = ringBack(make);
+        PhoneStyle own = PhoneStyle.own();
+        Draw.roundRect(g, 4, BACK_Y, w - 8, PLACE_H, 14, 0xFFD8D9E0);
+        inUnits(g, at[0], at[1], at[2], () -> {
+            make.drawBack(g, PhoneModel.COLORS[Math.floorMod(PhoneConfig.get().color, PhoneModel.COLORS.length)], own);
+            make.drawCharm(g, own, true, 0, false);
+        });
+        for (int i = 0; i <= 70; i++) { // the way the ring may go: down the side and along the bottom, never the top
+            float[] p = Dangle.ringAt(make, i / 70f), dot = ringScreen(make, at, p[0], p[1]);
+            Draw.circle(g, dot[0], dot[1], 1.4f, 0x99FFFFFF);
+        }
+        float[] ring = Dangle.ringOf(make, own), h = ringScreen(make, at, ring[0], ring[1]);
+        Draw.circle(g, h[0], h[1], ringHeld ? 9.5f : 8, 0xFFFFFFFF);
+        Draw.circle(g, h[0], h[1], ringHeld ? 8.5f : 7, Ui.BLUE);
+        Draw.circle(g, h[0], h[1], 2.2f, 0xFFFFFFFF);
+        Draw.centered(g, Draw.fit(tr("uphone.spot.hint"), w - 8), w / 2f, BACK_Y + PLACE_H + 10, Ui.SECONDARY);
+        float by = BACK_Y + PLACE_H + 24;
+        Draw.roundRect(g, w / 2f - 50, by, 100, 24, 12, Ui.CELL);
+        Draw.centered(g, Draw.fit(tr("uphone.spot.reset"), 92), w / 2f, by + 8, Ui.BLUE);
+    }
+
+    private boolean clickPlacing(double mx, double my) {
+        if (my < BACK_Y) {
+            if (mx >= 70) return false;
+            placing = false;
+            phone.click();
+            return true;
+        }
+        float by = BACK_Y + PLACE_H + 24;
+        if (Draw.inside(mx, my, Phone.W / 2f - 50, by, 100, 24)) { // the first place again
+            PhoneConfig cfg = PhoneConfig.get();
+            cfg.charmSpot = 0;
+            cfg.save();
+            phone.click();
+            return true;
+        }
+        if (my >= BACK_Y + PLACE_H) return false;
+        ringHeld = true;
+        moveRing(mx, my);
+        return true;
+    }
+
+    /** The ring goes to the point of the way nearest to the hand. */
+    private void moveRing(double mx, double my) {
+        PhoneModel make = ownMake();
+        float[] at = ringBack(make);
+        float t = Dangle.nearest(make, (float) (mx - at[0]) / at[2], (float) (my - at[1]) / at[2]);
+        PhoneConfig.get().charmSpot = Dangle.Spot.at(t).code();
+    }
+
     // ---- stickers ----
 
     /** Where the back is drawn on the sticker page: its left, top and scale; room is left under it for the cross. */
@@ -917,6 +990,12 @@ public class SettingsApp extends App {
 
     /** Lets go of the sticker: where it is now, or off the phone if that is over the cross. */
     private void drop() {
+        if (ringHeld) { // the ring stays where the hand let go
+            ringHeld = false;
+            PhoneConfig.get().save();
+            phone.click();
+            return;
+        }
         if (moving == 0) return;
         List<Integer> on = new java.util.ArrayList<>(Stickers.own());
         int i = on.indexOf(moving);
@@ -1336,12 +1415,12 @@ public class SettingsApp extends App {
             group = -1;
             return true;
         }
-        if (viewing.isEmpty() && !sounding && !toning && !repairing && !sticking) return false;
+        if (viewing.isEmpty() && !sounding && !toning && !repairing && !sticking && !placing) return false;
         if (!viewing.isEmpty() && sticking) { // back to the sticker page
             viewing = "";
             return true;
         }
-        sticking = false;
+        sticking = placing = false;
         if (sounding) SoundPage.release();
         if (toning) Ringtones.stopPreview();
         sounding = toning = repairing = false;
@@ -1354,6 +1433,15 @@ public class SettingsApp extends App {
         if (crop != null) {
             if (Ui.broad()) crop.drag(mx - Phone.W / 2.0, my);
             else crop.drag(mx, my);
+            return;
+        }
+        if (ringHeld) {
+            if (Ui.broad()) {
+                int half = Phone.W / 2;
+                Ui.column(half, () -> moveRing(mx - half, my));
+            } else {
+                moveRing(mx, my);
+            }
             return;
         }
         if (moving != 0) {
@@ -1408,7 +1496,7 @@ public class SettingsApp extends App {
             pickScroll = Math.max(0, Math.min(max, pickScroll - (float) amount * 24));
         } else {
             if (sticking && viewing.isEmpty() && proposing == null && amount != 0) turnPicked(amount > 0 ? -3 : 3);
-            return !viewing.isEmpty() || sticking;
+            return !viewing.isEmpty() || sticking || placing;
         }
         return true;
     }
@@ -1425,7 +1513,7 @@ public class SettingsApp extends App {
         crop = null;
         Ringtones.stopPreview();
         proposing = null;
-        sounding = toning = repairing = styling = powering = sticking = false;
+        sounding = toning = repairing = styling = powering = sticking = placing = ringHeld = false;
         group = -1;
         moving = picked = 0;
         turning = sizing = false;
@@ -1508,6 +1596,7 @@ public class SettingsApp extends App {
         if (group >= 0) return clickGroup(mx, my);
         if (picking != null || proposing != null) return clickPick(mx, my);
         if (!viewing.isEmpty()) return clickItem(mx, my);
+        if (placing) return clickPlacing(mx, my);
         return clickStickers(mx, my);
     }
 
@@ -1545,7 +1634,7 @@ public class SettingsApp extends App {
         endPair();
         if (sounding) SoundPage.release();
         Ringtones.stopPreview();
-        sounding = toning = repairing = styling = powering = sticking = false;
+        sounding = toning = repairing = styling = powering = sticking = placing = ringHeld = false;
         group = -1;
         proposing = null;
         moving = 0;
@@ -1577,8 +1666,9 @@ public class SettingsApp extends App {
             return true;
         }
         if (Draw.inside(mx, my, 12, pairRow - SPOT_ROW, Phone.W - 24, SPOT_ROW)) {
-            cfg.charmSpot = Math.floorMod(cfg.charmSpot + 1, Dangle.Spot.values().length);
-            return changed(cfg);
+            placing = true;
+            phone.click();
+            return true;
         }
         if (Draw.inside(mx, my, 12, TOP, Phone.W - 24, PROFILE_H) && my0 >= Phone.STATUS) return pickProfile();
         if (my >= WALL_Y + 8 && my < WALL_Y + 28) {

@@ -24,13 +24,82 @@ public final class Dangle {
     /** How far under the charm's middle the chain ends, and where the chain starts from the ring. */
     private static final float UNDER = 42, ANCHOR_X = 9, ANCHOR_Y = 8;
 
-    /** Where on the edge the ring is. Saved by number, so new places only ever go at the end. */
-    public enum Spot {
-        UPPER, CORNER, MIDDLE, LOWER;
+    /**
+     * Where the ring is. Saved by number: 0 to 3 are the first four places on the side edge, so they keep their
+     * numbers; from {@link #FREE} on the player put it anywhere along the side and the bottom edge, the number
+     * counting {@link #STEPS} steps along that way. Never on the top edge.
+     */
+    public record Spot(int code) {
+        public static final Spot UPPER = new Spot(0), CORNER = new Spot(1), MIDDLE = new Spot(2), LOWER = new Spot(3);
+        public static final int FREE = 4, STEPS = 1000;
 
         public static Spot of(int n) {
-            return n >= 0 && n < values().length ? values()[n] : UPPER;
+            return n >= 0 && n <= FREE + STEPS ? new Spot(n) : UPPER;
         }
+
+        /** The ring that far along the way, 0 (high on the side) to 1 (far end of the bottom edge). */
+        public static Spot at(float t) {
+            return new Spot(FREE + Math.round(Mth.clamp(t, 0, 1) * STEPS));
+        }
+
+        /** The number it is saved and sent by. */
+        public int ordinal() {
+            return code;
+        }
+
+        public boolean free() {
+            return code >= FREE;
+        }
+
+        public float t() {
+            return (code - FREE) / (float) STEPS;
+        }
+
+        public String name() {
+            return switch (code) {
+                case 0 -> "UPPER";
+                case 1 -> "CORNER";
+                case 2 -> "MIDDLE";
+                case 3 -> "LOWER";
+                default -> "FREE";
+            };
+        }
+    }
+
+    /** The highest the ring goes on the side edge, under the top of the body. */
+    private static final float HIGHEST = 40;
+
+    /** The two stretches of the way: down the side edge, then along the bottom edge; so far in from each corner. */
+    private static float[] stretches(PhoneModel model) {
+        float corner = model.frameR;
+        return new float[]{Math.max(1, model.bodyH() - corner - HIGHEST), Math.max(1, model.bodyW() - 2 * corner), corner};
+    }
+
+    /**
+     * The ring at that point of the way, on the edge it hangs from (the right one): how far in from the side edge,
+     * how far under the top of the body, and whether it is on the bottom edge. The bottom is the body's own height.
+     */
+    public static float[] ringAt(PhoneModel model, float t) {
+        float[] way = stretches(model);
+        float along = Mth.clamp(t, 0, 1) * (way[0] + way[1]);
+        if (along <= way[0]) return new float[]{0, HIGHEST + along, 0};
+        return new float[]{way[2] + along - way[0], model.bodyH(), 1};
+    }
+
+    /** Where the ring of that style is on the right edge: how far in from the side edge, and how far under the body's top. */
+    public static float[] ringOf(PhoneModel model, PhoneStyle style) {
+        Hang hang = hang(model, style, false);
+        return new float[]{hang.inset, hang.bottom ? model.bodyH() : hang.y};
+    }
+
+    /** The point of the way nearest to a point of the body (x from its left edge, y from its top): {@code t} for {@link Spot#at}. */
+    public static float nearest(PhoneModel model, float x, float y) {
+        float[] way = stretches(model);
+        float side = Mth.clamp(y, HIGHEST, HIGHEST + way[0]);
+        float low = Mth.clamp(x, model.bodyW() - way[2] - way[1], model.bodyW() - way[2]);
+        double toSide = Math.hypot(x - model.bodyW(), y - side), toBottom = Math.hypot(x - low, y - model.bodyH());
+        float along = toSide <= toBottom ? side - HIGHEST : way[0] + (model.bodyW() - way[2] - low);
+        return along / (way[0] + way[1]);
     }
 
     /**
@@ -39,9 +108,11 @@ public final class Dangle {
      * @param out    how far outwards the chain ends from the ring
      * @param drop   how far under the ring the middle of the charm is
      * @param radius of the charm, round that middle
-     * @param off    how far the ring stands off the side of the body
+     * @param off    how far the ring stands off the side of the body (or under its bottom edge, on that one)
+     * @param floor  how far under the ring the body's bottom edge is; negative on the bottom edge
+     * @param bottom the ring is on the bottom edge, not the side
      */
-    record Hang(float inset, float y, float out, float drop, float radius, float off) {
+    record Hang(float inset, float y, float out, float drop, float radius, float off, float floor, boolean bottom) {
     }
 
     /** The own charm: where its points are and where they were a step ago. */
@@ -58,17 +129,27 @@ public final class Dangle {
 
     /** The charm of the flat phone drawn on the screen, or ({@code solid}) of the one drawn with the world. */
     static Hang hang(PhoneModel model, PhoneStyle style, boolean solid) {
-        float inset = 0, y = 40;
-        switch (style.spot()) {
-            case CORNER -> inset = y = model.frameR * 0.3f;
-            case MIDDLE -> y = model.bodyH() * 0.46f;
-            case LOWER -> y = model.bodyH() - 80;
-            default -> {
+        float inset = 0, y = HIGHEST;
+        boolean cased = style.cover() != PhoneStyle.Case.NONE;
+        float off = solid ? (cased ? PhoneMesh.CASE : 0) + 3 : cased ? PhoneModel.RIM : 0;
+        boolean free = style.spot().free(), bottom = false;
+        if (free) { // the chain is as long wherever the ring is
+            float[] at = ringAt(model, style.spot().t());
+            inset = at[0];
+            bottom = at[2] > 0;
+            y = bottom ? model.bodyH() + off : at[1];
+        } else {
+            switch (style.spot().code()) {
+                case 1 -> inset = y = model.frameR * 0.3f;
+                case 2 -> y = model.bodyH() * 0.46f;
+                case 3 -> y = model.bodyH() - 80;
+                default -> {
+                }
             }
         }
-        boolean cased = style.cover() != PhoneStyle.Case.NONE;
-        return solid ? new Hang(inset, y, 62 + inset, 111, 30, (cased ? PhoneMesh.CASE : 0) + 3)
-                : new Hang(inset, y, 40 + inset, 106, 27, cased ? PhoneModel.RIM : 0);
+        float reach = free ? 0 : inset, floor = model.bodyH() - y;
+        return solid ? new Hang(inset, y, 62 + reach, 111, 30, off, floor, bottom)
+                : new Hang(inset, y, 40 + reach, 106, 27, off, floor, bottom);
     }
 
     /** Straight from the anchor down and a little out: where a chain starts before it has settled. */
@@ -132,12 +213,17 @@ public final class Dangle {
 
     /** Pushes a point of that size out of the body of the phone; what it hits stops it. */
     private static void keepOut(float[] p, float[] old, int i, float r, Hang hang, float bodyH, float side) {
-        float wall = hang.inset - hang.off, top = -hang.y, floor = bodyH - hang.y;
+        float wall = hang.inset - hang.off, top = -hang.y, floor = hang.floor;
         float out = side * p[2 * i], y = p[2 * i + 1]; // out: away from the phone
         float dx = Math.max(0, out - wall), dy = y < top ? y - top : y > floor ? y - floor : 0;
         float distance = (float) Math.hypot(dx, dy);
         if (distance >= r) return;
         if (distance < 0.001f) { // inside: out through the edge it hangs on
+            if (hang.bottom && floor + r - y < wall + r - out) { // a ring on the bottom edge: down, not across
+                p[2 * i + 1] = floor + r;
+                old[2 * i + 1] = p[2 * i + 1];
+                return;
+            }
             p[2 * i] = side * (wall + r);
             old[2 * i] = p[2 * i];
             return;
@@ -209,7 +295,7 @@ public final class Dangle {
         holdX = (float) (side * ANCHOR_X + dx * by);
         holdY = (float) (ANCHOR_Y + dy * by);
         float wall = hang.inset - hang.off;
-        if (side * holdX < wall + hang.radius && holdY > -hang.y) holdX = side * (wall + hang.radius);
+        if (side * holdX < wall + hang.radius && holdY > -hang.y && holdY < hang.floor + hang.radius) holdX = side * (wall + hang.radius);
         grabbed = true;
     }
 
