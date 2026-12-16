@@ -112,6 +112,8 @@ public class PhotosApp extends App {
 
     /** The marker over the open photo, the marking of players on it, and the list of who can be marked. */
     private PhotoEditor editor;
+    /** The open video is being trimmed. */
+    private VideoTrimmer trimmer;
     private boolean tagging;
     private Sheet sheet;
     private static final float TOOL_Y = Phone.STATUS + 22;
@@ -179,6 +181,21 @@ public class PhotosApp extends App {
         sheet = s;
     }
 
+    private void closeTrimmer() {
+        if (trimmer != null) trimmer.close();
+        trimmer = null;
+    }
+
+    private void startTrim() {
+        if (open == null || !open.video || trimmer != null) return;
+        try {
+            trimmer = new VideoTrimmer(open);
+            if (player != null && player.playing()) player.toggle();
+        } catch (IOException | RuntimeException e) {
+            UPhone.LOG.warn("Could not open the video of {} for trimming", open.file, e);
+        }
+    }
+
     private void closeEditor() {
         if (editor != null) editor.close();
         editor = null;
@@ -186,6 +203,7 @@ public class PhotosApp extends App {
 
     private void close() {
         closeEditor();
+        closeTrimmer();
         tagging = false;
         sheet = null;
         if (player != null) player.close();
@@ -355,6 +373,10 @@ public class PhotosApp extends App {
         String when = DateTimeFormatter.ofPattern("d MMM, HH:mm", Phone.locale())
                 .format(Instant.ofEpochMilli(open.time).atZone(ZoneId.systemDefault()));
         Draw.right(g, when, Phone.W - 12, Phone.STATUS + 8, 0xFFFFFFFF);
+        if (trimmer != null) {
+            trimmer.draw(g, mx, my);
+            return;
+        }
         Gallery.want(open);
         Identifier shown = player != null ? player.picture() : null;
         int iw = shown != null ? player.width() : open.w, ih = shown != null ? player.height() : open.h;
@@ -401,7 +423,8 @@ public class PhotosApp extends App {
             button(g, 0, wallpaperSet ? tr("uphone.photos.wallpaper_done") : tr("uphone.photos.wallpaper"), 0xFFFFFFFF, mx, my);
         } else {
             int s = player.seconds();
-            Draw.text(g, String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60), 20, BUTTON_Y + 8, Ui.SECONDARY);
+            Draw.right(g, String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60), Phone.W - 14, BUTTON_Y - 24, Ui.SECONDARY);
+            if (open.video) button(g, 0, tr("uphone.photos.trim"), 0xFFFFFFFF, mx, my);
         }
         boolean sure = asking();
         button(g, 1, tr(sure ? "uphone.photos.delete_sure" : "uphone.photos.delete"), 0xFFFF453A, mx, my);
@@ -595,10 +618,13 @@ public class PhotosApp extends App {
     public boolean click(double mx, double my) {
         if (open != null) {
             if (my < Phone.STATUS + 22) {
-                if (editor != null || sheet != null) back();
+                if (editor != null || sheet != null || trimmer != null) back();
                 else close();
             } else if (editor != null) {
                 editor.press(mx, my, this::show);
+                return true;
+            } else if (trimmer != null) {
+                trimmer.press(mx, my, this::show);
                 return true;
             } else if (sheet != null) {
                 if (!sheet.click(mx, my)) {
@@ -641,6 +667,8 @@ public class PhotosApp extends App {
                     }
                 } else if (player == null) {
                     choosingScreen = true;
+                } else if (open.video) {
+                    startTrim();
                 }
             } else if (droppable() && Draw.inside(mx, my, dropX(), DROP_Y, dropW(), BUTTON_H)) {
                 dropping = true;
@@ -700,6 +728,8 @@ public class PhotosApp extends App {
             tagging = false;
         } else if (editor != null) {
             closeEditor();
+        } else if (trimmer != null) {
+            closeTrimmer();
         } else if (dropping) dropping = false;
         else close();
         return true;
@@ -708,12 +738,14 @@ public class PhotosApp extends App {
     @Override
     public void drag(double mx, double my) {
         if (editor != null) editor.drag(mx, my);
+        else if (trimmer != null) trimmer.drag(mx, my);
         else if (open != null && player == null) zoom.drag(mx, my);
     }
 
     @Override
     public void release(double mx, double my) {
         if (editor != null) editor.release();
+        else if (trimmer != null) trimmer.release();
         else if (open != null && player == null) zoom.release(mx, my);
     }
 

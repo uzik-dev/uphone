@@ -122,16 +122,18 @@ public final class Avi {
         private final RandomAccessFile file;
         private final List<long[]> frames = new ArrayList<>(); // position, size
         private final List<long[]> sounds = new ArrayList<>();
-        public final int fps;
+        public final int fps, width, height;
 
         public Reader(Path path) throws IOException {
             file = new RandomAccessFile(path.toFile(), "r");
             try {
-                byte[] head = new byte[36]; // up to the time of a frame
+                byte[] head = new byte[72]; // up to the size of a picture
                 file.readFully(head);
                 ByteBuffer h = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN);
                 if (!new String(head, 0, 4, StandardCharsets.US_ASCII).equals("RIFF")) throw new IOException("not an AVI file");
                 fps = Math.max(1, 1_000_000 / Math.max(1, h.getInt(32)));
+                width = h.getInt(64);
+                height = h.getInt(68);
                 // To the list that holds the frames: the header before it is longer in videos with sound.
                 long at = 12;
                 byte[] chunk = new byte[12];

@@ -2246,5 +2246,11 @@
   "uphone.popsocket.btn.timer": "Таймер: %s с",
   "uphone.popsocket.btn.torch_on": "Фонарик: вкл",
   "uphone.popsocket.btn.torch_off": "Фонарик: выкл",
-  "uphone.popsocket.btn.take": "Снять со стены"
+  "uphone.popsocket.btn.take": "Снять со стены",
+  "uphone.photos.trim": "Обрезать",
+  "uphone.photos.trim_cut": "Вырезать с этого места",
+  "uphone.photos.trim_cut_to": "Вырезать до сюда",
+  "uphone.photos.trim_undo": "Отменить",
+  "uphone.photos.trim_save": "Сохранить копию",
+  "uphone.photos.trim_kept": "Останется: %s"
 }

@@ -2246,5 +2246,11 @@
   "uphone.popsocket.btn.timer": "Timer: %s s",
   "uphone.popsocket.btn.torch_on": "Torch: on",
   "uphone.popsocket.btn.torch_off": "Torch: off",
-  "uphone.popsocket.btn.take": "Take it off"
+  "uphone.popsocket.btn.take": "Take it off",
+  "uphone.photos.trim": "Trim",
+  "uphone.photos.trim_cut": "Cut from here",
+  "uphone.photos.trim_cut_to": "Cut up to here",
+  "uphone.photos.trim_undo": "Undo",
+  "uphone.photos.trim_save": "Save a trimmed copy",
+  "uphone.photos.trim_kept": "Kept: %s"
 }
