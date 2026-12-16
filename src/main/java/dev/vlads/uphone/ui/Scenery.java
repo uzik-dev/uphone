@@ -23,13 +23,20 @@ import net.minecraft.world.phys.AABB;
  */
 public final class Scenery {
     private static final int SAND = 0, FROST = 1, RAIN = 2, MUD = 3, LEAF = 4, PETAL = 5, SPORE = 6, HEAT = 7, ENDER = 8, PULSE = 9;
-    private static final int DW = 10, DH = 22;
+    /** The grid the glass is cleaned on: cells of about 8 display units, so a wipe leaves a clean streak, not big squares. */
+    private static final int WX = 24, WY = 52;
+    /** How strong the frost gets at most (of the full growth): 0.67 is about two thirds of what it used to cover. */
+    private static final float FROST_MAX = 0.67f;
     private static final float[] level = new float[10], target = new float[10];
     /** Sand on the glass: shaken off by turning the camera. */
     private static float sand;
-    /** Dust: how much has settled, and for each cell how much of it has been wiped. */
-    private static float dust;
-    private static final float[] wiped = new float[DW * DH];
+    /** Dust and mud: how much has settled (dust goes after a while, mud stays until it is wiped), and for each cell how much of it has been wiped. */
+    private static float dust, mud;
+    private static final float[] wiped = new float[WX * WY];
+    /** Where the wiping finger was a moment ago, in cells, so that a quick sweep leaves no gaps; -1 when it is off the glass. */
+    private static float wipeX = -1, wipeY = -1;
+    /** Counts the changes of the wiped places, so that the picture of the dirt is only repainted when they change. */
+    private static int wipeVersion;
     private static float lastYaw, lastPitch;
     private static int ticks;
     private static Warden warden;
@@ -60,7 +67,7 @@ public final class Scenery {
         var world = mc.level;
         if (p == null || world == null || !enabled()) {
             java.util.Arrays.fill(target, 0);
-            sand = dust = 0;
+            sand = dust = mud = 0;
             warden = null;
         } else {
             // Turning the camera shakes sand off.
@@ -72,7 +79,10 @@ public final class Scenery {
             boolean desert = target[SAND] > 0;
             sand = Math.max(0, Math.min(1, sand + (desert ? 1 / 600f : -1 / 200f) - turned * 0.006f));
             dust = Math.max(0, Math.min(1, dust + (desert ? 1 / 900f : -1 / 300f)));
+            // Mud splashes on in a swamp and then stays on the glass, like the real thing, until it is wiped off or has dried and flaked away.
+            mud = Math.max(0, Math.min(1, mud + (target[MUD] > 0 ? 1 / 500f : -1 / 3600f)));
             for (int i = 0; i < wiped.length; i++) wiped[i] = Math.max(0, wiped[i] - 1 / 2400f);
+            if (ticks % 40 == 0) wipeVersion++;
             if (warden != null && !warden.isRemoved()) beat = Math.min(1, warden.getHeartAnimation(0) * 1.2f);
             else if (target[PULSE] > 0) beat = (float) Math.pow(Math.max(0, Math.sin(System.currentTimeMillis() / 1000.0 * Math.PI * 2 * 0.9)), 8);
             else beat = 0;
@@ -92,7 +102,7 @@ public final class Scenery {
         BlockPos pos = p.blockPosition();
         String dim = world.dimension().identifier().getPath();
         Holder<Biome> b = world.getBiome(pos);
-        if (b.is(Biomes.DESERT)) target[SAND] = 1;
+        if (b.is(Biomes.DESERT) || b.is(BiomeTags.IS_BADLANDS)) target[SAND] = 1;
         if (b.is(Biomes.SNOWY_PLAINS) || b.is(Biomes.ICE_SPIKES) || b.is(Biomes.SNOWY_TAIGA) || b.is(Biomes.GROVE)
                 || b.is(Biomes.SNOWY_SLOPES) || b.is(Biomes.FROZEN_PEAKS) || b.is(Biomes.JAGGED_PEAKS) || b.is(Biomes.FROZEN_RIVER)
                 || b.is(Biomes.SNOWY_BEACH) || b.is(Biomes.FROZEN_OCEAN) || b.is(Biomes.DEEP_FROZEN_OCEAN)) target[FROST] = 1;
@@ -119,7 +129,63 @@ public final class Scenery {
     private static boolean any() {
         if (!enabled()) return false;
         for (float l : level) if (l > 0.03f) return true;
-        return sand > 0.02f || dust > 0.02f;
+        return sand > 0.02f || dust > 0.02f || mud > 0.02f;
+    }
+
+    /** The finger passes over the glass at the cursor (a hover is enough, nothing to press): wipes a soft round patch, along the way from where it was. */
+    private static void wipe(float x, float y, float w, float h) {
+        if (!Phone.INSTANCE.touching() || cursorX < 0) {
+            wipeX = wipeY = -1;
+            return;
+        }
+        float fx = (float) ((cursorX - x) / w * WX), fy = (float) ((cursorY - y) / h * WY);
+        if (fx < -2 || fy < -2 || fx > WX + 2 || fy > WY + 2) {
+            wipeX = wipeY = -1;
+            return;
+        }
+        float fromX = wipeX < 0 ? fx : wipeX, fromY = wipeX < 0 ? fy : wipeY;
+        int steps = Math.max(1, (int) Math.ceil(Math.hypot(fx - fromX, fy - fromY) / 0.6));
+        for (int s = 1; s <= steps; s++) {
+            float t = s / (float) steps;
+            stamp(fromX + (fx - fromX) * t, fromY + (fy - fromY) * t);
+        }
+        wipeX = fx;
+        wipeY = fy;
+    }
+
+    /** One soft round touch of the cloth, 2.4 cells across to each side: full in the middle, going to nothing at the edge. */
+    private static void stamp(float cx, float cy) {
+        final float r = 2.4f;
+        int x0 = Math.max(0, (int) Math.floor(cx - r)), x1 = Math.min(WX - 1, (int) Math.ceil(cx + r));
+        int y0 = Math.max(0, (int) Math.floor(cy - r)), y1 = Math.min(WY - 1, (int) Math.ceil(cy + r));
+        for (int gy = y0; gy <= y1; gy++) {
+            for (int gx = x0; gx <= x1; gx++) {
+                float d = (float) Math.hypot(gx + 0.5f - cx, gy + 0.5f - cy) / r;
+                if (d >= 1) continue;
+                float k = d < 0.5f ? 1 : 1 - (d - 0.5f) * 2;
+                int i = gy * WX + gx;
+                if (k > wiped[i]) {
+                    wiped[i] = k;
+                    wipeVersion++;
+                }
+            }
+        }
+    }
+
+    /** How clean the glass is around a spot (0..1): the average of the cell it is in and the eight round it, so a blot goes only when it has been wiped over. */
+    private static float cleanAt(float fx, float fy) {
+        int cx = Math.max(0, Math.min(WX - 1, (int) fx)), cy = Math.max(0, Math.min(WY - 1, (int) fy));
+        float sum = 0;
+        int n = 0;
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                int gx = cx + dx, gy = cy + dy;
+                if (gx < 0 || gx >= WX || gy < 0 || gy >= WY) continue;
+                sum += wiped[gy * WX + gx];
+                n++;
+            }
+        }
+        return n == 0 ? 0 : sum / n;
     }
 
     private static int fade(int argb, float by) {
@@ -150,24 +216,10 @@ public final class Scenery {
             }
             Draw.rect(g, x + 1, y + h * (1 - 0.12f * sand) - 1, w - 2, h * 0.12f * sand, fade(0xA0D8B060, sand));
         }
-        if (dust > 0.02f) {
-            float cw = w / DW, ch = h / DH;
-            if (Phone.INSTANCE.touching() && cursorX > -1) {
-                int cx = (int) Math.floor((cursorX - x) / cw), cy = (int) Math.floor((cursorY - y) / ch);
-                for (int dx = -1; dx <= 1; dx++) {
-                    for (int dy = -1; dy <= 1; dy++) {
-                        int gx = cx + dx, gy = cy + dy;
-                        if (gx >= 0 && gx < DW && gy >= 0 && gy < DH) wiped[gy * DW + gx] = 1;
-                    }
-                }
-            }
-            for (int i = 0; i < wiped.length; i++) {
-                float a = dust * (1 - wiped[i]) * (0.35f + 0.65f * u(i, 4));
-                if (a > 0.04f) Draw.rect(g, x + i % DW * cw, y + i / DW * ch, cw + 0.3f, ch + 0.3f, fade(0x80C8B48C, a));
-            }
-        }
+        if (dust > 0.02f || mud > 0.02f) wipe(x, y, w, h);
+        if (dust > 0.02f || mud > 0.02f) Dirt.draw(g, x, y, w, h, dust, mud, wiped, WX, WY, wipeVersion);
         float frost = level[FROST];
-        if (frost > 0.03f) Frost.draw(g, x, y, w, h, Phone.INSTANCE.model().screenR, frost);
+        if (frost > 0.03f) Frost.draw(g, x, y, w, h, Phone.INSTANCE.model().screenR, frost * FROST_MAX);
         float rain = level[RAIN];
         if (rain > 0.03f) {
             int n = slow ? 6 : 12;
@@ -176,15 +228,6 @@ public final class Scenery {
                 float dx = x + 4 + u(i, 1) * (w - 8), dy = y + fall * h, len = 6 + u(i, 4) * 14;
                 Draw.rect(g, dx, dy - len, 1, len, fade(0x60BFE4FF, rain));
                 Draw.circle(g, dx + 0.5f, dy, 1.8f, fade(0xA0BFE4FF, rain));
-            }
-        }
-        float mud = level[MUD];
-        if (mud > 0.03f) {
-            int n = Math.round(7 * mud);
-            for (int i = 0; i < n; i++) {
-                float r = 3 + u(i, 3) * 6, cy = y + 10 + u(i, 2) * (h - 20) + (t * 0.4f * (1 + u(i, 5))) % 6;
-                Draw.circle(g, x + 8 + u(i, 1) * (w - 16), cy, r, fade(0xCC5B3A1E, mud));
-                Draw.circle(g, x + 8 + u(i, 1) * (w - 16) + r * 0.6f, cy + r * 0.8f, r * 0.45f, fade(0xAA5B3A1E, mud));
             }
         }
         float leaf = level[LEAF];

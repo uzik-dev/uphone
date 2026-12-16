@@ -137,6 +137,7 @@ public final class PhoneMesh {
     private static void hung(PoseStack pose, SubmitNodeCollector out, PhoneStyle style, float side, float x, float y,
                              float leanX, float leanY, float[] chain, int light) {
         boolean beating = style.beats();
+        boolean eyes = style.lit();
         float beat = beating ? Dangle.beat() : 0;
         int lit = style.glows() ? LightCoordsUtil.FULL_BRIGHT : beating ? Dangle.beatLight(light, beat) : light;
         float size = 1 + 0.18f * beat;
@@ -150,7 +151,7 @@ public final class PhoneMesh {
         pose.translate(points[2 * Dangle.LINKS], -points[2 * Dangle.LINKS + 1], 0); // here y is up
         pose.rotate(new Quaternionf().rotationZ(Dangle.lean(points)));
         out.submitCustomGeometry(pose, RenderTypes.entityCutout(WHITE),
-                (at, vc) -> charm(new Brush(at, vc, lit), style.charm(), size, tint));
+                (at, vc) -> charm(new Brush(at, vc, lit), style.charm(), eyes, size, tint));
         if (style.charm() == PhoneStyle.Charm.CUSTOM) picture(pose, out, style.owner(), lit);
         pose.popPose();
     }
@@ -347,7 +348,7 @@ public final class PhoneMesh {
     }
 
     /** A jump ring and the charm itself, hanging straight down from (0, 0). */
-    private static void charm(Brush b, PhoneStyle.Charm charm, float size, int tint) {
+    private static void charm(Brush b, PhoneStyle.Charm charm, boolean eyes, float size, int tint) {
         ring(b, 0, -1, 5.5f, 1.4f, 0xFFB4B8C4);
         if (charm == PhoneStyle.Charm.CUSTOM) { // a clear plate; its picture is drawn over it
             float y = -5 - PLATE;
@@ -357,7 +358,7 @@ public final class PhoneMesh {
             b.face(plate, -PLATE_DEEP, 0xFFEFF4FF, -1);
             return;
         }
-        ByteBuffer data = load("charms/" + charm.file());
+        ByteBuffer data = load("charms/" + charm.file(eyes));
         float scale = 0.0115f * size;
         mesh(b.vc, b.at, b.light, OverlayTexture.NO_OVERLAY, data, 0, -5, scale, scale, scale, tint);
     }

@@ -219,6 +219,8 @@ public final class PhoneConfig {
     public boolean shaderPhone;
     /** Screen effects by place: sand, frost, rain, petals and the rest. */
     public boolean screenEffects = true;
+    /** The relay barred this player: the phone does not open (see net.Banned). */
+    public boolean banned;
     /** The spot the arrow over the game leads to, or null. */
     public dev.vlads.uphone.ui.Waypoint.Target waypoint;
     /** Address of the UPhone relay. Empty means messages are off. */

@@ -93,14 +93,29 @@ public record PhoneStyle(Case cover, Charm charm, String owner, List<Integer> st
         HEART_LEFT, HEART_RIGHT,
         /** A picture the seller approved for this one player ({@code net.Personal}); it has no model of its own. */
         CUSTOM,
-        /** More paired halves (free, like the hearts): stars, and a sun with a moon. */
-        STAR_LEFT, STAR_RIGHT, SUN_HALF, MOON_HALF;
+        /** More paired halves: stars, and a sun with a moon. No longer sold (see {@code Shop.RETIRED}); whoever has them keeps them. */
+        STAR_LEFT, STAR_RIGHT, SUN_HALF, MOON_HALF,
+        /** A pair of cat halves of a heart (flat enamel): the eyes light up near the other half, and they purr. */
+        CAT_LEFT, CAT_RIGHT;
 
         /** The name of its files. */
         public String file() {
             return name().toLowerCase(Locale.ROOT);
         }
+
+        /** The name of its files with its eyes lit, for the charms that have a picture and a model of that. */
+        public String file(boolean lit) {
+            return lit && hasLit() ? file() + "_lit" : file();
+        }
+
+        /** Has a lit version (tools/make_charms.py, NAME_lit): the pair of cats. */
+        public boolean hasLit() {
+            return this == CAT_LEFT || this == CAT_RIGHT;
+        }
     }
+
+    /** How near the other half must be for the eyes to light up, and for the cats to purr. */
+    public static final double LIT_RANGE = 10, PURR_RANGE = 3;
 
     public PhoneStyle(Case cover, Charm charm) {
         this(cover, charm, "", List.of(), Dangle.Spot.UPPER);
@@ -121,7 +136,7 @@ public record PhoneStyle(Case cover, Charm charm, String owner, List<Integer> st
      */
     public boolean glows() {
         if (charm == Charm.GLOW_SKULL) return true;
-        Player holder = half(charm) ? holder() : null;
+        Player holder = glowing(charm) ? holder() : null;
         if (holder == null || !mate(holder).isEmpty()) return false;
         Charm other = partner(charm);
         for (var p : holder.level().players()) {
@@ -132,7 +147,7 @@ public record PhoneStyle(Case cover, Charm charm, String owner, List<Integer> st
 
     /** A half of a heart beats while the player it is paired with, both having named each other, is near. */
     public boolean beats() {
-        Player holder = half(charm) ? holder() : null;
+        Player holder = glowing(charm) ? holder() : null;
         if (holder == null) return false;
         String mate = mate(holder);
         if (mate.isEmpty()) return false;
@@ -143,9 +158,54 @@ public record PhoneStyle(Case cover, Charm charm, String owner, List<Integer> st
         return false;
     }
 
+    /**
+     * The eyes of the charm are lit: it has a lit picture and the other half is within {@link #LIT_RANGE} (the one it is
+     * paired with, if it is paired).
+     */
+    public boolean lit() {
+        return charm.hasLit() && cachedDistance() <= LIT_RANGE;
+    }
+
+    /** The distance to the mate, looked up at most four times a second per charm: it is asked for every frame. */
+    private double cachedDistance() {
+        String key = charm.ordinal() + owner;
+        long now = System.currentTimeMillis();
+        double[] seen = NEAR.get(key);
+        if (seen == null || now - seen[1] > 250) {
+            seen = new double[]{mateDistance(), now};
+            NEAR.put(key, seen);
+        }
+        return seen[0];
+    }
+
+    private static final java.util.Map<String, double[]> NEAR = new java.util.HashMap<>();
+
+    /** The player wearing the other half of this charm, who is nearest: the one it is paired with, if it is paired. Null when none is in the world. */
+    public Player mate() {
+        Player holder = half(charm) ? holder() : null;
+        if (holder == null) return null;
+        String named = mate(holder);
+        Charm other = partner(charm);
+        Player best = null;
+        for (var p : holder.level().players()) {
+            if (p == holder || !named.isEmpty() && !p.getGameProfile().name().equalsIgnoreCase(named) || charmOf(p) != other) continue;
+            if (best == null || p.distanceTo(holder) < best.distanceTo(holder)) best = p;
+        }
+        return best;
+    }
+
+    /** How far the holder is from {@link #mate()}, blocks; infinite when there is none. */
+    public double mateDistance() {
+        Player mate = mate();
+        Player holder = mate == null ? null : holder();
+        return holder == null ? Double.POSITIVE_INFINITY : mate.distanceTo(holder);
+    }
+
     /** The other half of a paired charm, or null for a charm that is not one of a pair. */
     public static Charm partner(Charm c) {
         return switch (c) {
+            case CAT_LEFT -> Charm.CAT_RIGHT;
+            case CAT_RIGHT -> Charm.CAT_LEFT;
             case HEART_LEFT -> Charm.HEART_RIGHT;
             case HEART_RIGHT -> Charm.HEART_LEFT;
             case STAR_LEFT -> Charm.STAR_RIGHT;
@@ -158,6 +218,11 @@ public record PhoneStyle(Case cover, Charm charm, String owner, List<Integer> st
 
     private static boolean half(Charm c) {
         return partner(c) != null;
+    }
+
+    /** The halves that glow and beat in the pair's pink: not the space creatures, whose eyes light up instead. */
+    private static boolean glowing(Charm c) {
+        return half(c);
     }
 
     private Player holder() {

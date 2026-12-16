@@ -47,7 +47,7 @@ public final class Selfie {
     /** The player's phone is out: they are drawn holding it in the off hand. */
     public static boolean holds(Player p) {
         // Not in one's own view of the stories' camera: the raised arm would cover the face the mask is for.
-        if (p == Minecraft.getInstance().player) return Phone.INSTANCE.outAmount() > 0.5f && !StoryCamera.showing();
+        if (p == Minecraft.getInstance().player) return Phone.INSTANCE.outAmount() > 0.5f && !StoryCamera.showing() && !Popsocket.has();
         return Messenger.phoneLook(p.getGameProfile().name()) >= 0;
     }
 

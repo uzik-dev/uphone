@@ -450,6 +450,7 @@ public final class Messenger {
         switch (str(m, "t")) {
             case "welcome" -> {
                 me = str(m, "nick");
+                Banned.clear();
                 Relay.onWelcome(m.has("games"));
                 Relay.onFeed(m.has("feed"));
                 Relay.onMarket(m.has("market"));
@@ -489,6 +490,7 @@ public final class Messenger {
                 readOnline(m.getAsJsonArray("nicks"));
                 readHidden(m.getAsJsonArray("hidden"));
             }
+            case "banned" -> Banned.set();
             case "msg" -> onMsg(m);
             case "history" -> onHistory(m);
             case "error" -> {

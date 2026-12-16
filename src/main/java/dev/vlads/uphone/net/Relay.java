@@ -106,6 +106,7 @@ public final class Relay {
                     socket = ws;
                     JsonObject hello = json("hello");
                     hello.addProperty("nick", nick);
+                    hello.addProperty("uuid", mc.getUser().getProfileId().toString()); // the account, for a ban that follows it
                     hello.addProperty("token", PhoneConfig.get().token());
                     hello.addProperty("v", 1);
                     hello.addProperty("digits", Numbers.DIGITS); // the relay takes money for long numbers only to a phone that reads them

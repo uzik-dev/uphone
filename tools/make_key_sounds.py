@@ -65,9 +65,17 @@ def main():
                 w.writeframes((sig * 32767).astype("<i2").tobytes())
             subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav, "-c:a", "libvorbis", "-q:a", "4",
                             os.path.join(OUT, name + ".ogg")], check=True)
+    import json
     sounds = os.path.join(OUT, "..", "sounds.json")
-    with open(sounds, "w", newline="\n") as f:
-        f.write('{\n' + ',\n'.join('  "key.%s": {"sounds": ["uphone:%s"]}' % (n[4:], n) for n in SOUNDS) + '\n}\n')
+    try:
+        with open(sounds, encoding="utf-8") as f:
+            data = json.load(f)  # keep other entries (charm.purr)
+    except FileNotFoundError:
+        data = {}
+    for n in SOUNDS:
+        data["key.%s" % n[4:]] = {"sounds": ["uphone:%s" % n]}
+    with open(sounds, "w", newline="\n", encoding="utf-8") as f:
+        f.write('{\n' + ',\n'.join('  %s: %s' % (json.dumps(k), json.dumps(v)) for k, v in data.items()) + '\n}\n')
     print("wrote", ", ".join(SOUNDS))
 
 

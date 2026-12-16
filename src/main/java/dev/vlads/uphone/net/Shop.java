@@ -77,6 +77,8 @@ public final class Shop {
     private static Set<String> sold;
     /** Taken out of the shop by the seller; whoever bought one keeps it. */
     private static final Set<String> GONE = new HashSet<>();
+    /** Taken out of the shop for good, whatever the relay says: the star, sun and moon halves, since only the hearts and the cat halves are left as pairs. Whoever bought one keeps it. */
+    private static final Set<String> RETIRED = Set.of("h23", "h24", "h25", "h26");
     /** Numbers the seller made, on top of the nine of one digit. */
     private static final Set<String> EXTRA = new HashSet<>();
     private static final List<Order> ORDERS = new ArrayList<>();
@@ -101,7 +103,7 @@ public final class Shop {
         BUILT_IN.put("p5", 1500);
         BUILT_IN.put("p6", 1000);
         for (int i = 3; i <= 14; i++) BUILT_IN.put("h" + i, 150);
-        for (int i : new int[]{15, 16, 17, 20, 21}) BUILT_IN.put("h" + i, 200); // New Year ones, halves of a heart
+        for (int i : new int[]{15, 16, 17, 20, 21, 27, 28}) BUILT_IN.put("h" + i, 200); // New Year ones, halves of a heart, the cat halves
         for (int i : new int[]{18, 19}) BUILT_IN.put("h" + i, 300); // the rare ones
         for (int i = 23; i <= 26; i++) BUILT_IN.put("h" + i, 200); // star, sun and moon halves (h22 is the picture charm)
         BUILT_IN.put("e2", 250); // headphones: e1, the wired pair, is free
@@ -220,7 +222,7 @@ public final class Shop {
 
     /** Has a place in the picker. */
     public static boolean shown(String item) {
-        return !GONE.contains(item) || PhoneConfig.get().owned.contains(item);
+        return !GONE.contains(item) && !RETIRED.contains(item) || PhoneConfig.get().owned.contains(item);
     }
 
     public static boolean gone(String item) {

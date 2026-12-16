@@ -496,8 +496,8 @@ public enum PhoneModel {
     }
 
     /** A charm's picture as a texture that is smoothed when drawn; the small one is for small drawings. */
-    private static Identifier art(PhoneStyle.Charm charm, boolean small) {
-        return smooth(UPhone.id("textures/charm/" + charm.file() + (small ? "_small" : "") + ".png"));
+    private static Identifier art(PhoneStyle.Charm charm, boolean small, boolean eyes) {
+        return smooth(UPhone.id("textures/charm/" + charm.file(eyes) + (small ? "_small" : "") + ".png"));
     }
 
     /** One of our pictures, smoothed when drawn. */
@@ -545,6 +545,7 @@ public enum PhoneModel {
         float[] points = live ? Dangle.swing(hang, bodyH(), side, roll) : Dangle.rest(hang, bodyH(), side);
         float px = x + points[2 * Dangle.LINKS], under = y + points[2 * Dangle.LINKS + 1]; // where the chain ends
         boolean beating = style.beats();
+        boolean eyes = style.lit();
         float beat = beating ? Dangle.beat() : 0;
         Matrix3x2fStack pose = g.pose();
         // The loop on the phone's edge and the split ring through it.
@@ -561,12 +562,12 @@ public enum PhoneModel {
             pose.scale(1 + 0.18f * beat);
             pose.translate(0, -top);
         }
-        drawPendant(g, charm, 2.5f, top + 3.5f, size, 0x40000000, style.owner()); // its shadow
+        drawPendant(g, charm, 2.5f, top + 3.5f, size, 0x40000000, style.owner(), eyes); // its shadow
         if (style.glows()) { // a soft light round it
             int light = charm == PhoneStyle.Charm.GLOW_SKULL ? 0x007CFF9B : 0x00FF6F9C;
             for (int ring = 3; ring >= 1; ring--) Draw.circle(g, 0, top + size * 0.4f, size * (0.18f + ring * 0.08f), light | 0x24000000);
         }
-        drawPendant(g, charm, 0, top, size, beating ? Draw.mix(0xFFB8B8B8, 0xFFFFFFFF, beat) : 0xFFFFFFFF, style.owner());
+        drawPendant(g, charm, 0, top, size, beating ? Draw.mix(0xFFB8B8B8, 0xFFFFFFFF, beat) : 0xFFFFFFFF, style.owner(), eyes);
         pose.popMatrix();
         ring(g, 0, -1, 4.5f);
         pose.popMatrix();
@@ -618,12 +619,12 @@ public enum PhoneModel {
 
     /** A charm's picture, width units square (the charm itself fills about two thirds), hanging from (cx, hang). */
     public static void drawPendant(GuiGraphicsExtractor g, PhoneStyle.Charm charm, float cx, float hang, float width) {
-        drawPendant(g, charm, cx, hang, width, 0xFFFFFFFF, "");
+        drawPendant(g, charm, cx, hang, width, 0xFFFFFFFF, "", false);
     }
 
-    /** The same, tinted: black and see-through for its shadow; {@code owner} is whose picture a custom one has. */
+    /** The same, tinted: black and see-through for its shadow; {@code owner} is whose picture a custom one has; {@code eyes}: lit. */
     private static void drawPendant(GuiGraphicsExtractor g, PhoneStyle.Charm charm, float cx, float hang, float width,
-                                    int tint, String owner) {
+                                    int tint, String owner, boolean eyes) {
         if (charm == PhoneStyle.Charm.NONE) return;
         if (charm == PhoneStyle.Charm.CUSTOM) { // a clear plate with the picture in it
             float w = width * 0.62f, y = hang + width * 0.05f;
@@ -640,7 +641,7 @@ public enum PhoneModel {
         boolean small = width * Draw.k <= 96;
         int pixels = small ? 64 : 192;
         // The picture's frame is 112 units of the model, and the point it hangs by is 8 under its top.
-        Draw.image(g, art(charm, small), cx - width / 2, hang - width * 8 / 112, width, width, pixels, pixels, tint);
+        Draw.image(g, art(charm, small, eyes), cx - width / 2, hang - width * 8 / 112, width, width, pixels, pixels, tint);
     }
 
     /** Camera cut-out, drawn over the display in display units. */

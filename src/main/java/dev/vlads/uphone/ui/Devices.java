@@ -285,7 +285,7 @@ public final class Devices {
     public static void dock() {
         Minecraft mc = Minecraft.getInstance();
         Placed stand = mc.player == null ? null : own(mc, STAND);
-        if (stand == null || distance(mc, stand) > WIRE_RANGE || !(standSeen = seen(mc, stand))) return;
+        if (stand == null || distance(mc, stand) > WIRE_RANGE || !(standSeen = seen(mc, stand)) || Popsocket.has()) return;
         PhoneConfig cfg = PhoneConfig.get();
         unplug(true);
         cfg.docked = true;

@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
-/** UUNO, our parody of a well known game, for two to four: the rules are in {@link UnoRules}, the table in {@link CardApp}. */
+/** UNO, our parody of a well known game, for two to four: the rules are in {@link UnoRules}, the table in {@link CardApp}. */
 public class UnoApp extends CardApp {
     private static final float PILE_Y = 126, PILE_W = 40, PILE_H = 58, ANSWER_Y = 276, CALL_Y = 303;
     private static final float PICK_Y = 160, PICK = 56;
@@ -223,7 +223,7 @@ public class UnoApp extends CardApp {
         for (int k = 1; k < v.seats; k++) {
             int seat = (v.me + k) % v.seats;
             String note = v.exposed == seat ? tr("uphone.uno.silent")
-                    : v.counts[seat] == 1 && !v.over() ? "UUNO!" : tr("uphone.uno.score", v.scores[seat]);
+                    : v.counts[seat] == 1 && !v.over() ? "UNO!" : tr("uphone.uno.score", v.scores[seat]);
             opponent(g, seat, slot * (k - 0.5f), slot, v.counts[seat], !v.over() && v.turn == seat, note, true, BG);
         }
         line(g, tr("uphone.uno.round", v.round, v.scores[v.me]), 114, SOFT);
@@ -274,8 +274,8 @@ public class UnoApp extends CardApp {
                 pill(g, b, on(mx, my, b) ? 0xFF9C2A30 : 0xFF7A1F24, tr("uphone.uno.challenge"), WHITE);
             }
             float[] call = button(0, 2, CALL_Y);
-            if (v.canCall) pill(g, call, on(mx, my, call) ? 0xFFFFDF6B : GOLD, "UUNO!", 0xFF201800);
-            else grey(g, call, "UUNO!");
+            if (v.canCall) pill(g, call, on(mx, my, call) ? 0xFFFFDF6B : GOLD, "UNO!", 0xFF201800);
+            else grey(g, call, "UNO!");
             float[] snatch = button(1, 2, CALL_Y);
             if (v.exposed >= 0 && v.exposed != v.me) {
                 pill(g, snatch, on(mx, my, snatch) ? 0xFFFF6C72 : 0xFFD63A3F, tr("uphone.uno.catch"), WHITE);

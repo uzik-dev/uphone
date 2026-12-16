@@ -87,6 +87,18 @@ public final class Masks {
         return part(art, x0, y1, z, x1 - x0, 0, 0, y0 - y1, false);
     }
 
+    /**
+     * Where a point of the world is on the screen as the world was last drawn, in GUI units; null behind the camera.
+     * Game thread.
+     */
+    public static float[] toGui(Vec3 world, float guiW, float guiH) {
+        CameraRenderState camera = Minecraft.getInstance().gameRenderer.gameRenderState().levelRenderState.cameraRenderState;
+        Vector4f v = new Vector4f((float) (world.x - camera.pos.x), (float) (world.y - camera.pos.y), (float) (world.z - camera.pos.z), 1);
+        new Matrix4f(PROJECTION).mul(camera.viewRotationMatrix).transform(v);
+        if (v.w <= 0.001f) return null;
+        return new float[]{(v.x / v.w * 0.5f + 0.5f) * guiW, (0.5f - v.y / v.w * 0.5f) * guiH};
+    }
+
     public static void projection(Matrix4f m) {
         PROJECTION.set(m);
     }

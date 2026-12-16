@@ -60,7 +60,7 @@ Object.assign(PRICES, { p4: 750, p5: 1500, p6: 1000 });
 // New Year's, rare ones and the two halves of a heart.
 Object.assign(PRICES, { e2: 250, e3: 500, e4: 250, e5: 200, e6: 150 });
 for (let i = 1; i <= 10; i++) PRICES["s" + i] = 50;
-for (const i of [15, 16, 17, 20, 21]) PRICES["h" + i] = 200;
+for (const i of [15, 16, 17, 20, 21, 27, 28]) PRICES["h" + i] = 200; // h27, h28: the cat halves
 for (const i of [18, 19]) PRICES["h" + i] = 300;
 // The later paired halves (h22 is the charm with a picture of one's own): stars, a sun and a moon; priced like the hearts.
 for (const i of [23, 24, 25, 26]) PRICES["h" + i] = 200;
@@ -212,6 +212,12 @@ const BAZAAR_PER_10S = 40; // counted apart, like the feed
 const BAZAAR_TYPES = ["market", "market_get", "market_post", "market_bid", "market_sold", "market_delete", "market_review",
   "market_review_delete", "market_seller", "market_news", "market_answer"];
 const isSum = (x) => Number.isInteger(x) && x >= 1 && x <= BAZAAR_MAX_SUM;
+/** A Minecraft account id as 32 lowercase hex digits, or "" when it is not one. */
+const normUuid = (x) => {
+  const t = typeof x === "string" ? x.trim().toLowerCase().replace(/-/g, "") : "";
+  return /^[0-9a-f]{32}$/.test(t) ? t : "";
+};
+
 /** What a stranger wrote, without colour codes or marks that turn the writing around; line breaks stay if asked. */
 const written = (x, max, lines = false) => (typeof x === "string" ? x : "")
   .replace(/[\u0000-\u0009\u000b-\u001f\u007f§\u2028-\u202e\u2066-\u2069]/g, " ")
@@ -225,7 +231,8 @@ export default {
       const hub = env.HUB.get(env.HUB.idFromName("main"));
       return hub.fetch(request);
     }
-    if (url.pathname === "/admin" || url.pathname === "/admin/reply" || url.pathname === "/admin/ideas.json") {
+    if (url.pathname === "/admin" || url.pathname === "/admin/reply" || url.pathname === "/admin/ideas.json"
+      || url.pathname === "/admin/ban" || url.pathname === "/admin/unban" || url.pathname === "/admin/bans") {
       if (!env.ADMIN_KEY) return new Response("Not found", { status: 404 });
       return env.HUB.get(env.HUB.idFromName("main")).fetch(request);
     }
@@ -305,6 +312,8 @@ export class Hub extends DurableObject {
         CREATE INDEX IF NOT EXISTS stashes_server ON stashes (server, id);
         CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, chat TEXT NOT NULL, sender TEXT NOT NULL COLLATE NOCASE, data BLOB NOT NULL, ts INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS media_sender ON media (sender, ts);
+        CREATE TABLE IF NOT EXISTS bans (kind TEXT NOT NULL, value TEXT NOT NULL COLLATE NOCASE, reason TEXT, ts INTEGER NOT NULL, PRIMARY KEY (kind, value));
+        CREATE TABLE IF NOT EXISTS seen_uuids (nick TEXT NOT NULL COLLATE NOCASE, uuid TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (nick, uuid));
         CREATE TABLE IF NOT EXISTS blocks (owner TEXT NOT NULL COLLATE NOCASE, nick TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY (owner, nick));
         CREATE INDEX IF NOT EXISTS blocks_nick ON blocks (nick);
         CREATE TABLE IF NOT EXISTS unlocks (nick TEXT NOT NULL COLLATE NOCASE, item TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (nick, item));
@@ -1886,6 +1895,22 @@ export class Hub extends DurableObject {
   async hello(ws, m) {
     if (!isNick(m.nick ?? "")) return this.send(ws, { t: "error", code: "bad_nick" });
     if (typeof m.token !== "string" || m.token.length < 16 || m.token.length > 200) return this.send(ws, { t: "error", code: "bad_token" });
+    // Banned by nick or by the Minecraft account (uuid): told so and shut out, before anything is made or read for them.
+    const uuid = normUuid(m.uuid);
+    const ban = this.banOf(m.nick, uuid);
+    if (ban) {
+      this.send(ws, { t: "banned", reason: ban.reason ?? "" });
+      ws.close(4003, "banned");
+      return;
+    }
+    if (uuid) {
+      const seen = this.sql.exec("SELECT 1 AS x FROM seen_uuids WHERE nick = ? AND uuid = ?", m.nick, uuid).toArray();
+      if (!seen.length) {
+        // A nick keeps at most a few accounts: a script sending a new one with every hello cannot fill the database.
+        this.sql.exec("INSERT OR REPLACE INTO seen_uuids (nick, uuid, ts) VALUES (?, ?, ?)", m.nick, uuid, Date.now());
+        this.sql.exec("DELETE FROM seen_uuids WHERE nick = ? AND uuid NOT IN (SELECT uuid FROM seen_uuids WHERE nick = ? ORDER BY ts DESC LIMIT 5)", m.nick, m.nick);
+      }
+    }
     const hash = await sha256(m.token);
     const row = this.sql.exec("SELECT nick, token_hash, digits, phones, wear, requests, dark FROM users WHERE nick = ?", m.nick).toArray()[0];
     let nick = m.nick;
@@ -1950,6 +1975,53 @@ export class Hub extends DurableObject {
       if (waiting > 0) this.send(ws, { t: "ideas_waiting", n: waiting });
     }
     this.broadcastOnline();
+  }
+
+  /** The ban that covers this nick or this account, or null. */
+  banOf(nick, uuid) {
+    const byNick = this.sql.exec("SELECT reason FROM bans WHERE kind = 'nick' AND value = ?", nick ?? "").toArray()[0];
+    if (byNick) return byNick;
+    if (uuid) {
+      const byUuid = this.sql.exec("SELECT reason FROM bans WHERE kind = 'uuid' AND value = ?", uuid).toArray()[0];
+      if (byUuid) return byUuid;
+    }
+    return null;
+  }
+
+  /** Bans a nick or a uuid (a nick also takes every account it was seen with) and drops its open lines. */
+  ban(who, reason) {
+    const now = Date.now();
+    const uuid = normUuid(who);
+    const kinds = [];
+    if (uuid) kinds.push(["uuid", uuid]);
+    else if (isNick(who) && who.toLowerCase() === SELLER) return null; // the author cannot be barred by a slip
+    else if (isNick(who)) {
+      kinds.push(["nick", who]);
+      for (const r of this.sql.exec("SELECT uuid FROM seen_uuids WHERE nick = ?", who).toArray()) kinds.push(["uuid", r.uuid]);
+    } else return null;
+    for (const [kind, value] of kinds) this.sql.exec("INSERT OR REPLACE INTO bans (kind, value, reason, ts) VALUES (?, ?, ?, ?)", kind, value, reason, now);
+    const nicks = uuid ? this.sql.exec("SELECT nick FROM seen_uuids WHERE uuid = ?", uuid).toArray().map((r) => r.nick) : [who];
+    for (const n of nicks) {
+      for (const sock of this.sockets(n)) {
+        this.send(sock, { t: "banned", reason });
+        sock.close(4003, "banned");
+      }
+    }
+    return kinds;
+  }
+
+  /** Lifts a ban on a nick or a uuid (a nick also lifts the accounts that were banned with it). */
+  unban(who) {
+    const uuid = normUuid(who);
+    const drop = (kind, value) => {
+      const cursor = this.sql.exec("DELETE FROM bans WHERE kind = ? AND value = ?", kind, value);
+      cursor.toArray();
+      return cursor.rowsWritten;
+    };
+    if (uuid) return drop("uuid", uuid);
+    let n = drop("nick", who);
+    for (const r of this.sql.exec("SELECT uuid FROM seen_uuids WHERE nick = ?", who).toArray()) n += drop("uuid", r.uuid);
+    return n;
   }
 
   /** True when a new name from this address would be one too many (hour and day, counted from the names it made). */
@@ -3117,6 +3189,18 @@ export class Hub extends DurableObject {
     const key = params.get("key") ?? "";
     if (!this.env.ADMIN_KEY || key !== this.env.ADMIN_KEY) return new Response("Forbidden", { status: 403 });
     const rows = () => this.allIdeas(300);
+
+    // Bans: POST /admin/ban  key=…&who=<nick or uuid>&reason=…   POST /admin/unban  key=…&who=…   GET /admin/bans?key=…
+    if (url.pathname === "/admin/bans") {
+      return Response.json(this.sql.exec("SELECT kind, value, reason, ts FROM bans ORDER BY ts DESC").toArray());
+    }
+    if (url.pathname === "/admin/ban" && request.method === "POST") {
+      const done = this.ban(String(params.get("who") ?? "").trim(), written(params.get("reason"), 200));
+      return done ? Response.json({ banned: done.map(([kind, value]) => ({ kind, value })) }) : new Response("Not a nick or a uuid", { status: 400 });
+    }
+    if (url.pathname === "/admin/unban" && request.method === "POST") {
+      return Response.json({ lifted: this.unban(String(params.get("who") ?? "").trim()) });
+    }
 
     if (url.pathname === "/admin/ideas.json") {
       return Response.json(rows().map((r) => ({ ...this.ideaJson(r), nick: r.nick })));

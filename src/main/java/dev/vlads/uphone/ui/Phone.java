@@ -176,7 +176,8 @@ public final class Phone {
         // In bed and as a spectator the game draws no hands, so the flat phone stays.
         // Rowing, too, the game keeps the hands to itself.
         boolean hands = mc.player == null || !mc.player.isSleeping() && !mc.player.isSpectator() && !mc.player.isHandsBusy();
-        return hands && mc.options.getCameraType().isFirstPerson() && !Selfie.local() && touch.value() < SOLID_UNTIL;
+        return hands && mc.options.getCameraType().isFirstPerson() && !Selfie.local() && touch.value() < SOLID_UNTIL
+                && !Popsocket.using(); // at the wall it is the flat one, over the phone there
     }
 
     /** The held phone is not drawn while a spyglass is used: the game draws no hands then. */
@@ -215,7 +216,11 @@ public final class Phone {
 
     public void takeOut() {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || isOut()) return;
+        if (mc.player == null || isOut() || Popsocket.blocksTakeOut()) return; // on the wall it is taken off or touched there
+        if (dev.vlads.uphone.net.Banned.on()) {
+            dev.vlads.uphone.net.Banned.tell();
+            return;
+        }
         out.go(1);
         takenOutAt = System.currentTimeMillis();
         // Locked only after lying in the pocket for the time chosen in Settings.
@@ -241,6 +246,16 @@ public final class Phone {
         if (app != null) app.hidden();
         Messenger.viewing = null;
         sound(SoundEvents.ARMOR_EQUIP_LEATHER.value(), 0.85f, 0.4f);
+    }
+
+    /** Touching the phone on the wall: raised and flat, with no overlay; the crosshair is the finger ({@link Popsocket}). */
+    void wallTouch(boolean on) {
+        if (on) {
+            if (!isOut()) takeOut();
+            touch.go(1);
+        } else {
+            touchEnded();
+        }
     }
 
     /** Touch mode on or off: a cursor for the phone while the player keeps moving. */
@@ -568,7 +583,7 @@ public final class Phone {
         if (locked()) shade.reset();
         cover.tick();
         if (model == PhoneModel.FLIP && isOut()) fold.go(locked() ? 0 : 1); // a clamshell is shut while locked
-        if (touching() && !(mc.gui.screen() instanceof PhoneInputScreen)) touchEnded();
+        if (touching() && !(mc.gui.screen() instanceof PhoneInputScreen) && !Popsocket.using()) touchEnded();
         ear.go(isOut() && !touching() && !shut() && dev.vlads.uphone.net.Calls.inVoice() ? 1 : 0);
     }
 
@@ -681,6 +696,9 @@ public final class Phone {
             float small = pixels * Anim.lerp(DUO_SHUT, 1, fold.value() * (1 - ear.value()));
             pixels = Math.max(small, Math.min(1, pixels));
         }
+        // At the wall the phone is drawn over the one there: as big as that looks from here, with the same middle.
+        float[] wall = Popsocket.using() ? Popsocket.hudRect(gw, gh) : null;
+        if (wall != null) pixels = Math.max(1, pixelsFor(wall[2] * scale / bodyH));
         unit = pixels / scale;
         Draw.k = pixels;
         // The half of the Duo that opens out to the left of the shut phone.
@@ -734,6 +752,10 @@ public final class Phone {
         y = Anim.lerp(y, earY, e);
         ox += extra; // ox is where the shut phone's body is
         oy = Anim.lerp(gh + 8, Math.max(2, y), out.value());
+        if (wall != null) {
+            ox = wall[0] - w / 2 + extra;
+            oy = Anim.lerp(gh + 8, wall[1] - h / 2, out.value());
+        }
     }
 
     /**
@@ -742,7 +764,7 @@ public final class Phone {
      */
     public float[] grip() {
         float[] r = rect();
-        if (r == null || Fx.slow()) return null;
+        if (r == null || Fx.slow() || Popsocket.using()) return null; // touching the wall: no hand in the picture
         boolean right = phoneInRightHand();
         // On its side it is held by the bottom edge, near the end on the hand's side.
         float turned = turn.value();
@@ -994,9 +1016,10 @@ public final class Phone {
         } else {
             lit = false; // at the ear the screen is off: the dark glass of the body is all there is
         }
-        if (lit) maskCorners(g, -in, 0, model.screenW(), H, -model.side - in, -model.top, model.bodyW(), color, style);
+        // What lies on the glass goes on before the corners are masked, so that none of it reaches onto the frame.
         if (turn.value() <= 0.01f && lit) Wet.draw(g, -in, 0, model.screenW(), H);
         if (turn.value() <= 0.01f && lit) Scenery.draw(g, -in, 0, model.screenW(), H);
+        if (lit) maskCorners(g, -in, 0, model.screenW(), H, -model.side - in, -model.top, model.bodyW(), color, style);
         if (turn.value() <= 0.01f) Cracks.draw(g, -in, 0, model.screenW(), H);
         pose.popMatrix();
     }
@@ -1118,9 +1141,9 @@ public final class Phone {
             overlays(g, x, span);
         }
         g.disableScissor();
-        maskCorners(g, x, 0, span, H, x - model.side, -model.top, model.bodyW() + sw, color, style);
         Wet.draw(g, x, 0, span, H);
         Scenery.draw(g, x, 0, span, H);
+        maskCorners(g, x, 0, span, H, x - model.side, -model.top, model.bodyW() + sw, color, style);
         Cracks.draw(g, x, 0, span, H);
         pose.popMatrix();
     }

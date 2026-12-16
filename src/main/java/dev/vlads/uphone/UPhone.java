@@ -27,6 +27,8 @@ public class UPhone implements ClientModInitializer {
     public static KeyMapping openKey;
     /** Frees the mouse as a cursor on the phone (and gives the camera back). */
     public static KeyMapping touchKey;
+    /** Sticks the phone on the wall that is looked at, or takes it down again. */
+    public static KeyMapping mountKey;
     public static KeyMapping lockKey;
     /** Opens and shuts the Duo. */
     public static KeyMapping foldKey;
@@ -55,6 +57,7 @@ public class UPhone implements ClientModInitializer {
         }
         openKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.open", InputConstants.KEY_Y, CATEGORY));
         touchKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.touch", InputConstants.KEY_LALT, CATEGORY));
+        mountKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.mount", InputConstants.KEY_G, CATEGORY));
         lockKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.lock", InputConstants.KEY_J, CATEGORY));
         foldKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.fold", InputConstants.KEY_K, CATEGORY));
         budsKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.uphone.buds", InputConstants.KEY_H, CATEGORY));
@@ -100,6 +103,11 @@ public class UPhone implements ClientModInitializer {
         dev.vlads.uphone.apps.VillagersApp.init();
         dev.vlads.uphone.apps.HomeShare.init();
         dev.vlads.uphone.apps.DeviceShare.init();
+        dev.vlads.uphone.apps.PopShare.init();
+        ClientTickEvents.START_CLIENT_TICK.register(dev.vlads.uphone.ui.Popsocket::startTick);
+        net.fabricmc.fabric.api.event.client.player.ClientPreAttackCallback.EVENT.register(
+                (mc, player, clicks) -> dev.vlads.uphone.ui.Popsocket.attackClick()); // the click that sticks it is no blow
+        net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents.COLLECT_SUBMITS.register(dev.vlads.uphone.ui.Popsocket::collect);
         net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents.COLLECT_SUBMITS.register(dev.vlads.uphone.ui.Devices::collect);
         dev.vlads.uphone.apps.ChatSync.init();
         dev.vlads.uphone.apps.ColorOffers.init();
@@ -133,10 +141,14 @@ public class UPhone implements ClientModInitializer {
             dev.vlads.uphone.ui.Cracks.tick(mc);
             dev.vlads.uphone.ui.Devices.tick(mc);
             dev.vlads.uphone.apps.DeviceShare.tick(mc);
+            dev.vlads.uphone.ui.Popsocket.tick(mc);
+            dev.vlads.uphone.apps.PopShare.tick(mc);
             dev.vlads.uphone.ui.Wet.tick(mc);
             dev.vlads.uphone.ui.Scenery.tick(mc);
+            dev.vlads.uphone.ui.CharmLink.tick(mc);
             dev.vlads.uphone.ui.Torch.tick(mc);
-            Messenger.setPhoneOut(phone.isOut(), phone.looks() / 10, phone.looks() % 10, dev.vlads.uphone.ui.Selfie.local(),
+            // On the wall it is not in the hand, even while the owner uses it there.
+            Messenger.setPhoneOut(phone.isOut() && !dev.vlads.uphone.ui.Popsocket.has(), phone.looks() / 10, phone.looks() % 10, dev.vlads.uphone.ui.Selfie.local(),
                     phone.atEar(), dev.vlads.uphone.ui.PhoneStyle.own(), dev.vlads.uphone.ui.Buds.worn().ordinal(),
                     phone.folded());
             Apps.tickAll();
@@ -151,13 +163,20 @@ public class UPhone implements ClientModInitializer {
                     continue;
                 }
                 if (mc.gui.screen() == null && mc.player != null) {
-                    if (dev.vlads.uphone.ui.Devices.docked()) { // taken off the stand, and into the hand
+                    if (dev.vlads.uphone.ui.Popsocket.placing()) { // choosing a place: given up
+                        dev.vlads.uphone.ui.Popsocket.cancelPlacing();
+                    } else if (dev.vlads.uphone.ui.Popsocket.has()) { // on the wall: taken off it, if looked at
+                        dev.vlads.uphone.ui.Popsocket.openKey();
+                    } else if (dev.vlads.uphone.ui.Devices.docked()) { // taken off the stand, and into the hand
                         dev.vlads.uphone.ui.Devices.undock();
                         phone.takeOut();
                     } else {
                         phone.toggle();
                     }
                 }
+            }
+            while (mountKey.consumeClick()) {
+                if (mc.gui.screen() == null && mc.player != null) dev.vlads.uphone.ui.Popsocket.toggle();
             }
             while (budsKey.consumeClick()) {
                 if (mc.gui.screen() == null && mc.player != null) {
@@ -181,6 +200,10 @@ public class UPhone implements ClientModInitializer {
             }
             while (touchKey.consumeClick()) {
                 if (mc.gui.screen() != null || mc.player == null) continue;
+                if (dev.vlads.uphone.ui.Popsocket.has()) { // on the wall: only its owner, looking at it, takes hold
+                    dev.vlads.uphone.ui.Popsocket.touchKey();
+                    continue;
+                }
                 if (dev.vlads.uphone.ui.Devices.docked()) dev.vlads.uphone.ui.Devices.undock();
                 if (!phone.isOut()) phone.takeOut();
                 phone.touch(true);

@@ -17,7 +17,7 @@ final class CardArt {
     static final int SPADE = 0, CLUB = 1, DIAMOND = 2, HEART = 3, SKIP = 4, TURN_BACK = 5;
     private static final int RED = 0xFFD0252F, BLACK = 0xFF1B1B22, PAPER = 0xFFF8F6F0, EDGE = 0x66000000;
     private static final int DIM = 0x73000000;
-    /** The colours of UUNO: red, yellow, green, blue. */
+    /** The colours of UNO: red, yellow, green, blue. */
     static final int[] COLOURS = {0xFFD63A3F, 0xFFE6A400, 0xFF2E9E4B, 0xFF2B68D8};
 
     private static final Map<Integer, Identifier> SHAPES = new HashMap<>();
@@ -144,7 +144,7 @@ final class CardArt {
         shape(g, DIAMOND, x + w / 2, y + h / 2, w * 0.4f, 0xFF8E2434);
     }
 
-    // ---- UUNO ----
+    // ---- UNO ----
 
     static void uuno(GuiGraphicsExtractor g, int card, float x, float y, float w, float h, boolean dimmed) {
         int colour = UnoRules.colour(card), value = UnoRules.value(card);

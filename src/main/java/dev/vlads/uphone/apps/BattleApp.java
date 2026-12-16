@@ -13,6 +13,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.sounds.SoundEvents;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
@@ -82,6 +83,12 @@ public class BattleApp extends GameApp {
     private long noticeAt;
     private float scroll;
 
+    // Placing the ships by hand: the ship in hand (-1 none), how it lies, the solo sea being arranged.
+    private int sel;
+    private boolean vertical, editing;
+    private Sea before;
+    private long badAt;
+
     public BattleApp() {
         super("seabattle");
         restart();
@@ -97,7 +104,7 @@ public class BattleApp extends GameApp {
     private void restart() {
         mine = fleet();
         theirs = fleet();
-        started = over = won = record = false;
+        started = over = won = record = editing = false;
         myTurn = true;
         wait = 0;
     }
@@ -137,6 +144,74 @@ public class BattleApp extends GameApp {
             }
         }
         return true;
+    }
+
+    // ---- placing the ships by hand ----
+
+    private static boolean placed(Sea sea, int s) {
+        return sea.left[s] > 0;
+    }
+
+    /** The first ship still to be put on the sea, or -1 when all stand. */
+    private static int unplaced(Sea sea) {
+        for (int s = 0; s < FLEET.length; s++) if (!placed(sea, s)) return s;
+        return -1;
+    }
+
+    private static boolean fits(Sea sea, int s, int x, int y, boolean down) {
+        int len = FLEET[s];
+        if (x < 0 || y < 0 || x + (down ? 0 : len - 1) >= N || y + (down ? len - 1 : 0) >= N) return false;
+        for (int k = 0; k < len; k++) if (!clear(sea, x + (down ? 0 : k), y + (down ? k : 0))) return false;
+        return true;
+    }
+
+    private static void put(Sea sea, int s, int x, int y, boolean down) {
+        for (int k = 0; k < FLEET[s]; k++) sea.ship[(y + (down ? k : 0)) * N + x + (down ? 0 : k)] = s + 1;
+        sea.left[s] = FLEET[s];
+    }
+
+    private static void lift(Sea sea, int s) {
+        for (int c = 0; c < N * N; c++) if (sea.ship[c] == s + 1) sea.ship[c] = 0;
+        sea.left[s] = 0;
+    }
+
+    private static boolean upright(Sea sea, int s) {
+        for (int c = 0; c < N * N; c++) if (sea.ship[c] == s + 1) return FLEET[s] > 1 && c + N < N * N && sea.ship[c + N] == s + 1;
+        return false;
+    }
+
+    private static Sea copy(Sea sea) {
+        Sea c = new Sea();
+        System.arraycopy(sea.ship, 0, c.ship, 0, N * N);
+        System.arraycopy(sea.left, 0, c.left, 0, FLEET.length);
+        return c;
+    }
+
+    /** Where the ship in hand would stand for a tap on a cell: pulled in from the edge of the sea. */
+    private int[] spot(int i) {
+        int len = FLEET[sel], x = i % N, y = i / N;
+        return vertical ? new int[]{x, Math.min(y, N - len)} : new int[]{Math.min(x, N - len), y};
+    }
+
+    /** A tap on the sea being arranged: a ship standing there is taken up, else the ship in hand is put down. */
+    private void tapSea(Sea sea, int i) {
+        int s = sea.ship[i] - 1;
+        if (s >= 0) {
+            vertical = upright(sea, s);
+            lift(sea, s);
+            sel = s;
+            badAt = 0;
+            return;
+        }
+        if (sel < 0) return;
+        int[] p = spot(i);
+        if (!fits(sea, sel, p[0], p[1], vertical)) {
+            badAt = System.currentTimeMillis();
+            return;
+        }
+        put(sea, sel, p[0], p[1], vertical);
+        badAt = 0;
+        sel = unplaced(sea);
     }
 
     /** Shoots a cell not shot before; true when a deck was there. A sunk ship has the water round it marked. */
@@ -353,7 +428,15 @@ public class BattleApp extends GameApp {
 
     /** New fleets, both still to say they are ready. */
     private void deal() {
-        ours = fleet();
+        if (editing) { // a game against the phone was being arranged: it is left as it was
+            if (before != null) mine = before;
+            before = null;
+            editing = false;
+        }
+        ours = new Sea();
+        sel = 0;
+        vertical = false;
+        badAt = 0;
         foe = new Sea();
         ready = theirReady = again = theirAgain = resigned = false;
         duelWon = duelBroken = duelRecord = false;
@@ -655,6 +738,49 @@ public class BattleApp extends GameApp {
         return Math.min(N - 1, (int) ((my - y) / c)) * N + Math.min(N - 1, (int) ((mx - x) / c));
     }
 
+    // The sea being arranged is the one big sea; beside it (or under it) are the ships still to put and the buttons.
+
+    private static float editX() {
+        return Ui.broad() ? ownX() : (Phone.W - N * cell()) / 2f;
+    }
+
+    private static int editAt(double mx, double my) {
+        float c = cell(), x = editX(), y = foeY();
+        if (!Draw.inside(mx, my, x, y, N * c, N * c)) return -1;
+        return Math.min(N - 1, (int) ((my - y) / c)) * N + Math.min(N - 1, (int) ((mx - x) / c));
+    }
+
+    private static float deck() {
+        return Ui.broad() ? 18 : 12;
+    }
+
+    /** The ship's mark among those to put: laid out in rows, so that a tap can find it again. */
+    private static float[] chip(int s) {
+        float u = deck(), gap = 6;
+        float x0 = Ui.broad() ? Phone.W / 2f + 15 : Phone.W / 2f - 92, room = Ui.broad() ? N * cell() : 184;
+        float x = x0, y = Ui.broad() ? foeY() : foeY() + N * cell() + 10;
+        for (int k = 0; k < s; k++) {
+            float w = FLEET[k] * u;
+            if (x + w > x0 + room) {
+                x = x0;
+                y += u + 10;
+            }
+            x += w + gap;
+        }
+        float w = FLEET[s] * u;
+        if (x + w > x0 + room) {
+            x = x0;
+            y += u + 10;
+        }
+        return new float[]{x, y, w, u + 6};
+    }
+
+    /** The i-th button of the arranging screen. */
+    private static float[] editButton(int i, int count) {
+        if (Ui.broad()) return new float[]{Phone.W / 2f - (count * 96 - 6) / 2f + i * 96, 374, 90, 24};
+        return new float[]{Phone.W / 2f - 92 + i % 2 * 96, foeY() + N * cell() + 56 + i / 2 * 28, 88, 24};
+    }
+
     private static float listWidth() {
         return Math.min(Phone.W, 300);
     }
@@ -710,7 +836,20 @@ public class BattleApp extends GameApp {
             }
             return;
         }
-        if (!started && on(mx, my, button(0, 1))) {
+        if (editing) {
+            clickEditor(mx, my, mine, false);
+            return;
+        }
+        if (!started && on(mx, my, button(0, 2))) {
+            before = copy(mine);
+            mine = new Sea();
+            sel = 0;
+            vertical = false;
+            editing = true;
+            phone.click();
+            return;
+        }
+        if (!started && on(mx, my, button(1, 2))) {
             mine = fleet();
             phone.click();
             return;
@@ -742,16 +881,63 @@ public class BattleApp extends GameApp {
     }
 
     private void clickArrange(double mx, double my) {
-        if (!ready && on(mx, my, button(0, 3))) {
-            ours = fleet();
-        } else if (!ready && on(mx, my, button(1, 3))) {
-            ready = true;
-            send(status());
-            start();
+        if (!ready) {
+            clickEditor(mx, my, ours, true);
         } else if (on(mx, my, button(2, 3))) {
             leaveDuel();
+            phone.click();
+        }
+    }
+
+    /** The arranging screen: the sea, the ships in a row, and rotate, random, clear and ready (done, in the game against the phone). */
+    private void clickEditor(double mx, double my, Sea sea, boolean duel) {
+        int count = duel ? 5 : 4;
+        boolean full = unplaced(sea) < 0;
+        if (on(mx, my, editButton(0, count))) {
+            vertical = !vertical;
+        } else if (on(mx, my, editButton(1, count))) {
+            Sea all = fleet();
+            System.arraycopy(all.ship, 0, sea.ship, 0, N * N);
+            System.arraycopy(all.left, 0, sea.left, 0, FLEET.length);
+            sel = -1;
+            badAt = 0;
+        } else if (on(mx, my, editButton(2, count))) {
+            Arrays.fill(sea.ship, 0);
+            Arrays.fill(sea.left, 0);
+            sel = 0;
+            badAt = 0;
+        } else if (on(mx, my, editButton(3, count))) {
+            if (!full) {
+                badAt = -System.currentTimeMillis(); // "not all stand yet", told apart from "no room" by the sign
+                return;
+            }
+            if (duel) {
+                ready = true;
+                send(status());
+                start();
+            } else {
+                editing = false;
+                before = null;
+            }
+        } else if (duel && on(mx, my, editButton(4, count))) {
+            leaveDuel();
         } else {
-            return;
+            int i = editAt(mx, my);
+            if (i >= 0) {
+                tapSea(sea, i);
+            } else {
+                for (int s = 0; s < FLEET.length; s++) {
+                    if (!on(mx, my, chip(s))) continue;
+                    if (placed(sea, s)) {
+                        vertical = upright(sea, s);
+                        lift(sea, s);
+                    }
+                    sel = s;
+                    phone.click();
+                    return;
+                }
+                return;
+            }
         }
         phone.click();
     }
@@ -792,6 +978,12 @@ public class BattleApp extends GameApp {
     @Override
     public boolean back() {
         if (caller != null) return false;
+        if (state == State.SOLO && editing) { // the sea is left as it was
+            mine = before;
+            before = null;
+            editing = false;
+            return true;
+        }
         if (state == State.SOLO || state == State.LOBBY) {
             state = State.MENU;
             return true;
@@ -805,6 +997,10 @@ public class BattleApp extends GameApp {
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
+        if (caller == null && (editing || state == State.ARRANGE && !ready)) { // the wheel turns the ship in hand
+            vertical = !vertical;
+            return true;
+        }
         if (state != State.LOBBY) return false;
         float max = Math.max(0, people().size() * ROW - (Phone.H - 14 - LIST_Y));
         scroll = Math.max(0, Math.min(max, scroll - (float) amount * 20));
@@ -854,7 +1050,12 @@ public class BattleApp extends GameApp {
         Draw.centered(g, title(), cx, 40, 2, 0xFFFFFFFF);
         green(g, mx, my, middle(150), tr("uphone.battle.solo"));
         blue(g, mx, my, middle(192), tr("uphone.battle.player"));
-        if (best() > 0) Draw.centered(g, tr("uphone.game.wins", best()), cx, 244, GOLD);
+        if (Relay.status() == Relay.Status.ONLINE && Relay.games()) {
+            Draw.centered(g, Draw.fit(tr("uphone.battle.online", people().size()), Phone.W - 12), cx, 234, SOFT);
+        } else if (Relay.status() == Relay.Status.ONLINE) {
+            Draw.centered(g, Draw.fit(tr("uphone.battle.old_server"), Phone.W - 12), cx, 234, ORANGE);
+        }
+        if (best() > 0) Draw.centered(g, tr("uphone.game.wins", best()), cx, 262, GOLD);
     }
 
     private void renderLobby(GuiGraphicsExtractor g, double mx, double my) {
@@ -926,6 +1127,10 @@ public class BattleApp extends GameApp {
     }
 
     private void renderSolo(GuiGraphicsExtractor g, double mx, double my) {
+        if (editing) {
+            editor(g, mx, my, mine, false);
+            return;
+        }
         boards(g, mx, my, theirs, mine,
                 tr(!started && !Ui.broad() ? "uphone.game.fire" : myTurn ? "uphone.game.your_turn" : "uphone.game.their_turn"),
                 myTurn ? GREEN : ORANGE, myTurn && !over);
@@ -935,14 +1140,21 @@ public class BattleApp extends GameApp {
         } else {
             float x = button(0, 1)[0];
             Draw.text(g, left, x, ownY() + 2, 0xFFFFFFFF);
-            if (best() > 0) Draw.text(g, tr("uphone.game.wins", best()), x, ownY() + 54, GOLD);
+            if (best() > 0) Draw.text(g, tr("uphone.game.wins", best()), x, ownY() + 82, GOLD);
         }
-        if (!started) blue(g, mx, my, button(0, 1), tr("uphone.game.shuffle"));
+        if (!started) {
+            blue(g, mx, my, button(0, 2), tr("uphone.battle.place"));
+            blue(g, mx, my, button(1, 2), tr("uphone.game.shuffle"));
+        }
         if (over) over(g, mx, my, tr(won ? "uphone.game.won" : "uphone.game.lost"), String.valueOf(best()), record, won, null);
     }
 
     private void renderDuel(GuiGraphicsExtractor g, double mx, double my) {
         boolean arrange = state == State.ARRANGE;
+        if (arrange && !ready) {
+            editor(g, mx, my, ours, true);
+            return;
+        }
         String line = arrange
                 ? tr(ready ? "uphone.battle.waiting" : theirReady ? "uphone.battle.they_ready" : "uphone.battle.arrange")
                 : tr(myMove ? "uphone.game.your_turn" : "uphone.battle.their_turn");
@@ -962,16 +1174,56 @@ public class BattleApp extends GameApp {
             if (!arrange) Draw.text(g, left, button(0, 1)[0], ownY() + 2, 0xFFFFFFFF);
         }
         if (arrange) {
-            if (!ready) {
-                blue(g, mx, my, button(0, 3), tr("uphone.game.shuffle"));
-                green(g, mx, my, button(1, 3), tr("uphone.battle.ready"));
-            }
             blue(g, mx, my, button(2, 3), tr("uphone.battle.leave"));
         } else if (state == State.PLAY) {
             float[] b = button(0, 1);
             draw(g, b, on(mx, my, b) ? 0xFF9C2A30 : 0xFF7A1F24,
                     tr(System.currentTimeMillis() - sureAt < SURE_MS ? "uphone.battle.sure" : "uphone.battle.resign"), 0xFFFFFFFF);
         }
+    }
+
+    /** The sea to arrange, big; the ship in hand shows where it would stand, green where it may, red where it may not. */
+    private void editor(GuiGraphicsExtractor g, double mx, double my, Sea sea, boolean duel) {
+        long now = System.currentTimeMillis();
+        boolean full = unplaced(sea) < 0;
+        String line;
+        int color = ORANGE;
+        if (badAt > 0 && now - badAt < NOTICE_MS / 2) line = tr("uphone.battle.no_room");
+        else if (badAt < 0 && now + badAt < NOTICE_MS / 2) line = tr("uphone.battle.not_all");
+        else if (full) {
+            line = tr(duel ? (theirReady ? "uphone.battle.they_ready" : "uphone.battle.all_set") : "uphone.battle.all_set");
+            color = GREEN;
+        } else {
+            line = tr("uphone.battle.arrange_hint");
+            color = SOFT;
+        }
+        Draw.centered(g, title(), Phone.W / 2f, 40, 2, 0xFFFFFFFF);
+        Draw.centered(g, Draw.fit(line, Phone.W - 8), Phone.W / 2f, 60, color);
+        float c = cell(), bx = editX(), by = foeY();
+        grid(g, sea, bx, by, c, true);
+        int i = editAt(mx, my);
+        if (i >= 0 && sel >= 0 && sea.ship[i] == 0) {
+            int[] p = spot(i);
+            int ok = fits(sea, sel, p[0], p[1], vertical) ? 0x8855E89A : 0x88E05555;
+            for (int k = 0; k < FLEET[sel]; k++) {
+                Draw.rect(g, bx + (p[0] + (vertical ? 0 : k)) * c, by + (p[1] + (vertical ? k : 0)) * c, c, c, ok);
+            }
+        }
+        float u = deck();
+        for (int s = 0; s < FLEET.length; s++) {
+            float[] b = chip(s);
+            boolean hover = on(mx, my, b);
+            int fill = s == sel ? GOLD : placed(sea, s) ? 0xFF3A4658 : hover ? 0xFFC9D4E3 : 0xFF9AA7B8;
+            for (int k = 0; k < FLEET[s]; k++) Draw.rect(g, b[0] + k * u + 0.5f, b[1] + 3, u - 1, u - 1, fill);
+        }
+        int count = duel ? 5 : 4;
+        blue(g, mx, my, editButton(0, count), tr(vertical ? "uphone.battle.vertical" : "uphone.battle.horizontal"));
+        blue(g, mx, my, editButton(1, count), tr("uphone.game.shuffle"));
+        blue(g, mx, my, editButton(2, count), tr("uphone.battle.clear"));
+        float[] go = editButton(3, count);
+        if (full) green(g, mx, my, go, tr(duel ? "uphone.battle.ready" : "uphone.battle.done"));
+        else draw(g, go, 0xFF3A4658, tr(duel ? "uphone.battle.ready" : "uphone.battle.done"), SOFT);
+        if (duel) blue(g, mx, my, editButton(4, count), tr("uphone.battle.leave"));
     }
 
     private void renderEnd(GuiGraphicsExtractor g, double mx, double my) {

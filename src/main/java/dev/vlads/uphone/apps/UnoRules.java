@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * UUNO, by the official rules of the game it is a parody of, played to {@link #GOAL} points. 108 cards: 0..99 are the
+ * UNO, by the official rules of the game it is a parody of, played to {@link #GOAL} points. 108 cards: 0..99 are the
  * four colours, 25 each (a zero, two of one to nine, two each of skip, reverse and draw two), 100..103 are wild and
  * 104..107 wild draw four.
  */
@@ -33,7 +33,7 @@ final class UnoRules extends CardRules {
     int round, winner = -1, points;
     /** The card just drawn, which may be played at once. */
     private int drawn = -1;
-    /** Said "UUNO!" ahead of playing the next to last card. */
+    /** Said "UNO!" ahead of playing the next to last card. */
     private final boolean[] declared;
     /** Who has one card and did not say so, until the next player begins; or -1. */
     int exposed = -1;
