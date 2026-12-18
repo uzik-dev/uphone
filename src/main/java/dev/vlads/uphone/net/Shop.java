@@ -127,6 +127,7 @@ public final class Shop {
         Messenger.HANDLERS.put("gift_sent", m -> Banner.notify(Apps.SETTINGS, I18n.get("uphone.shop.title"),
                 I18n.get("uphone.shop.gift_sent", m.get("to").getAsString())));
         Cashier.init();
+        Announce.init();
         Messenger.HANDLERS.put("shop_error", m -> Banner.notify(Apps.SETTINGS,
                 I18n.get(seller() ? "uphone.admin.title" : "uphone.shop.title"),
                 I18n.get("uphone.admin.error." + m.get("code").getAsString())));
@@ -202,17 +203,12 @@ public final class Shop {
     }
 
     public static boolean locked(String item) {
-        // Nothing to wear until a picture is approved, not even for the seller; then only what the relay unlocked,
-        // whether or not it lists a price (a free approval is unlocked at once).
+        // Everything to wear is free now. Nothing of one's own picture until it is approved, not even for the seller.
         if (item.equals(PERSONAL) && !Personal.CASE.approved()) return true;
-        if (item.equals(CUSTOM_CHARM)) return !Personal.CHARM.approved() || !seller() && !PhoneConfig.get().owned.contains(item);
-        if (item.equals(CUSTOM_STICKER)) return !Personal.STICKER.approved() || !seller() && !PhoneConfig.get().owned.contains(item);
+        if (item.equals(CUSTOM_CHARM)) return !Personal.CHARM.approved();
+        if (item.equals(CUSTOM_STICKER)) return !Personal.STICKER.approved();
         for (PhoneStyle.Case c : PhoneStyle.Case.values()) if (c.ownerOnly() && item.equals("c" + c.ordinal())) return !seller();
-        if (price(item) <= 0) return false;
-        if (!sellsHere() && !number(item)) return false;
-        // A number is one player's: even the seller has only their own.
-        if (number(item)) return !item.substring(1).equals(Numbers.mine());
-        return !seller() && !PhoneConfig.get().owned.contains(item);
+        return false; // cases, charms, stickers, buds, phones: free; numbers are spun, not bought
     }
 
     /** Can be put on: paid for or free, and not taken out of the shop unless it was bought before. */
@@ -293,7 +289,7 @@ public final class Shop {
         if (ore) o.addProperty("place", "spm");
         if (!Relay.send(o)) return false;
         ORDERS.removeIf(x -> x.item().equals(item) && x.nick().equalsIgnoreCase(nick()));
-        ORDERS.add(new Order(nick(), item, 0, true, ore ? Cashier.ores(price(item)) : 0));
+        ORDERS.add(new Order(nick(), item, 0, true, ore ? Cashier.oresOf(item) : 0));
         return true;
     }
 

@@ -63,7 +63,98 @@ public final class Numbers {
     /** Numbers dialled and who has them; empty for nobody. */
     private static final Map<String, String> DIALED = new HashMap<>();
 
+    // ---- spinning a number ----
+
+    /** What the player has to spin with and what a spin costs, by server ("neft", "spm"); the chance of a special number. */
+    private static final Map<String, Long> BALANCE = new HashMap<>(), COST = new HashMap<>();
+    private static double rare;
+    /** A spin asked for and not yet answered, when it was asked, and how the last one ended. */
+    private static boolean spinning;
+    private static long spinSince;
+    private static String spunNumber = "", spinFail = "";
+    private static boolean spunRare;
+    private static String checked = "";
+
     private Numbers() {
+    }
+
+    /** The server the phone is on, as the relay names it; empty where nothing is spun for. */
+    public static String place() {
+        return Shop.onShopServer() ? "neft" : Shop.onOreServer() ? "spm" : "";
+    }
+
+    /** The relay in use lets numbers be spun. */
+    public static boolean spinAvailable() {
+        return rare > 0;
+    }
+
+    public static long balance(String place) {
+        return BALANCE.getOrDefault(place, 0L);
+    }
+
+    /** What a spin costs there; 0 while the seller has not set a price. */
+    public static long cost(String place) {
+        return COST.getOrDefault(place, 0L);
+    }
+
+    public static double rare() {
+        return rare;
+    }
+
+    public static boolean spinning() {
+        return spinning && System.currentTimeMillis() - spinSince < 8000; // an answer that never comes ends it
+    }
+
+    public static long spinSince() {
+        return spinSince;
+    }
+
+    /** The number the last spin gave, empty before any. */
+    public static String spunNumber() {
+        return spunNumber;
+    }
+
+    public static boolean spunRare() {
+        return spunRare;
+    }
+
+    /** Why the last spin did not happen, or empty. */
+    public static String spinFail() {
+        return spinFail;
+    }
+
+    /** The seller sets what a spin costs on a server; 0 switches it off. */
+    public static boolean setSpinPrice(String place, long price) {
+        JsonObject o = Relay.json("spin_price");
+        o.addProperty("place", place);
+        o.addProperty("price", price);
+        return Relay.send(o);
+    }
+
+    /** The seller puts money on a player's balance, takes it off with a negative sum, or only looks with 0. */
+    public static boolean addBalance(String place, String nick, long amount) {
+        JsonObject o = Relay.json("balance_add");
+        o.addProperty("place", place);
+        o.addProperty("to", nick);
+        o.addProperty("amount", amount);
+        return Relay.send(o);
+    }
+
+    /** What the relay last said of a player's balance, for the seller's page. */
+    public static String checked() {
+        return checked;
+    }
+
+    /** Spends one spin of this server's balance, if the relay agrees. */
+    public static boolean spin(String place) {
+        if (spinning() || place.isEmpty() || !spinAvailable()) return false;
+        JsonObject o = Relay.json("spin");
+        o.addProperty("place", place);
+        if (!Relay.send(o)) return false;
+        spinning = true;
+        spinSince = System.currentTimeMillis();
+        spinFail = "";
+        return true;
     }
 
     public static void init() {
@@ -72,6 +163,17 @@ public final class Numbers {
         Messenger.HANDLERS.put("dial", m -> {
             String who = str(m, "nick");
             DIALED.put(str(m, "number"), nick(who) ? who : ""); // a call may be started to it
+        });
+        Messenger.HANDLERS.put("spun", m -> {
+            spinning = false;
+            spunNumber = str(m, "number");
+            spunRare = m.has("rare") && m.get("rare").getAsBoolean();
+            mine = spunNumber;
+        });
+        Messenger.HANDLERS.put("balance_ok", m -> checked = str(m, "nick") + " · " + str(m, "place") + ": " + str(m, "balance"));
+        Messenger.HANDLERS.put("spin_fail", m -> {
+            spinning = false;
+            spinFail = str(m, "reason");
         });
         Messenger.HANDLERS.put("number_ok", m -> Shop.confirmed(str(m, "item")));
         Messenger.HANDLERS.put("number_busy", Numbers::busy);
@@ -190,6 +292,11 @@ public final class Numbers {
         REFUNDS.clear();
         MARKET.clear();
         selling = market = false;
+        BALANCE.clear();
+        COST.clear();
+        rare = 0;
+        spinning = false;
+        spinFail = spunNumber = "";
         OF.clear();
         ASKED.clear();
         DIALED.clear();
@@ -214,6 +321,16 @@ public final class Numbers {
             JsonObject o = e.getAsJsonObject();
             String nick = str(o, "nick"), item = str(o, "item");
             if (nick(nick) && ITEM.matcher(item).matches()) REFUNDS.add(new Refund(nick, item, str(o, "payee")));
+        }
+        if (m.has("spin") && m.get("spin").isJsonObject()) {
+            JsonObject spin = m.getAsJsonObject("spin");
+            rare = spin.has("rare") ? spin.get("rare").getAsDouble() : 0;
+            BALANCE.clear();
+            COST.clear();
+            for (String place : new String[]{"neft", "spm"}) {
+                if (spin.has("balance")) BALANCE.put(place, spin.getAsJsonObject("balance").has(place) ? spin.getAsJsonObject("balance").get(place).getAsLong() : 0);
+                if (spin.has("cost")) COST.put(place, spin.getAsJsonObject("cost").has(place) ? spin.getAsJsonObject("cost").get(place).getAsLong() : 0);
+            }
         }
         MARKET.clear();
         market = m.has("market");

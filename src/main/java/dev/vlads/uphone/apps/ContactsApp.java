@@ -34,15 +34,11 @@ public class ContactsApp extends App {
     private static final float LIST_Y = 124, ROW = 34, ADD_Y = 150, DELETE_Y = 354;
     private static final int LIST_W = 240, PANE_X = LIST_W + 1; // the two columns of the open Duo
     private static final float MINE_Y = 62, MINE_H = 40;
-    private static final float COOL_Y = 90, COOL_ROW = 27, REFUND_Y = 348, REFUND_ROW = 22, PAY_Y = 300, COOL_END = 342;
-    private float coolScroll;
-    private static final int REFUNDS_SHOWN = 3;
+    private static final float PAY_Y = 300;
     private static final int RED = 0xFFFF3B30, GREEN = 0xFF29B34A;
     private static final Pattern NICK = Pattern.compile("[A-Za-z0-9_]{1,16}");
 
-    private enum Page {LIST, ADD, CARD, NUMBERS, MARKET, BUY, GIFT, GIFT_BUY}
-
-    private static final float SELL_Y = 82, SELLERS_Y = 130;
+    private enum Page {LIST, ADD, CARD, NUMBERS, GIFT, GIFT_BUY}
 
     /** A nick, or a phone number: room for the longest one with its dashes. */
     private final TextField nick = new TextField(20);
@@ -54,19 +50,13 @@ public class ContactsApp extends App {
     private PhoneConfig.Contact selected;
     private boolean renaming;
     private long askedAt;
-    private float scroll, addScroll, marketScroll, giftScroll;
+    private float scroll, addScroll, giftScroll;
     /** The item chosen as a gift for the contact on the card. */
     private String giving = "";
-    /** The players' numbers as last drawn: a click means the row that was seen. */
-    private List<Numbers.Listing> offers = List.of();
-    /** The cool number whose price is on screen, as a shop item ("n8888888"). */
-    private String buying = "";
     /** When the price page opened, and when "send again" was first tapped. */
     private long buyAt, againAt;
     /** A card another app asked for. */
     private static PhoneConfig.Contact wanted;
-    /** The money owed as last drawn: a click means the row that was seen. */
-    private List<Numbers.Refund> owed = List.of();
 
     public ContactsApp() {
         super("contacts");
@@ -209,8 +199,6 @@ public class ContactsApp extends App {
             case GIFT -> renderGift(g);
             case GIFT_BUY -> renderGiftBuy(g);
             case NUMBERS -> renderNumbers(g, mx, my);
-            case MARKET -> renderMarket(g, mx, my);
-            case BUY -> renderBuy(g);
         }
     }
 
@@ -223,7 +211,7 @@ public class ContactsApp extends App {
     }
 
     private void renderMine(GuiGraphicsExtractor g, double mx, double my) {
-        boolean current = page == Page.NUMBERS || page == Page.MARKET || page == Page.BUY;
+        boolean current = page == Page.NUMBERS;
         int bg = current || Draw.inside(mx, my, 12, MINE_Y, Phone.W - 24, MINE_H) ? Ui.TINT : Ui.GROUP_BG;
         Draw.roundRect(g, 12, MINE_Y, Phone.W - 24, MINE_H, 10, bg);
         Draw.text(g, tr("uphone.number.mine"), 22, MINE_Y + 7, Ui.SECONDARY);
@@ -231,226 +219,65 @@ public class ContactsApp extends App {
         Ui.chevron(g, Phone.W - 26, MINE_Y + 16);
     }
 
-    /** The nine cool numbers, and under them the money that has to go back. */
+    private static final float ROLL_MS = 1100, SPIN_BUTTON_Y = 300;
+
+    /** The own number, what it is spun with, and the button. */
     private void renderNumbers(GuiGraphicsExtractor g, double mx, double my) {
         Draw.text(g, "< " + title(), 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.right(g, tr("uphone.market.title") + " >", Phone.W - 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.centered(g, tr("uphone.number.cool"), Phone.W / 2f, Phone.STATUS + 24, Ui.LABEL);
-        Draw.centered(g, Draw.fit(tr("uphone.number.mine") + ": " + ownNumber(), Phone.W - 16), Phone.W / 2f, COOL_Y - 22, Ui.SECONDARY);
-        List<Numbers.Cool> cool = Numbers.cool();
-        if (!online() || cool.isEmpty()) {
-            Draw.centered(g, tr("uphone.settings.offline"), Phone.W / 2f, 200, 0xFFFF9500);
+        Draw.centered(g, tr("uphone.spin.title"), Phone.W / 2f, Phone.STATUS + 24, Ui.LABEL);
+        long now = System.currentTimeMillis();
+        String place = Numbers.place();
+        boolean rolling = Numbers.spinFail().isEmpty() && (Numbers.spinning() || now - Numbers.spinSince() < ROLL_MS);
+        Draw.centered(g, tr("uphone.number.mine"), Phone.W / 2f, 84, Ui.SECONDARY);
+        String shown = rolling ? Numbers.format(rolled(now)) : ownNumber();
+        Draw.centered(g, shown, Phone.W / 2f, 100, Draw.shrink(shown, 2.2f, Phone.W - 16), rolling ? Ui.SECONDARY : Ui.LABEL);
+        if (!rolling && Numbers.spunRare() && Numbers.spunNumber().equals(Numbers.mine()) && Numbers.spinSince() > 0) {
+            Draw.centered(g, tr("uphone.spin.rare_won"), Phone.W / 2f, 128, GREEN);
+        }
+        if (!online() || !Numbers.spinAvailable()) {
+            if (online()) Pocket.wrap(g, tr("uphone.spin.wait"), Phone.W / 2f, 190, Phone.W - 32, 0xFFFF9500, true);
+            else Draw.centered(g, tr("uphone.settings.offline"), Phone.W / 2f, 200, 0xFFFF9500);
             return;
         }
-        coolScroll = Math.max(0, Math.min(coolScroll, cool.size() * COOL_ROW - (COOL_END - COOL_Y)));
-        Draw.clip(g, 0, (int) COOL_Y, Phone.W, (int) COOL_END);
-        for (int i = 0; i < cool.size(); i++) {
-            float y = COOL_Y + i * COOL_ROW - coolScroll;
-            if (y < COOL_Y - COOL_ROW || y > COOL_END) continue;
-            String number = cool.get(i).number();
-            Numbers.State state = Numbers.state(number);
-            if (Draw.inside(mx, my, 0, y, Phone.W, COOL_ROW)) Draw.rect(g, 0, y, Phone.W, COOL_ROW, Ui.TINT);
-            String shown = Numbers.format(number);
-            Draw.text(g, shown, 16, y + 7, Draw.shrink(shown, 1.5f, Phone.W - 100), state == Numbers.State.TAKEN ? Ui.SECONDARY : Ui.LABEL);
-            Draw.right(g, stateName(state), Phone.W - 24, y + 10, stateColor(state));
-            Ui.chevron(g, Phone.W - 16, y + 10);
-            Draw.rect(g, 16, y + COOL_ROW - 0.5f, Phone.W - 16, 0.5f, Ui.SEPARATOR);
-        }
-        g.disableScissor();
-        owed = Numbers.refunds();
-        for (int i = 0; i < Math.min(REFUNDS_SHOWN, owed.size()); i++) {
-            float y = REFUND_Y + i * REFUND_ROW;
-            Numbers.Refund r = owed.get(i);
-            String number = Numbers.format(r.item().substring(1));
-            if (!r.nick().equalsIgnoreCase(Messenger.me())) { // who to pay back; the cross once it is done
-                Draw.text(g, Draw.fit(tr("uphone.number.refund_seller", r.nick(), number), Phone.W - 44), 12, y + 6, RED);
-                Draw.circle(g, Phone.W - 18, y + 10, 8, Ui.TINT);
-                Draw.centered(g, "×", Phone.W - 17.5f, y + 6, Ui.LABEL);
-            } else {
-                String owed = r.payee().isEmpty() ? tr("uphone.number.refund_you", number) : tr("uphone.market.owed", number, r.payee());
-                Draw.centered(g, Draw.fit(owed, Phone.W - 16), Phone.W / 2f, y + 6, RED);
-            }
-        }
-    }
-
-    private String stateName(Numbers.State state) {
-        return tr(switch (state) {
-            case FREE -> "uphone.number.free";
-            case TAKEN -> "uphone.number.taken";
-            case RESERVED -> "uphone.number.reserved";
-            case MINE -> "uphone.number.yours";
-        });
-    }
-
-    private static int stateColor(Numbers.State state) {
-        return switch (state) {
-            case FREE, MINE -> GREEN;
-            case TAKEN -> RED;
-            case RESERVED -> 0xFFFF9500;
-        };
-    }
-
-    /** The own number up for sale or not, and under it what other players on this server sell. */
-    private void renderMarket(GuiGraphicsExtractor g, double mx, double my) {
-        Draw.text(g, "< " + tr("uphone.number.cool"), 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.centered(g, tr("uphone.market.title"), Phone.W / 2f, Phone.STATUS + 24, Ui.LABEL);
-        Draw.centered(g, Draw.fit(tr("uphone.number.mine") + ": " + ownNumber(), Phone.W - 16), Phone.W / 2f, SELL_Y - 14, Ui.SECONDARY);
-        offers = List.of();
-        if (!online() || !Numbers.marketAvailable()) {
-            Draw.centered(g, tr("uphone.settings.offline"), Phone.W / 2f, 200, 0xFFFF9500);
+        if (place.isEmpty()) {
+            Pocket.wrap(g, tr("uphone.spin.only"), Phone.W / 2f, 190, Phone.W - 32, 0xFFFF9500, true);
             return;
         }
-        boolean selling = Numbers.selling();
-        Draw.roundRect(g, 20, SELL_Y, Phone.W - 40, 28, 10, selling ? RED : Ui.BLUE);
-        String label = selling ? tr("uphone.market.stop") : tr("uphone.market.sell", Numbers.MARKET_PRICE);
-        Draw.centered(g, Draw.fit(label, Phone.W - 44), Phone.W / 2f, SELL_Y + 10, 0xFFFFFFFF);
-        offers = Numbers.market().stream().filter(l -> !l.nick().equalsIgnoreCase(Messenger.me()) && Shop.here(l.nick())).toList();
-        if (offers.isEmpty()) {
-            Draw.centered(g, tr("uphone.market.empty"), Phone.W / 2f, 200, Ui.SECONDARY);
-            return;
-        }
-        marketScroll = Math.max(0, Math.min(marketScroll, offers.size() * ROW - (H - 14 - SELLERS_Y)));
-        Draw.clip(g, 0, (int) SELLERS_Y, Phone.W, H - 14);
-        for (int i = 0; i < offers.size(); i++) {
-            float y = SELLERS_Y + i * ROW - marketScroll;
-            if (y < SELLERS_Y - ROW || y > H) continue;
-            Numbers.Listing l = offers.get(i);
-            int bg = Draw.inside(mx, my, 0, y, Phone.W, ROW) && my >= SELLERS_Y ? Ui.TINT : 0xFFFFFFFF;
-            if (bg != 0xFFFFFFFF) Draw.rect(g, 0, y, Phone.W, ROW, bg);
-            Avatar.player(g, l.nick(), 16, y + 5, 24, bg);
-            String shown = Numbers.format(l.number());
-            Draw.text(g, shown, 50, y + 6, Draw.shrink(shown, 1.5f, Phone.W - 76), Ui.LABEL);
-            Draw.text(g, Draw.fit(l.nick(), Phone.W - 100), 50, y + 22, Ui.SECONDARY);
-            if (l.reserved()) Draw.right(g, tr("uphone.number.reserved"), Phone.W - 24, y + 13, 0xFFFF9500);
-            else Ui.chevron(g, Phone.W - 22, y + 13);
-            Draw.rect(g, 50, y + ROW - 0.5f, Phone.W - 50, 0.5f, Ui.SEPARATOR);
-        }
-        g.disableScissor();
+        String cur = tr("uphone.spin.cur." + place);
+        long cost = Numbers.cost(place), have = Numbers.balance(place);
+        Draw.centered(g, Draw.fit(tr("uphone.spin.balance", have, cur), Phone.W - 16), Phone.W / 2f, 160, Ui.LABEL);
+        if (cost > 0) Draw.centered(g, Draw.fit(tr("uphone.spin.cost", cost, cur), Phone.W - 16), Phone.W / 2f, 174, Ui.SECONDARY);
+        Draw.centered(g, Draw.fit(tr("uphone.spin.chance", Math.round(Numbers.rare() * 100)), Phone.W - 16), Phone.W / 2f, 192, Ui.SECONDARY);
+        Draw.centered(g, Draw.fit(tr("uphone.spin.replaces"), Phone.W - 16), Phone.W / 2f, 206, Ui.SECONDARY);
+        String why = cost <= 0 ? "uphone.spin.off" : have < cost ? "uphone.spin.poor" : "";
+        if (!Numbers.spinFail().isEmpty()) why = "uphone.spin.fail." + Numbers.spinFail();
+        if (!why.isEmpty()) Pocket.wrap(g, tr(why), Phone.W / 2f, 228, Phone.W - 32, 0xFFFF9500, true);
+        boolean can = canSpin(place);
+        Draw.roundRect(g, 20, SPIN_BUTTON_Y, Phone.W - 40, 30, 12, can ? Ui.BLUE : 0xFF8E8E93);
+        Draw.centered(g, Draw.fit(tr("uphone.spin.button"), Phone.W - 44), Phone.W / 2f, SPIN_BUTTON_Y + 11, 0xFFFFFFFF);
     }
 
-    private boolean clickMarket(double mx, double my) {
-        if (my < Phone.STATUS + 24) {
-            show(Page.NUMBERS);
-        } else if (!online() || !Numbers.marketAvailable()) {
-            return false;
-        } else if (Draw.inside(mx, my, 20, SELL_Y, Phone.W - 40, 28)) {
-            if (System.currentTimeMillis() - buyAt < 600) return false; // a double click must not undo itself
-            if (!Numbers.sell(!Numbers.selling())) return false;
-            buyAt = System.currentTimeMillis();
-        } else {
-            int i = (int) ((my - SELLERS_Y + marketScroll) / ROW);
-            if (my < SELLERS_Y || i < 0 || i >= offers.size()) return false;
-            open("m" + offers.get(i).number());
-        }
-        phone.click();
-        return true;
+    private static boolean canSpin(String place) {
+        return online() && !place.isEmpty() && Numbers.spinAvailable() && !Numbers.spinning()
+                && Numbers.cost(place) > 0 && Numbers.balance(place) >= Numbers.cost(place);
     }
 
-    /** The price page of a number: "n" for a cool one, "m" for a player's. */
-    private void open(String item) {
-        buying = item;
-        buyAt = System.currentTimeMillis();
-        againAt = 0;
-        show(Page.BUY);
-    }
-
-    /** The price of one number, the command and the button; the same steps as for a case in Settings. */
-    private void renderBuy(GuiGraphicsExtractor g) {
-        String number = buying.substring(1);
-        boolean players = buying.startsWith("m"), take = !players && Shop.seller(); // the cool ones are the seller's own
-        Numbers.Listing listing = players ? Numbers.listing(number) : null;
-        Draw.text(g, tr("uphone.msg.cancel"), 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.centered(g, tr(players ? "uphone.market.number" : "uphone.number.cool"), Phone.W / 2f, Phone.STATUS + 22, Ui.LABEL);
-        String shown = Numbers.format(number);
-        Draw.centered(g, shown, Phone.W / 2f, 110, Draw.shrink(shown, 3, Phone.W - 16), Ui.LABEL);
-        if (listing != null) Draw.centered(g, Draw.fit(tr("uphone.market.by", listing.nick()), Phone.W - 12), Phone.W / 2f, 146, Ui.SECONDARY);
-        if (!Shop.locked(buying)) {
-            Draw.centered(g, tr("uphone.number.yours_long"), Phone.W / 2f, 244, GREEN);
-            return;
-        }
-        Draw.centered(g, tr("uphone.shop.price", Shop.price(buying)), Phone.W / 2f, 240, 2, Ui.LABEL);
-        if (!Shop.onShopServer() || !online()) {
-            Draw.centered(g, Draw.fit(tr(online() ? "uphone.shop.only_neft" : "uphone.settings.offline"), Phone.W - 16), Phone.W / 2f, PAY_Y + 10, 0xFFFF9500);
-            return;
-        }
-        String no = unavailable(); // no command to copy for a number that cannot be had
-        if (no != null) {
-            Draw.centered(g, Draw.fit(no, Phone.W - 12), Phone.W / 2f, PAY_Y + 10, 0xFFFF9500);
-            return;
-        }
-        // A player has one number: a cool one they have now goes back on sale.
-        if (Numbers.cool().stream().anyMatch(c -> c.number().equals(Numbers.mine()))) {
-            Draw.centered(g, Draw.fit(tr("uphone.number.releases", ownNumber()), Phone.W - 12), Phone.W / 2f, 180, RED);
-        }
-        boolean sent = Shop.ordered(buying), sure = System.currentTimeMillis() - againAt < 3000;
-        if (!take) {
-            Draw.centered(g, tr("uphone.shop.will_send"), Phone.W / 2f, 266, Ui.SECONDARY);
-            Draw.centered(g, Draw.fit("/" + Shop.command(buying), Phone.W - 12), Phone.W / 2f, 279, Ui.LABEL);
-        }
-        Draw.roundRect(g, 20, PAY_Y, Phone.W - 40, 30, 12, sent ? sure ? RED : 0xFF8E8E93 : Ui.BLUE);
-        String button = take ? "uphone.number.take" : sent ? sure ? "uphone.shop.again_sure" : "uphone.shop.again" : "uphone.shop.pay";
-        Draw.centered(g, Draw.fit(tr(button), Phone.W - 44), Phone.W / 2f, PAY_Y + 11, 0xFFFFFFFF);
-        if (sent) {
-            Draw.centered(g, Draw.fit(tr("uphone.number.wait"), Phone.W - 12), Phone.W / 2f, PAY_Y + 40, Ui.SECONDARY);
-            Draw.centered(g, Draw.fit(tr(players ? "uphone.market.wait2" : "uphone.number.wait2"), Phone.W - 12), Phone.W / 2f, PAY_Y + 52, Ui.SECONDARY);
-        }
-    }
-
-    /** Why the number on the price page cannot be bought now, or null when it can. */
-    private String unavailable() {
-        String number = buying.substring(1);
-        if (!buying.startsWith("m")) {
-            Numbers.State state = Numbers.state(number);
-            return state == Numbers.State.FREE ? null : stateName(state);
-        }
-        Numbers.Listing l = Numbers.listing(number);
-        if (l == null) return tr("uphone.market.off");
-        if (l.reserved()) return tr("uphone.number.reserved");
-        return Shop.here(l.nick()) ? null : tr("uphone.market.away");
+    /** Digits that change while the spin runs, the same for everybody who looks at that moment. */
+    private static String rolled(long now) {
+        long seed = now / 70;
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < Numbers.DIGITS; i++) s.append((char) ('0' + Math.floorMod(seed * 7919 + i * 104729L + seed * seed * (i + 3), 10)));
+        return s.toString();
     }
 
     private boolean clickNumbers(double mx, double my) {
         if (my < Phone.STATUS + 24) {
-            marketScroll = 0;
-            show(mx > Phone.W / 2f ? Page.MARKET : Page.LIST);
+            show(Page.LIST);
             phone.click();
             return true;
         }
-        if (!online()) return false;
-        List<Numbers.Cool> cool = Numbers.cool();
-        int row = (int) ((my - COOL_Y + coolScroll) / COOL_ROW);
-        if (my >= COOL_Y && my < COOL_END && row >= 0 && row < cool.size()) {
-            open("n" + cool.get(row).number());
-        } else if (mx > Phone.W - 30 && my >= REFUND_Y) {
-            int i = (int) ((my - REFUND_Y) / REFUND_ROW);
-            if (i >= Math.min(REFUNDS_SHOWN, owed.size()) || owed.get(i).nick().equalsIgnoreCase(Messenger.me())) return false;
-            Shop.answer(new Shop.Order(owed.get(i).nick(), owed.get(i).item()), false);
-        } else {
-            return false;
-        }
-        phone.click();
-        return true;
-    }
-
-    private boolean clickBuy(double mx, double my) {
-        if (my < 62) {
-            if (mx >= 70) return false;
-            show(buying.startsWith("m") ? Page.MARKET : Page.NUMBERS);
-        } else if (Draw.inside(mx, my, 20, PAY_Y, Phone.W - 40, 30)) {
-            long now = System.currentTimeMillis();
-            if (now - buyAt < 600) return false; // the second click of the one that opened this page
-            if (unavailable() != null) return false;
-            if (now - againAt < 600) return false; // a double click does not confirm what it has just asked
-            if (Shop.ordered(buying) && (buying.startsWith("m") || !Shop.seller()) && now - againAt >= 3000) {
-                againAt = now; // money may have gone out once already: ask before sending it again
-            } else if (Shop.pay(buying)) {
-                againAt = 0;
-            } else {
-                return false;
-            }
-        } else {
-            return false;
-        }
+        String place = Numbers.place();
+        if (!Draw.inside(mx, my, 20, SPIN_BUTTON_Y, Phone.W - 40, 30) || !canSpin(place) || !Numbers.spin(place)) return false;
         phone.click();
         return true;
     }
@@ -671,12 +498,6 @@ public class ContactsApp extends App {
             case NUMBERS -> {
                 return clickNumbers(mx, my);
             }
-            case MARKET -> {
-                return clickMarket(mx, my);
-            }
-            case BUY -> {
-                return clickBuy(mx, my);
-            }
             case GIFT -> {
                 if (my < Phone.STATUS + 24) {
                     show(Page.CARD);
@@ -734,7 +555,7 @@ public class ContactsApp extends App {
                         phone.openApp(Apps.MESSAGES, null);
                     } else {
                         Calls.start(who, i == 2);
-                        phone.openApp(i == 2 ? Apps.VIDEO : Apps.PHONE, null);
+                        phone.openApp(Apps.PHONE, null);
                     }
                 } else if (my >= 248 && my < 280) {
                     Messenger.mute(who, !Messenger.muted(who));
@@ -768,7 +589,7 @@ public class ContactsApp extends App {
     @Override
     public boolean back() {
         if (page == Page.LIST) return false;
-        show(page == Page.BUY ? Page.NUMBERS : page == Page.GIFT ? Page.CARD : page == Page.GIFT_BUY ? Page.GIFT : Page.LIST);
+        show(page == Page.GIFT ? Page.CARD : page == Page.GIFT_BUY ? Page.GIFT : Page.LIST);
         return true;
     }
 
@@ -781,13 +602,9 @@ public class ContactsApp extends App {
         } else if (at == Page.ADD) {
             float max = Math.max(0, others().size() * ROW - (H - 14 - ADD_Y - 32));
             addScroll = Math.max(0, Math.min(max, addScroll - (float) amount * 20));
-        } else if (at == Page.MARKET) {
-            marketScroll -= (float) amount * 20; // kept in range where it is drawn
         } else if (at == Page.GIFT) {
             float max = Math.max(0, Shop.giftable().size() * 22 - (H - 14 - 62));
             giftScroll = Math.max(0, Math.min(max, giftScroll - (float) amount * 20));
-        } else if (at == Page.NUMBERS) {
-            coolScroll -= (float) amount * 20; // likewise
         }
         return true;
     }

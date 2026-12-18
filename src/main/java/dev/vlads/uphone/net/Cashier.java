@@ -8,7 +8,9 @@ import dev.vlads.uphone.ui.Banner;
 import net.minecraft.client.resources.language.I18n;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -40,6 +42,8 @@ public final class Cashier {
     /** The key already sent on this connection, so that a wrong one is not sent over and over. */
     private static String tried = "";
     private static final List<Order> ORDERS = new ArrayList<>();
+    /** The prices that stand for ore alone, in the money of the shop; an item left out costs what it usually does. */
+    private static final Map<String, Integer> PRICES = new HashMap<>();
 
     private Cashier() {
     }
@@ -60,23 +64,32 @@ public final class Cashier {
         madeFor = made = tried = "";
         named = on = rejected = false;
         ORDERS.clear();
+        PRICES.clear();
     }
 
     /** The part of a "shop" frame that is about the cashier. A relay without one sends nothing, and nothing changes. */
     static void read(JsonObject m) {
         to = "";
         rate = 1;
+        PRICES.clear();
         if (m.has("ore")) {
             JsonObject ore = m.getAsJsonObject("ore");
             to = ore.get("to").getAsString();
             rate = Math.max(1, ore.get("rate").getAsInt());
+            readPrices(ore);
         }
         post = null;
         if (m.has("cashier")) {
             JsonObject c = m.getAsJsonObject("cashier");
             post = new Post(c.get("nick").getAsString(), c.get("on").getAsBoolean(), c.get("rate").getAsInt(),
                     c.get("sold").getAsInt(), c.get("ores").getAsInt());
+            readPrices(c);
         }
+    }
+
+    private static void readPrices(JsonObject from) {
+        if (!from.has("prices") || !from.get("prices").isJsonObject()) return; // a relay with one price for every server
+        for (var e : from.getAsJsonObject("prices").entrySet()) PRICES.put(e.getKey(), e.getValue().getAsInt());
     }
 
     // ---- the buyer ----
@@ -88,6 +101,21 @@ public final class Cashier {
 
     public static String to() {
         return to;
+    }
+
+    /** What the item costs in ore money: the price set for ore, or the usual one. */
+    public static int orePrice(String item) {
+        return PRICES.getOrDefault(item, Shop.price(item));
+    }
+
+    /** Whether the price for ore was set apart from the usual one. */
+    public static boolean ownPrice(String item) {
+        return PRICES.containsKey(item);
+    }
+
+    /** Pieces of ore the item costs. */
+    public static int oresOf(String item) {
+        return ores(orePrice(item));
     }
 
     /** Pieces of ore for a price in money, rounded up. */
@@ -149,9 +177,10 @@ public final class Cashier {
     }
 
     private static void state(JsonObject m) {
-        boolean was = named;
+        boolean was = named, held = on;
         named = m.get("named").getAsBoolean();
         on = m.get("on").getAsBoolean();
+        if (held && !on) tried = ""; // the relay lost the right on this connection: the key is shown once more
         if (on) {
             rejected = false;
             return;
@@ -195,6 +224,15 @@ public final class Cashier {
     public static boolean name(String nick) {
         JsonObject o = Relay.json("cashier_set");
         o.addProperty("nick", nick);
+        return Relay.send(o);
+    }
+
+    /** A price for ore alone; null takes it back to the usual one. The cashier and the seller may both send it. */
+    public static boolean setPrice(String item, Integer money) {
+        JsonObject o = Relay.json("place_price");
+        o.addProperty("place", "spm");
+        o.addProperty("item", item);
+        o.add("price", money == null ? com.google.gson.JsonNull.INSTANCE : new com.google.gson.JsonPrimitive(money));
         return Relay.send(o);
     }
 

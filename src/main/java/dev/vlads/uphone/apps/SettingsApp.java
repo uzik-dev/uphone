@@ -73,6 +73,7 @@ public class SettingsApp extends App {
     /** The choices for locking by itself, in seconds. */
     private static final int[] AUTO_LOCK = {0, 30, 60, 300};
     private static final float ABOUT_ROW = 25;
+    private static final int ABOUT_ROWS = 6;
     /** Own pictures shown beside the "add" tile. */
     private static final int OWN_SHOWN = 3;
     private static final float THUMB_W = 34, THUMB_H = 74, SWATCH = 18;
@@ -422,7 +423,7 @@ public class SettingsApp extends App {
     }
 
     private static float end() {
-        return aboutY() + 5 * ABOUT_ROW + 16;
+        return aboutY() + ABOUT_ROWS * ABOUT_ROW + 16;
     }
 
     private static float keysY() {
@@ -430,7 +431,7 @@ public class SettingsApp extends App {
     }
 
     private static float listEnd() {
-        return keysY() + 5 * ABOUT_ROW + 16;
+        return keysY() + ABOUT_ROWS * ABOUT_ROW + 16;
     }
 
     private void drawMenu(GuiGraphicsExtractor g, float top) {
@@ -490,7 +491,7 @@ public class SettingsApp extends App {
 
     private void drawAbout(GuiGraphicsExtractor g, float top) {
         int w = Phone.W;
-        Ui.group(g, top, 5, ABOUT_ROW);
+        Ui.group(g, top, ABOUT_ROWS, ABOUT_ROW);
         String version = FabricLoader.getInstance().getModContainer(UPhone.MOD_ID)
                 .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("?");
         Draw.text(g, tr("uphone.settings.version"), 24, top + 9, Ui.LABEL);
@@ -499,6 +500,8 @@ public class SettingsApp extends App {
         drawKey(g, "uphone.settings.touch_key", UPhone.touchKey, top, 2);
         drawKey(g, "uphone.settings.buds_key", UPhone.budsKey, top, 3);
         drawKey(g, "uphone.settings.watch_key", UPhone.watchKey, top, 4);
+        Draw.text(g, tr("uphone.settings.report"), 24, top + 5 * ABOUT_ROW + 9, Ui.LABEL);
+        Draw.right(g, tr("uphone.settings.report_copy"), w - 24, top + 5 * ABOUT_ROW + 9, Ui.BLUE);
     }
 
     private void drawKey(GuiGraphicsExtractor g, String label, KeyMapping key, float top, int row) {
@@ -595,7 +598,7 @@ public class SettingsApp extends App {
         boolean online = dev.vlads.uphone.net.Relay.status() == dev.vlads.uphone.net.Relay.Status.ONLINE;
         if (online && Cashier.byOre() && Shop.sold(viewing)) { // no /pay here: ore goes into the cashier's hands
             boolean asked = Shop.ordered(viewing);
-            Draw.centered(g, tr("uphone.shop.ores", Cashier.ores(Shop.price(viewing))), w / 2f, 301, 2, Ui.LABEL);
+            Draw.centered(g, tr("uphone.shop.ores", Cashier.oresOf(viewing)), w / 2f, 301, 2, Ui.LABEL);
             Draw.centered(g, Draw.fit(tr("uphone.shop.ore_how"), w - 12), w / 2f, 322, Ui.SECONDARY);
             Draw.centered(g, Draw.fit(tr("uphone.shop.ore_to", Cashier.to()), w - 12), w / 2f, 334, Ui.LABEL);
             Draw.roundRect(g, 20, PAY_Y, w - 40, 30, 12, asked ? 0xFF8E8E93 : Ui.BLUE);
@@ -1766,6 +1769,12 @@ public class SettingsApp extends App {
     private boolean clickKeys(double mx, double my, float top) {
         if (Draw.inside(mx, my, 12, top, Phone.W - 24, ABOUT_ROW)) {
             tapVersion();
+            return true;
+        }
+        if (Draw.inside(mx, my, 12, top + 5 * ABOUT_ROW, Phone.W - 24, ABOUT_ROW)) {
+            Minecraft.getInstance().keyboardHandler.setClipboard(Report.text());
+            phone.click();
+            dev.vlads.uphone.ui.Banner.notify(this, "UPhone", tr("uphone.settings.report_done"));
             return true;
         }
         KeyMapping[] keys = {UPhone.openKey, UPhone.touchKey, UPhone.budsKey, UPhone.watchKey};

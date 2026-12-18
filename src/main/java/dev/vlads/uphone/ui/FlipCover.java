@@ -211,7 +211,7 @@ final class FlipCover {
         String id = Banner.chatId();
         if (id != null) return page != Page.CHATS || !id.equals(chatId);
         App from = Banner.app();
-        return page != Page.CALLS || from != Apps.PHONE && from != Apps.VIDEO;
+        return page != Page.CALLS || from != Apps.PHONE;
     }
 
     private void drawClock(GuiGraphicsExtractor g) {
@@ -525,7 +525,7 @@ final class FlipCover {
             App from = Banner.app();
             Banner.dismiss();
             if (id != null) openChat(id);
-            else if (from == Apps.PHONE || from == Apps.VIDEO) show(Page.CALLS);
+            else if (from == Apps.PHONE) show(Page.CALLS);
             phone.click();
             return;
         }
@@ -596,7 +596,7 @@ final class FlipCover {
                 Calls.accept();
                 if (Calls.video) { // the picture needs the big screen
                     phone.unlock();
-                    phone.openApp(Apps.VIDEO, null);
+                    phone.openApp(Apps.PHONE, null);
                 }
             } else {
                 return;

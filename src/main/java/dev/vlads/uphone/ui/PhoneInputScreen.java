@@ -94,6 +94,11 @@ public class PhoneInputScreen extends Screen {
             selecting = box != null && box.press(event.x(), event.y(), doubleClick) ? box : null;
             return true;
         }
+        // The right button on the display is for the app (a menu on a person of the call list).
+        if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT && p.onPhone(event.x(), event.y())
+                && p.mouseSecondary(p.lx(event.x()), p.ly(event.y()))) {
+            return true;
+        }
         // A click beside the phone goes back to looking around.
         p.touch(false);
         return true;

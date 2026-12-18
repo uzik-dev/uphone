@@ -46,7 +46,9 @@ import java.util.Set;
 public class CalendarApp extends App {
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("uphone-calendar.json");
     private static final ZoneId ZONE = ZoneId.systemDefault();
-    private static final float GRID_Y = Phone.STATUS + 46, CELL_H = 21, ADD_Y = GRID_Y + 6 * CELL_H + 6, LIST_Y = ADD_Y + 32, ROW = 32;
+    /** The room the tabs of the combined app take above the month. */
+    private static final float TABS_H = 30;
+    private static final float GRID_Y = Phone.STATUS + 46 + TABS_H, CELL_H = 21, ADD_Y = GRID_Y + 6 * CELL_H + 6, LIST_Y = ADD_Y + 32, ROW = 32;
     private static final float TITLE_Y = Phone.STATUS + 30, DATE_Y = TITLE_Y + 38, TIME_Y = DATE_Y + 36, REMIND_Y = TIME_Y + 36,
             GUEST_Y = REMIND_Y + 52, GUEST_ROW = 26, DELETE_Y = Phone.H - 44;
     private static final int GUEST_ROWS = 4;
@@ -437,7 +439,8 @@ public class CalendarApp extends App {
 
     private void renderMonth(GuiGraphicsExtractor g, double mx, double my) {
         int w = Phone.W;
-        float hy = Phone.STATUS + 12;
+        Ui.largeTitle(g, title(), Ui.LABEL); // the tabs of the combined app
+        float hy = Phone.STATUS + 12 + TABS_H;
         Draw.text(g, "<", 18, hy, Ui.BLUE);
         Draw.right(g, ">", w - 18, hy, Ui.BLUE);
         Draw.centered(g, Draw.fit(monthName(month.getMonthValue(), false) + " " + month.getYear(), w - 80), w / 2f, hy, Ui.LABEL);
@@ -562,7 +565,7 @@ public class CalendarApp extends App {
     private boolean clickMonth(double mx, double my) {
         int w = Phone.W;
         error = "";
-        if (my >= Phone.STATUS && my < Phone.STATUS + 28) {
+        if (my >= Phone.STATUS + TABS_H + 6 && my < Phone.STATUS + TABS_H + 34) {
             if (mx < w / 3.0) month = month.minusMonths(1);
             else if (mx > w * 2 / 3.0) month = month.plusMonths(1);
             else month = YearMonth.now(ZONE);

@@ -39,11 +39,16 @@ final class Island {
     /** How long each of several live activities stays in the island. */
     private static final long TURN_MS = 3000;
 
+    /** That app is in front: on its own, or as the open tab of a combined one. */
+    private static boolean in(App front, App part) {
+        return front == part || front instanceof dev.vlads.uphone.apps.TabsApp t && t.current() == part;
+    }
+
     /** Everything that goes on behind {@code front}, the most pressing first. */
     static List<Now> all(App front) {
         List<Now> list = new ArrayList<>();
-        if (Calls.state == Calls.State.ACTIVE && front != Apps.PHONE && front != Apps.VIDEO) {
-            App app = Calls.video ? Apps.VIDEO : Apps.PHONE;
+        if (Calls.state == Calls.State.ACTIVE && front != Apps.PHONE) {
+            App app = Apps.PHONE;
             list.add(new Now(app, time(System.currentTimeMillis() - Calls.since), 0xFF34C759));
             return list; // a call has the island to itself
         }
@@ -58,15 +63,15 @@ final class Island {
             long watch = clock.stopwatchMs();
             if (watch >= 0) list.add(new Now(Apps.CLOCK, time(watch), 0xFF64D2FF));
         }
-        if (front != Apps.TAXI && Home.has(Apps.TAXI)) {
+        if (!in(front, Apps.TAXI) && Home.has(Apps.TAXI)) {
             String live = ((TaxiApp) Apps.TAXI).live();
             if (live != null) list.add(new Now(Apps.TAXI, live, 0xFFFFD60A));
         }
-        if (front != Apps.COURIER && Home.has(Apps.COURIER)) {
+        if (!in(front, Apps.COURIER) && Home.has(Apps.COURIER)) {
             String live = ((CourierApp) Apps.COURIER).live();
             if (live != null) list.add(new Now(Apps.COURIER, live, 0xFFD6965A));
         }
-        if (front != Apps.CALENDAR && Home.has(Apps.CALENDAR)) {
+        if (!in(front, Apps.CALENDAR) && Home.has(Apps.CALENDAR)) {
             long soon = ((CalendarApp) Apps.CALENDAR).soonIn();
             if (soon > 0) list.add(new Now(Apps.CALENDAR, time(soon + 999), 0xFF0A84FF));
         }

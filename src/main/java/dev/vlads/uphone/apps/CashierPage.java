@@ -25,7 +25,10 @@ final class CashierPage {
     private static final float TOP = 64, END = Phone.H - 14;
     private static final int RED = 0xFFFF3B30, GREEN = 0xFF34C759, ORANGE = 0xFFFF9500;
 
-    private final TextField name = new TextField(16), rate = new TextField(7);
+    private final TextField name = new TextField(16), rate = new TextField(7), cost = new TextField(7);
+    /** The list of prices for ore is open; the item whose price is being typed. */
+    private boolean pricing;
+    private String editing = "";
     private final List<Hit> hits = new ArrayList<>();
     private float scroll, y, bottom;
     /** The thing whose removal was tapped once: a second tap within three seconds does it. */
@@ -39,7 +42,8 @@ final class CashierPage {
         scroll = Math.max(0, Math.min(scroll, bottom - END));
         y = TOP - scroll;
         Draw.clip(g, 0, (int) TOP, Phone.W, (int) END);
-        if (Shop.seller()) seller(g, mx, my);
+        if (pricing) prices(g, mx, my);
+        else if (Shop.seller()) seller(g, mx, my);
         else if (Cashier.on()) orders(g, mx, my);
         else enter(g, mx, my);
         g.disableScissor();
@@ -152,6 +156,53 @@ final class CashierPage {
         }
         Draw.text(g, money, x + boxW + 6, y + 7, Ui.LABEL);
         y += 30;
+        wide(g, mx, my, tr("uphone.cashier.prices"), Ui.TINT, this::openPrices);
+    }
+
+    // ---- the prices for ore ----
+
+    private void openPrices() {
+        pricing = true;
+        scroll = 0;
+        unfocus();
+    }
+
+    /** Every item that is sold, each with its price for ore: either of the two who run the cashier may change it. */
+    private void prices(GuiGraphicsExtractor g, double mx, double my) {
+        int w = Phone.W;
+        wide(g, mx, my, tr("uphone.cashier.back"), Ui.TINT, () -> {
+            pricing = false;
+            scroll = 0;
+            unfocus();
+        });
+        text(g, tr("uphone.cashier.prices_about"), Ui.SECONDARY);
+        for (String item : Shop.giftable()) {
+            boolean own = Cashier.ownPrice(item), on = item.equals(editing);
+            Draw.roundRect(g, 8, y, w - 16, 26, 8, Ui.CELL);
+            Draw.text(g, Draw.fit(SettingsApp.itemName(item), w - 112), 16, y + 9, Ui.LABEL);
+            float bx = w - 84;
+            Draw.roundRect(g, bx, y + 4, 44, 18, 7, on ? 0xFFD7E9FF : Ui.GROUP_BG);
+            if (on) cost.render(g, bx + 5, y + 9, 36, Ui.LABEL, Ui.SECONDARY);
+            else Draw.centered(g, String.valueOf(Cashier.orePrice(item)), bx + 22, y + 9, own ? Ui.BLUE : Ui.SECONDARY);
+            hit(bx, y + 4, 44, 18, () -> {
+                editing = item;
+                cost.set(String.valueOf(Cashier.orePrice(item)));
+                cost.focus(true);
+                cost.selectAll();
+            });
+            if (own) {
+                Draw.circle(g, w - 26, y + 13, 8, Ui.TINT);
+                Draw.centered(g, "×", w - 25.5f, y + 9, Ui.LABEL);
+                hit(w - 36, y + 3, 20, 20, () -> Cashier.setPrice(item, null));
+            }
+            y += 30;
+        }
+    }
+
+    private void savePrice(String item, String value) {
+        if (item.isEmpty() || !value.matches("[0-9]{1,7}")) return;
+        int money = Math.min(1_000_000, Integer.parseInt(value));
+        if (money >= 1 && money != Cashier.orePrice(item)) Cashier.setPrice(item, money);
     }
 
     // ---- the cashier ----
@@ -181,6 +232,7 @@ final class CashierPage {
             y += 76;
         }
         y += 6;
+        wide(g, mx, my, tr("uphone.cashier.prices"), Ui.TINT, this::openPrices);
         wide(g, mx, my, tr(armed("forget") ? "uphone.cashier.forget_sure" : "uphone.cashier.forget"), armed("forget") ? RED : Ui.TINT,
                 () -> twice("forget", Cashier::forget));
     }
@@ -190,8 +242,10 @@ final class CashierPage {
     boolean click(double mx, double my) {
         boolean typed = rate.focused();
         String value = rate.value();
+        String item = editing, money = cost.value();
         unfocus();
         if (typed) save(value);
+        savePrice(item, money);
         for (Hit h : hits) {
             if (!Draw.inside(mx, my, h.x(), h.y(), h.w(), h.h())) continue;
             h.run().run();
@@ -211,11 +265,14 @@ final class CashierPage {
     void unfocus() {
         name.focus(false);
         rate.focus(false);
+        cost.focus(false);
+        editing = "";
     }
 
     /** The page is left: a key just made is gone for good. */
     void left() {
         unfocus();
+        pricing = false;
         name.set("");
         scroll = 0;
         armed = "";
@@ -224,19 +281,22 @@ final class CashierPage {
     }
 
     boolean typing() {
-        return name.focused() || rate.focused();
+        return name.focused() || rate.focused() || cost.focused();
     }
 
     boolean key(KeyEvent event) {
         if (!typing()) return false;
         boolean enter = event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER;
-        if (enter && rate.focused()) {
+        if (enter && cost.focused()) {
+            savePrice(editing, cost.value());
+            unfocus();
+        } else if (enter && rate.focused()) {
             save(rate.value());
             unfocus();
         } else if (enter) {
             unfocus();
         } else {
-            (rate.focused() ? rate : name).key(event);
+            (cost.focused() ? cost : rate.focused() ? rate : name).key(event);
         }
         return true;
     }
@@ -245,6 +305,6 @@ final class CashierPage {
         if (!typing()) return false;
         if (name.focused()) return name.chr(event);
         String c = event.codepointAsString(); // digits only
-        return c.length() != 1 || c.charAt(0) < '0' || c.charAt(0) > '9' || rate.chr(event);
+        return c.length() != 1 || c.charAt(0) < '0' || c.charAt(0) > '9' || (cost.focused() ? cost : rate).chr(event);
     }
 }

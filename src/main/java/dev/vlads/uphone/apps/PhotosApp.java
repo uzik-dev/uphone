@@ -10,6 +10,7 @@ import dev.vlads.uphone.net.Relay;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
 import dev.vlads.uphone.ui.PhoneModel;
+import dev.vlads.uphone.ui.Style;
 import dev.vlads.uphone.video.Frames;
 import dev.vlads.uphone.video.LiveTexture;
 import dev.vlads.uphone.video.VideoPlayer;
@@ -32,7 +33,7 @@ import java.util.Locale;
 
 /**
  * The photos and videos from the Camera and the game's own screenshots, newest first. The same class with
- * {@code onlyVideos} is the Video app.
+ * A row of two tabs in place of the title shows the photos or only the videos (once the Video app of its own).
  */
 public class PhotosApp extends App {
     private static long listedAt;
@@ -92,7 +93,10 @@ public class PhotosApp extends App {
     private boolean wallpaperSet;
     /** "Set as wallpaper" was tapped: the three buttons ask for which screen. */
     private boolean choosingScreen;
-    private final boolean onlyVideos;
+    /** The videos are shown, not the photos. */
+    private boolean onlyVideos;
+    /** Where the tabs were drawn last frame, or null. */
+    private float[] tabs;
     private final Zoom zoom = new Zoom();
     /** The opened photo at its real size; the small copy of the grid is blurry when brought closer. */
     private final LiveTexture full;
@@ -119,13 +123,8 @@ public class PhotosApp extends App {
     private static final float TOOL_Y = Phone.STATUS + 22;
 
     public PhotosApp() {
-        this("photos", false);
-    }
-
-    PhotosApp(String id, boolean onlyVideos) {
-        super(id);
-        this.onlyVideos = onlyVideos;
-        full = new LiveTexture(UPhone.id("open_" + id));
+        super("photos");
+        full = new LiveTexture(UPhone.id("open_photos"));
     }
 
     private List<Gallery.Photo> shown() {
@@ -266,12 +265,19 @@ public class PhotosApp extends App {
 
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
+        tabs = null;
         if (open != null) {
             renderOne(g, mx, my);
             return;
         }
         List<Gallery.Photo> photos = shown();
+        Style.tabNames = new String[]{tr("uphone.tab.photos"), tr("uphone.tab.tube")};
+        Style.tabSelected = onlyVideos ? 1 : 0;
+        Style.tabBox = null;
         Ui.largeTitle(g, title(), Ui.LABEL);
+        tabs = Style.tabBox;
+        Style.tabNames = null;
+        Style.tabBox = null;
         Draw.text(g, tr(onlyVideos ? "uphone.videos.count" : "uphone.photos.count", photos.size()), 16, GRID_Y - 13, Ui.SECONDARY);
         if (photos.isEmpty()) {
             selecting = false;
@@ -687,6 +693,16 @@ public class PhotosApp extends App {
                 return true;
             }
             phone.click();
+            return true;
+        }
+        if (tabs != null && Draw.inside(mx, my, tabs[0], tabs[1], tabs[2], tabs[3])) {
+            boolean videos = mx >= tabs[0] + tabs[2] / 2;
+            if (videos != onlyVideos) {
+                onlyVideos = videos;
+                scroll = 0;
+                selecting = false;
+                phone.click();
+            }
             return true;
         }
         if (my >= GRID_Y - 18 && my < GRID_Y && mx > Phone.W - 70 && !shown().isEmpty()) {

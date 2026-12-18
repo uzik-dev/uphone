@@ -97,8 +97,31 @@ public final class Style {
         };
     }
 
+    /** Set by a combined app while one of its parts draws: the tabs stand where the title would, and {@link #tabBox} says where. */
+    public static String[] tabNames;
+    public static int tabSelected;
+    public static float[] tabBox;
+
+    /** A row of tabs like a segmented control, in the place of a large title. */
+    private static void drawTabs(GuiGraphicsExtractor g) {
+        float x = 12, y = Phone.STATUS + 8, w = Math.min(Phone.W - 24 - 44, 64f * tabNames.length), h = 26;
+        if (tabBox == null) tabBox = new float[]{x, y, w, h};
+        Draw.roundRect(g, x, y, w, h, 9, tint());
+        float cell = w / tabNames.length;
+        for (int i = 0; i < tabNames.length; i++) {
+            boolean on = i == tabSelected;
+            if (on) Draw.roundRect(g, x + i * cell + 2, y + 2, cell - 4, h - 4, 7, cardColor());
+            String name = tabNames[i];
+            Draw.centered(g, name, x + i * cell + cell / 2, y + 9, Draw.shrink(name, 1, cell - 8), on ? text() : faint());
+        }
+    }
+
     /** The title of an app's first page. */
     public static void title(GuiGraphicsExtractor g, String title, int color) {
+        if (tabNames != null) {
+            drawTabs(g);
+            return;
+        }
         if (look() == Look.SAMSUZH) {
             Draw.centered(g, title, Phone.W / 2f, Phone.STATUS + 14, Draw.shrink(title, 2, Phone.W - 90), color);
         } else {

@@ -219,6 +219,8 @@ public final class PhoneConfig {
     public boolean shaderPhone;
     /** Screen effects by place: sand, frost, rain, petals and the rest. */
     public boolean screenEffects = true;
+    /** The phone goes out under water and overheats in the Nether; one switch for both, in Settings → look and comfort. */
+    public boolean hazards = true;
     /** The relay barred this player: the phone does not open (see net.Banned). */
     public boolean banned;
     /** The spot the arrow over the game leads to, or null. */
@@ -230,6 +232,8 @@ public final class PhoneConfig {
      * See {@code net.Cashier}.
      */
     public String shopKey = "", shopKeyServer = "";
+    /** The newest word of the author that was shown, so that it is shown once. */
+    public long announceSeen;
     /** This phone's secret: the relay ties the nick to it on first login. Never shown or sent anywhere else. */
     private String token;
 

@@ -40,9 +40,9 @@ import java.util.UUID;
  * back to. One's own loop can be deleted, and the seller can delete any.
  */
 public class LoopsApp extends App {
-    private enum Page {PLAY, COMPOSE}
+    private enum Page {PLAY, COMPOSE, PICK}
 
-    private enum Tap {LIKE, DELETE, RECORD}
+    private enum Tap {LIKE, DELETE, RECORD, GALLERY}
 
     private record Loop(long id, String from, String text, int parts, long ts, int likes, boolean liked) {
         Loop like(int count, boolean mine) {
@@ -97,6 +97,9 @@ public class LoopsApp extends App {
     private boolean pressed, dragging;
     private double pressX, pressY;
     private long wheelAt;
+    /** The gallery picker: how far the grid is scrolled, and where it was when the finger went down. */
+    private float pickScroll, pickStart;
+    private boolean pickMoved;
 
     private final List<Hit> hits = new ArrayList<>();
     private long asked, askedAt;
@@ -274,6 +277,10 @@ public class LoopsApp extends App {
 
     @Override
     public boolean back() {
+        if (page == Page.PICK) {
+            page = pending != null ? Page.COMPOSE : Page.PLAY;
+            return true;
+        }
         if (page == Page.COMPOSE) {
             caption.focus(false);
             if (!posting) {
@@ -460,7 +467,9 @@ public class LoopsApp extends App {
 
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
-        if (page == Page.COMPOSE) {
+        if (page == Page.PICK) {
+            renderPick(g);
+        } else if (page == Page.COMPOSE) {
             Draw.rect(g, 0, 0, Phone.W, Phone.H, 0xFF000000);
             Ui.column(g, formX(), formW(), () -> renderCompose(g));
         } else {
@@ -484,7 +493,10 @@ public class LoopsApp extends App {
         if (status != null) {
             Draw.centered(g, Draw.fit(status, w - 24), w / 2f, 180, DIM);
             top(g);
-            if (Relay.loops() && loaded) recordButton(g, w / 2f, h - 60, true);
+            if (Relay.loops() && loaded) {
+                recordButton(g, w / 2f - 24, h - 60, true);
+                galleryButton(g, w / 2f + 24, h - 60, true);
+            }
             return;
         }
         // The card eases to where it is going; the swipe that has come all the way changes the loop.
@@ -573,7 +585,17 @@ public class LoopsApp extends App {
             if (sure) Draw.centered(g, tr("uphone.loops.delete_sure"), x - 1, dy + 16, RED);
             if (active) hits.add(new Hit(x - 15, dy - 15, 30, 44, Tap.DELETE));
         }
+        galleryButton(g, x, h - FOOT - 64, active);
         recordButton(g, x, h - FOOT - 24, active);
+    }
+
+    /** A small picture frame: pick a video that is already in the Photos app. */
+    private void galleryButton(GuiGraphicsExtractor g, float cx, float cy, boolean active) {
+        Draw.roundRect(g, cx - 13, cy - 11, 26, 22, 5, 0xFFFFFFFF);
+        Draw.roundRect(g, cx - 11.5f, cy - 9.5f, 23, 19, 4, 0xFF000000);
+        Draw.circle(g, cx + 4, cy - 3.5f, 2.2f, INK);
+        for (int i = 0; i < 6; i++) Draw.rect(g, cx - 9 + i * 1.3f, cy + 7 - i * 1.5f, 14 - i * 2.2f + 2, 1.5f, INK);
+        if (active && Relay.loops()) hits.add(new Hit(cx - 15, cy - 13, 30, 26, Tap.GALLERY));
     }
 
     /** A ring with a red dot and a looping arrow around it: the sign of this app. */
@@ -671,6 +693,7 @@ public class LoopsApp extends App {
             }
         }
         Draw.centered(g, Draw.fit(tr("uphone.loops.up_to", Clip.SECONDS), w - 40), w / 2f, PREVIEW_Y + PREVIEW_H - 14, DIM);
+        Draw.centered(g, Draw.fit(tr("uphone.loops.pick_hint"), w - 40), w / 2f, PREVIEW_Y + PREVIEW_H - 26, DIM);
         Draw.roundRect(g, 12, FIELD_Y, w - 24, 26, 13, 0xFFFFFFFF);
         caption.render(g, 22, FIELD_Y + 9, w - 44, 0xFF000000, 0xFFB0B0B5);
         Draw.right(g, caption.value().length() + "/" + LoopsRules.MAX_TEXT, w - 16, FIELD_Y + 31, DIM);
@@ -686,6 +709,14 @@ public class LoopsApp extends App {
 
     @Override
     public boolean click(double mx, double my) {
+        if (page == Page.PICK) {
+            pressed = true;
+            pickMoved = false;
+            pressX = mx;
+            pressY = my;
+            pickStart = pickScroll;
+            return true;
+        }
         if (page == Page.COMPOSE) {
             int x = formX();
             Ui.column(formW(), () -> clickCompose(mx - x, my));
@@ -701,6 +732,11 @@ public class LoopsApp extends App {
 
     @Override
     public void drag(double mx, double my) {
+        if (pressed && page == Page.PICK) {
+            if (Math.abs(my - pressY) > SWIPE_TAP) pickMoved = true;
+            if (pickMoved) pickScroll = clampPick(pickStart - (float) (my - pressY));
+            return;
+        }
         if (!pressed || page != Page.PLAY || list.isEmpty()) return;
         double dy = my - pressY;
         if (!dragging && Math.abs(dy) > SWIPE_TAP && Math.abs(dy) > Math.abs(mx - pressX)) {
@@ -717,6 +753,10 @@ public class LoopsApp extends App {
     public void release(double mx, double my) {
         if (!pressed) return;
         pressed = false;
+        if (page == Page.PICK) {
+            if (!pickMoved) pickTap(mx, my);
+            return;
+        }
         if (page != Page.PLAY) return;
         double dx = mx - pressX, dy = my - pressY;
         if (dragging) {
@@ -755,6 +795,7 @@ public class LoopsApp extends App {
         Loop l = at(at);
         switch (h.tap) {
             case RECORD -> record();
+            case GALLERY -> openPick();
             case LIKE -> {
                 long now = System.currentTimeMillis();
                 if (l == null || now - likedAt < 400) return;
@@ -808,6 +849,9 @@ public class LoopsApp extends App {
         float half = (w - 30) / 2f;
         if (my < Phone.STATUS + 24) {
             back();
+        } else if (Draw.inside(mx, my, 12, PREVIEW_Y, w - 24, PREVIEW_H) && !posting) {
+            caption.focus(false);
+            openPick();
         } else if (Draw.inside(mx, my, 12, POST_Y, half, 26) && !posting) {
             caption.focus(false);
             pending = null;
@@ -820,6 +864,85 @@ public class LoopsApp extends App {
             return;
         }
         phone.click();
+    }
+
+    // ---- the picker: a video that is already in the gallery ----
+
+    private static final float PICK_TOP = Phone.STATUS + 26, PICK_GAP = 4;
+
+    private List<Gallery.Photo> pickable() {
+        return Gallery.videos().stream().filter(p -> p.video).toList();
+    }
+
+    private float pickCell() {
+        return (Phone.W - PICK_GAP * 4) / 3f;
+    }
+
+    private float clampPick(float v) {
+        int rows = (pickable().size() + 2) / 3;
+        float total = rows * (pickCell() + PICK_GAP) + PICK_GAP;
+        float room = Phone.H - PICK_TOP;
+        return Math.max(0, Math.min(Math.max(0, total - room), v));
+    }
+
+    private void openPick() {
+        if (!Relay.loops()) {
+            say(tr("uphone.loops.old_server"));
+            return;
+        }
+        Gallery.refresh();
+        pickScroll = 0;
+        page = Page.PICK;
+    }
+
+    private void renderPick(GuiGraphicsExtractor g) {
+        int w = Phone.W;
+        Draw.rect(g, 0, 0, w, Phone.H, 0xFF000000);
+        List<Gallery.Photo> vids = pickable();
+        float cell = pickCell();
+        if (vids.isEmpty()) {
+            Draw.centered(g, Draw.fit(tr("uphone.loops.no_videos"), w - 24), w / 2f, 180, DIM);
+        }
+        pickScroll = clampPick(pickScroll);
+        for (int i = 0; i < vids.size(); i++) {
+            float x = PICK_GAP + (i % 3) * (cell + PICK_GAP);
+            float y = PICK_TOP + PICK_GAP + (i / 3) * (cell + PICK_GAP) - pickScroll;
+            if (y + cell < PICK_TOP || y > Phone.H) continue;
+            Gallery.Photo p = vids.get(i);
+            Gallery.want(p);
+            Draw.roundRect(g, x, y, cell, cell, 4, 0xFF1C1C1E);
+            if (p.tex != null) {
+                float k = Math.min(cell / p.w, cell / p.h);
+                Draw.image(g, p.tex, x + (cell - p.w * k) / 2, y + (cell - p.h * k) / 2, p.w * k, p.h * k, p.w, p.h);
+            }
+        }
+        // The header is drawn over the grid, which scrolls under it.
+        Draw.rect(g, 0, 0, w, PICK_TOP, 0xFF000000);
+        Draw.text(g, "<", 12, Phone.STATUS + 8, INK);
+        Draw.centered(g, tr("uphone.loops.pick"), w / 2f, Phone.STATUS + 8, INK);
+    }
+
+    private void pickTap(double mx, double my) {
+        if (my < PICK_TOP) {
+            if (my >= Phone.STATUS) {
+                phone.click();
+                back();
+            }
+            return;
+        }
+        List<Gallery.Photo> vids = pickable();
+        float cell = pickCell();
+        for (int i = 0; i < vids.size(); i++) {
+            float x = PICK_GAP + (i % 3) * (cell + PICK_GAP);
+            float y = PICK_TOP + PICK_GAP + (i / 3) * (cell + PICK_GAP) - pickScroll;
+            if (!Draw.inside(mx, my, x, y, cell, cell)) continue;
+            phone.click();
+            if (pending == null) caption.set("");
+            pending = vids.get(i).file;
+            preview = null;
+            page = Page.COMPOSE;
+            return;
+        }
     }
 
     /** Packs the video into its parts off the game's thread, sends them, and then says what is under it. */
@@ -861,6 +984,10 @@ public class LoopsApp extends App {
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
+        if (page == Page.PICK) {
+            pickScroll = clampPick(pickScroll - (float) amount * 30);
+            return true;
+        }
         if (page != Page.PLAY || list.isEmpty() || slide != 0 || target != 0) return true;
         long now = System.currentTimeMillis();
         if (now - wheelAt < 350) return true;

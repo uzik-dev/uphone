@@ -112,6 +112,11 @@ public abstract class App {
         return false;
     }
 
+    /** The right button was pressed on the display (touch mode). Returns true when the app used it, else the phone lets go. */
+    public boolean secondary(double mx, double my) {
+        return false;
+    }
+
     /** The mouse moved with the button held, after a {@link #click}. */
     public void drag(double mx, double my) {
     }

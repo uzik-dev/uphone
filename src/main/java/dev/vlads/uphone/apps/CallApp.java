@@ -23,7 +23,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Phone (voice) and Video Call share this one screen: a list of people with the phone online, and the call itself.
+ * Phone: a list of people with the phone online (each can be written to, called or called with the camera on), and the
+ * call itself. A voice call can turn into a video one with the camera button.
  * The Phone list starts with the group chats, whose calls take everyone who joins. It also has a keypad: the relay
  * says whose number was typed, and that player is called as usual or saved in Contacts.
  * A video call shows what the other player's game shows, live, with your own picture in a small window. Until the
@@ -42,7 +43,6 @@ public class CallApp extends App {
     private static final float KEY_Y = 150, KEY_STEP = 52, KEY_GAP = 54, KEY_R = 22, DIAL_Y = 364, SAVE_Y = 398;
     private static final String[] KEYS = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "<"};
 
-    private final boolean video;
     private float scroll;
     private boolean swapped;
     /** When the background was last switched: its name shows for a moment. */
@@ -57,9 +57,8 @@ public class CallApp extends App {
     private long typedAt;
     private static final long PAUSE_MS = 600;
 
-    public CallApp(String id, boolean video) {
-        super(id);
-        this.video = video;
+    public CallApp() {
+        super("phone");
     }
 
     @Override
@@ -78,17 +77,19 @@ public class CallApp extends App {
         scroll = 0;
         swapped = false;
         dialing = false;
+        menuNick = null;
         digits = asked = "";
     }
 
     @Override
     public void hidden() {
+        menuNick = null;
         Selfie.release(this);
     }
 
     @Override
     public void backgroundTick() {
-        if (video) CallExtras.tick(); // one of the two apps looks after the call
+        CallExtras.tick();
     }
 
     private List<String> people() {
@@ -97,7 +98,7 @@ public class CallApp extends App {
 
     /** The groups that can be called, by voice only. */
     private List<Messenger.Chat> groups() {
-        return video ? List.of() : Messenger.chats().stream().filter(c -> c.group() && !Messenger.blocked(c)).toList();
+        return Messenger.chats().stream().filter(c -> c.group() && !Messenger.blocked(c)).toList();
     }
 
     // ---- drawing ----
@@ -214,7 +215,7 @@ public class CallApp extends App {
     private void renderList(GuiGraphicsExtractor g, double mx, double my) {
         int w = Phone.W;
         Ui.largeTitle(g, title(), Ui.LABEL);
-        if (!video && !Style.android()) { // the keypad: nine dots
+        if (!Style.android()) { // the keypad: nine dots
             Draw.circle(g, w - 22, Phone.STATUS + 12, 10, Ui.GROUP_BG);
             for (int i = 0; i < 9; i++) Draw.circle(g, w - 26 + i % 3 * 4, Phone.STATUS + 8 + i / 3 * 4, 1.4f, Ui.BLUE);
         }
@@ -240,18 +241,79 @@ public class CallApp extends App {
             } else {
                 String nick = list.get(i - groups.size());
                 Avatar.player(g, nick, x + 16, y + 5, 28, bg);
-                Draw.text(g, Draw.fit(PhoneConfig.nameOf(nick), cw - 100), x + 54, y + 15, Ui.LABEL);
+                Draw.text(g, Draw.fit(PhoneConfig.nameOf(nick), cw - 132), x + 54, y + 15, Ui.LABEL);
+                // The camera button: a call with the picture from the start.
+                Draw.circle(g, x + cw - 20, y + ROW / 2f, 11, GREEN);
+                glyph(g, x + cw - 20, y + ROW / 2f, true, 0.55f);
             }
-            Draw.circle(g, x + cw - 28, y + ROW / 2f, 12, GREEN);
-            glyph(g, x + cw - 28, y + ROW / 2f, video, 0.6f);
+            float vx = i < groups.size() ? x + cw - 28 : x + cw - 50, vr = i < groups.size() ? 12 : 11;
+            Draw.circle(g, vx, y + ROW / 2f, vr, GREEN);
+            glyph(g, vx, y + ROW / 2f, false, 0.55f);
             Draw.rect(g, x + 54, y + ROW - 0.5f, cw - 54, 0.5f, Ui.SEPARATOR);
         }
         g.disableScissor();
-        if (!video && Style.android()) { // the keypad button floats over the list
+        renderMenu(g, mx, my);
+        if (Style.android()) { // the keypad button floats over the list
             int ink = Style.fabBase(g, Style.fabX(), Style.fabY());
             for (int i = 0; i < 9; i++) Draw.circle(g, Style.fabX() - 6 + i % 3 * 6, Style.fabY() - 6 + i / 3 * 6, 2, ink);
         }
         if (list.isEmpty() && groups.isEmpty()) Draw.centered(g, tr("uphone.call.empty"), w / 2f, 200, Ui.SECONDARY);
+    }
+
+    /** Where the buttons of a connected voice call stand: mic, camera and speaker (a group call has no camera). */
+    private static float activeX(int i, boolean group) {
+        float[] at = group ? new float[]{0.3f, 0.7f} : new float[]{0.2f, 0.5f, 0.8f};
+        return Phone.W * at[i];
+    }
+
+    // ---- the menu of a person on the list (right button) ----
+
+    private String menuNick;
+    private float menuX, menuY;
+    private static final float MENU_W = 124, MENU_ROW = 24;
+
+    private void renderMenu(GuiGraphicsExtractor g, double mx, double my) {
+        if (menuNick == null) return;
+        String[] items = {tr("uphone.call.menu.write"), tr("uphone.call.menu.call"), tr("uphone.call.menu.video")};
+        Draw.roundRect(g, menuX - 1, menuY - 1, MENU_W + 2, items.length * MENU_ROW + 2, 10, 0x30000000);
+        Draw.roundRect(g, menuX, menuY, MENU_W, items.length * MENU_ROW, 9, 0xFFFFFFFF);
+        for (int i = 0; i < items.length; i++) {
+            float y = menuY + i * MENU_ROW;
+            if (Draw.inside(mx, my, menuX, y, MENU_W, MENU_ROW)) Draw.roundRect(g, menuX + 3, y + 1, MENU_W - 6, MENU_ROW - 2, 7, Ui.TINT);
+            Draw.text(g, Draw.fit(items[i], MENU_W - 20), menuX + 10, y + 8, Ui.LABEL);
+        }
+    }
+
+    private boolean clickMenu(double mx, double my) {
+        String nick = menuNick;
+        int i = Draw.inside(mx, my, menuX, menuY, MENU_W, 3 * MENU_ROW) ? (int) ((my - menuY) / MENU_ROW) : -1;
+        menuNick = null;
+        if (i < 0) return true; // a tap beside it only closes it
+        if (i == 0) {
+            Messenger.openDm(nick);
+            phone.openApp(Apps.MESSAGES, null);
+            return true;
+        }
+        Calls.start(nick, i == 2);
+        phone.click();
+        return true;
+    }
+
+    /** The right button on a person of the list opens a small menu: write, call, call with the camera. */
+    @Override
+    public boolean secondary(double mx, double my) {
+        if (Calls.busy() || dialing || my < LIST_Y) return false;
+        int cols = cols(), w = Phone.W;
+        int col = Math.min(cols - 1, (int) (mx * cols / w)), row = (int) ((my - LIST_Y + scroll) / ROW);
+        int k = row * cols + col - groups().size();
+        List<String> list = people();
+        if (row < 0 || k < 0 || k >= list.size()) return false;
+        menuNick = list.get(k);
+        float cw = w / (float) cols;
+        menuX = col * cw + Math.max(4, cw - MENU_W - 8);
+        menuY = Math.max(LIST_Y, Math.min(LIST_Y + row * ROW - scroll + ROW / 2f, Phone.H - 60 - 3 * MENU_ROW));
+        phone.click();
+        return true;
     }
 
     private static int cols() {
@@ -303,10 +365,14 @@ public class CallApp extends App {
             Draw.centered(g, tr("uphone.call.accept"), w * 0.72f, cy + 32, SOFT);
         } else if (st == Calls.State.ACTIVE) {
             float cy = h - 120;
-            button(g, w * 0.3f, cy, 24, CallMedia.micMuted ? 0xFFFFFFFF : 0x44FFFFFF, "mic", mx, my);
-            button(g, w * 0.7f, cy, 24, CallMedia.speakerMuted ? 0xFFFFFFFF : 0x44FFFFFF, "speaker", mx, my);
-            Draw.centered(g, tr("uphone.call.mic"), w * 0.3f, cy + 30, SOFT);
-            Draw.centered(g, tr("uphone.call.speaker"), w * 0.7f, cy + 30, SOFT);
+            button(g, activeX(0, group), cy, 24, CallMedia.micMuted ? 0xFFFFFFFF : 0x44FFFFFF, "mic", mx, my);
+            button(g, activeX(group ? 1 : 2, group), cy, 24, CallMedia.speakerMuted ? 0xFFFFFFFF : 0x44FFFFFF, "speaker", mx, my);
+            Draw.centered(g, tr("uphone.call.mic"), activeX(0, group), cy + 30, SOFT);
+            Draw.centered(g, tr("uphone.call.speaker"), activeX(group ? 1 : 2, group), cy + 30, SOFT);
+            if (!group) { // a call between two can turn into a video one
+                button(g, activeX(1, false), cy, 24, 0x44FFFFFF, "camera", mx, my);
+                Draw.centered(g, tr("uphone.call.camera"), activeX(1, false), cy + 30, SOFT);
+            }
             button(g, w / 2f, BUTTON_Y, 24, RED, "end", mx, my);
         } else {
             button(g, w / 2f, h - 100, 24, RED, "end", mx, my);
@@ -601,8 +667,10 @@ public class CallApp extends App {
                 else if (hit(mx, my, w * 0.72f, h - 100, 24)) Calls.accept();
                 else return true;
             } else if (Calls.state == Calls.State.ACTIVE) {
-                if (hit(mx, my, w * 0.3f, h - 120, 24)) CallMedia.micMuted = !CallMedia.micMuted;
-                else if (hit(mx, my, w * 0.7f, h - 120, 24)) CallMedia.speakerMuted = !CallMedia.speakerMuted;
+                boolean group = !Calls.room.isEmpty();
+                if (hit(mx, my, activeX(0, group), h - 120, 24)) CallMedia.micMuted = !CallMedia.micMuted;
+                else if (hit(mx, my, activeX(group ? 1 : 2, group), h - 120, 24)) CallMedia.speakerMuted = !CallMedia.speakerMuted;
+                else if (!group && hit(mx, my, activeX(1, false), h - 120, 24)) Calls.enableVideo();
                 else if (hit(mx, my, w / 2f, BUTTON_Y, 24)) Calls.end();
                 else return true;
             } else if (hit(mx, my, w / 2f, h - 100, 24)) Calls.end();
@@ -611,7 +679,8 @@ public class CallApp extends App {
             return true;
         }
         if (dialing) return clickDial(mx, my);
-        if (!video && (Style.android() ? Style.onFab(mx, my) : Math.hypot(mx - (w - 22), my - (Phone.STATUS + 12)) < 13)) {
+        if (menuNick != null) return clickMenu(mx, my);
+        if ((Style.android() ? Style.onFab(mx, my) : Math.hypot(mx - (w - 22), my - (Phone.STATUS + 12)) < 13)) {
             dialing = true;
             digits = asked = "";
             phone.click();
@@ -619,18 +688,23 @@ public class CallApp extends App {
         }
         if (my < LIST_Y) return false;
         int cols = cols();
-        int i = (int) ((my - LIST_Y + scroll) / ROW) * cols + Math.min(cols - 1, (int) (mx * cols / w));
+        int col = Math.min(cols - 1, (int) (mx * cols / w));
+        int i = (int) ((my - LIST_Y + scroll) / ROW) * cols + col;
         List<Messenger.Chat> groups = groups();
         List<String> list = people();
         if (i < 0 || i >= groups.size() + list.size()) return false;
         if (i < groups.size()) Calls.startGroup(groups.get(i));
-        else Calls.start(list.get(i - groups.size()), video);
+        else Calls.start(list.get(i - groups.size()), mx - col * (w / (float) cols) >= w / (float) cols - 32); // the camera button
         phone.click();
         return true;
     }
 
     @Override
     public boolean back() {
+        if (menuNick != null) {
+            menuNick = null;
+            return true;
+        }
         if (!dialing || Calls.busy()) return false;
         dialing = false;
         return true;
@@ -638,6 +712,7 @@ public class CallApp extends App {
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
+        menuNick = null;
         if (dialing && !Calls.busy()) return true;
         scroll = Math.max(0, Math.min(maxScroll(), scroll - (float) amount * 20));
         return true;

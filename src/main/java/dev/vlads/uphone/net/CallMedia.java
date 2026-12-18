@@ -124,7 +124,7 @@ public final class CallMedia {
         HEARD.clear();
         PEER.clear();
         OWN.clear();
-        Selfie.release(Apps.VIDEO);
+        Selfie.release(Apps.PHONE);
     }
 
     /** Microphone thread. */
@@ -168,6 +168,7 @@ public final class CallMedia {
             peerPictureAt = 0;
         } else if (data[0] == VIDEO && data.length <= MAX_VIDEO_BYTES + 1) {
             peerCameraOff = false;
+            if (!Calls.video && Calls.room.isEmpty()) Minecraft.getInstance().execute(Calls::peerStartedVideo); // a voice call turns into a video one
             // Only the newest picture waits: faster than they can be shown, they replace each other, not pile up.
             if (waiting.getAndSet(data) == null) Frames.WORKER.execute(CallMedia::showPeer);
         }

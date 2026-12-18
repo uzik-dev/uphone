@@ -111,7 +111,7 @@ public final class Scenery {
         if (b.is(Biomes.CHERRY_GROVE)) target[PETAL] = 1;
         if (b.is(Biomes.MUSHROOM_FIELDS)) target[SPORE] = 1;
         if (world.isRainingAt(BlockPos.containing(p.getEyePosition()))) target[RAIN] = 1;
-        if (dim.equals("the_nether")) target[HEAT] = 1;
+        if (dim.equals("the_nether") && PhoneConfig.get().hazards) target[HEAT] = 1;
         if (dim.equals("the_end")) {
             AABB box = p.getBoundingBox().inflate(16);
             double best = 17;

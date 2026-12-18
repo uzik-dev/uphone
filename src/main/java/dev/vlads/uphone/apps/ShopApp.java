@@ -55,6 +55,9 @@ public class ShopApp extends App {
     }
 
     private final CashierPage cashier = new CashierPage();
+    private final AnnouncePage announce = new AnnouncePage();
+    /** The seller is on the page that sends a word to every phone. */
+    private boolean announcing;
     /** The seller is on the page of the cashier for ore, under the orders. */
     private boolean posting;
     private Tab tab = Tab.CASES;
@@ -94,6 +97,8 @@ public class ShopApp extends App {
         armed = "";
         posting = false;
         cashier.left();
+        announce.left();
+        announcing = false;
     }
 
     @Override
@@ -107,7 +112,7 @@ public class ShopApp extends App {
 
     @Override
     public boolean typing() {
-        return price.focused() || number.focused() || numberPrice.focused() || cashier.typing();
+        return price.focused() || number.focused() || numberPrice.focused() || cashier.typing() || announcing && announce.typing();
     }
 
     /** The page on screen is the cashier's one, of either side. */
@@ -178,12 +183,17 @@ public class ShopApp extends App {
     @Override
     public void render(GuiGraphicsExtractor g, double mx, double my) {
         int W = Phone.W;
-        Draw.text(g, "< " + (posting ? tr("uphone.admin.title") : Apps.SETTINGS.title()), 12, Phone.STATUS + 8, Ui.BLUE);
+        Draw.text(g, "< " + (posting || announcing ? tr("uphone.admin.title") : Apps.SETTINGS.title()), 12, Phone.STATUS + 8, Ui.BLUE);
+        if (Shop.seller() && !posting && !announcing) Draw.right(g, tr("uphone.announce.open"), W - 12, Phone.STATUS + 8, Ui.BLUE);
         Draw.centered(g, tr(posting ? "uphone.cashier.post" : Shop.seller() ? "uphone.admin.title" : "uphone.cashier.title"),
                 W / 2f, Phone.STATUS + 22, Ui.LABEL);
         if (!online() || !Shop.seller() && !Cashier.here()) {
             String why = tr(online() ? "uphone.cashier.away" : "uphone.settings.offline");
             Draw.centered(g, Draw.fit(why, W - 12), W / 2f, 200, 0xFFFF9500);
+            return;
+        }
+        if (announcing && Shop.seller()) {
+            Ui.column(g, cashierLeft(), columnWidth(), () -> announce.render(g));
             return;
         }
         if (cashierPage()) {
@@ -335,11 +345,22 @@ public class ShopApp extends App {
     @Override
     public boolean click(double mx, double my) {
         if (my < TAB_Y - 2) {
+            if (Shop.seller() && !posting && !announcing && mx >= Phone.W - 70 && my >= Phone.STATUS) {
+                unfocus();
+                announcing = true;
+                phone.click();
+                return true;
+            }
             if (mx >= 70) return false;
             if (!back()) phone.openApp(Apps.SETTINGS, null);
             return true;
         }
         if (!online()) return false;
+        if (announcing && Shop.seller()) {
+            if (!announce.click(mx - cashierLeft(), my)) return false;
+            phone.click();
+            return true;
+        }
         if (cashierPage()) {
             if (!cashier.click(mx - cashierLeft(), my)) return false;
             phone.click();
@@ -523,6 +544,11 @@ public class ShopApp extends App {
 
     @Override
     public boolean back() {
+        if (announcing) {
+            announcing = false;
+            announce.left();
+            return true;
+        }
         if (!posting) return false;
         posting = false;
         cashier.left();
@@ -532,6 +558,7 @@ public class ShopApp extends App {
     @Override
     public boolean key(KeyEvent event) {
         if (cashier.typing()) return cashier.key(event);
+        if (announcing && announce.typing()) return announce.key(event);
         if (!typing()) return false;
         if (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER) {
             if (price.focused()) {
@@ -550,6 +577,7 @@ public class ShopApp extends App {
     @Override
     public boolean chr(CharacterEvent event) {
         if (cashier.typing()) return cashier.chr(event);
+        if (announcing && announce.typing()) return announce.chr(event);
         if (!typing()) return false;
         // Digits only.
         String c = event.codepointAsString();

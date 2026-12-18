@@ -93,6 +93,8 @@ public final class Versions {
     /** How that player's phone compares with this one, or null when they have none (as far as the relay knows). */
     public static Kind of(String nick) {
         if (nick == null || nick.isEmpty()) return null;
+        // Only the author sees who has the mod in the player list; the others' phones still answer, so that it stays true.
+        if (!Shop.seller()) return null;
         var me = Minecraft.getInstance().getUser().getName();
         if (nick.equalsIgnoreCase(me)) return Kind.SAME;
         if (!Messenger.online(nick) || Messenger.hidFromMe(nick) || Messenger.blocked(nick)) return null;

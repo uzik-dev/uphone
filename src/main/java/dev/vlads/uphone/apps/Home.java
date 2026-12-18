@@ -20,7 +20,7 @@ public final class Home {
     /** As many apps as a folder has room for. */
     public static final int FOLDER_ROOM = 15;
     /** These are on every phone and cannot be removed. */
-    private static final Set<String> BASIC = Set.of("phone", "messages", "video", "contacts", "camera", "photos",
+    private static final Set<String> BASIC = Set.of("phone", "messages", "contacts", "camera", "photos",
             "settings", "clock", "store", "stash", "boutique");
 
     private static final Map<PhoneConfig.Slot, FolderApp> FOLDERS = new IdentityHashMap<>();
@@ -37,6 +37,7 @@ public final class Home {
     }
 
     public static boolean has(App app) {
+        app = Apps.hostOf(app);
         if (app == Apps.STASH || app == Apps.DARK) return PhoneConfig.get().darknet;
         if (app == Apps.BOUTIQUE) return dev.vlads.uphone.net.Shop.seller();
         return app == Apps.SEARCH || app instanceof FolderApp || app instanceof HomeWidget || app == Apps.SHOP || app == Apps.UPDATE || basic(app)
@@ -183,7 +184,7 @@ public final class Home {
         PhoneConfig cfg = PhoneConfig.get();
         if (cfg.dataAppsKept) return;
         cfg.dataAppsKept = true;
-        if (((RemindApp) Apps.REMIND).hasData()) cfg.installed.add(Apps.REMIND.id);
+        if (((RemindApp) Apps.REMIND).hasData()) cfg.installed.add(Apps.canonical(Apps.REMIND.id));
         if (((PetApp) Apps.PET).hasData()) cfg.installed.add(Apps.PET.id);
         changed();
         cfg.save();
@@ -260,8 +261,42 @@ public final class Home {
         PhoneConfig.get().save();
     }
 
+    /**
+     * Apps that were merged into others: what a phone kept for the old id (installed, a place on the screen, a widget,
+     * a place in a folder) stands for the app they are part of now. Two places of one app are cleared by {@link #build}.
+     */
+    private static void migrate(PhoneConfig cfg) {
+        boolean changed = false;
+        for (String id : List.copyOf(cfg.installed)) {
+            String now = Apps.canonical(id);
+            if (now.equals(id)) continue;
+            cfg.installed.remove(id);
+            cfg.installed.add(now);
+            changed = true;
+        }
+        for (PhoneConfig.Slot s : cfg.home) {
+            if (s.app != null && !Apps.canonical(s.app).equals(s.app)) {
+                s.app = Apps.canonical(s.app);
+                changed = true;
+            }
+            if (s.widget != null && !Apps.canonical(s.widget).equals(s.widget)) {
+                s.widget = Apps.canonical(s.widget);
+                changed = true;
+            }
+            if (s.apps == null) continue;
+            for (int i = 0; i < s.apps.size(); i++) {
+                String now = Apps.canonical(s.apps.get(i));
+                if (now.equals(s.apps.get(i))) continue;
+                s.apps.set(i, now);
+                changed = true;
+            }
+        }
+        if (changed) cfg.save();
+    }
+
     private static List<App> build() {
         PhoneConfig cfg = PhoneConfig.get();
+        migrate(cfg);
         List<PhoneConfig.Slot> home = cfg.home;
         if (home.isEmpty()) {
             for (String id : new String[]{"store", "camera", "photos", "clock", "settings"}) home.add(slot(id));

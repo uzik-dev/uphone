@@ -191,6 +191,55 @@ state = await second.wait((m) => m.t === "cashier");
 check(state.named && !state.on, "a new connection has to show the key again");
 check(await second.error({ t: "cashier_answer", nick: ben.nick, item: "c8", ok: true }) === "not_cashier", "until then it answers nothing");
 
+// ---- a price for each server ----
+const setPlace = (who, place, item, price) => who.ask({ t: "place_price", place, item, price }, "shop", "error", "shop_error");
+check((await sid.error({ t: "place_price", place: "spm", item: "c12", price: 5 })) === "not_seller", "a stranger sets no price for ore");
+check((await kas.error({ t: "place_price", place: "neft", item: "c12", price: 5 })) === "not_seller", "the cashier sets none for the other server");
+check((await kas.error({ t: "place_price", place: "spm", item: "n1234", price: 5 })) === "item", "nor for something that is no item of the shop");
+check((await kas.error({ t: "place_price", place: "spm", item: "c12", price: 0 })) === "price", "ore is never free by a price");
+const usual = (await shopOf(boss, 30)).shop.c12;
+let got = await setPlace(kas, "spm", "c12", 45);
+check(got.t === "shop" && got.cashier === undefined, "the cashier sets the price for ore");
+shop = await shopOf(ben, 30);
+check(shop.ore.prices.c12 === 45 && shop.shop.c12 === usual, "buyers see it for ore, the usual price stays for money");
+orders = await order("c12", "spm");
+check(orders.find((o) => o.item === "c12").ores === Math.ceil(45 / 30) && orders.find((o) => o.item === "c12").price === 45, "an order for ore is made at that price");
+await setPlace(boss, "spm", "c12", 90);
+check((await shopOf(ben, 30)).ore.prices.c12 === 90, "the seller may change it");
+orders = await order("c12");
+check(orders.find((o) => o.item === "c12").price === usual && !orders.find((o) => o.item === "c12").ores, "an order from the other server is made at the usual price");
+check((await shopOf(boss, 30)).cashier.prices.c12 === 90, "the seller sees what is set");
+await setPlace(kas, "spm", "c12", null);
+check((await shopOf(ben, 30)).ore.prices.c12 === undefined, "null takes it back to the usual price");
+await setPlace(boss, "neft", "c12", usual + 1);
+check((await shopOf(ben, 30)).shop.c12 === usual + 1, "the seller sets the price for the money server too");
+await setPlace(boss, "neft", "c12", usual);
+
+// ---- a word to every phone ----
+check((await sid.error({ t: "announce", text: "hi" })) === "not_seller", "only the seller may tell every phone");
+check((await boss.error({ t: "announce", text: "   " })) === "empty", "an empty word is not sent");
+ben.forget();
+kas.forget();
+await boss.send({ t: "announce", text: "Hello all" });
+check((await ben.wait((m) => m.t === "announce")).text === "Hello all", "a player online gets it");
+check((await kas.wait((m) => m.t === "announce")).from === "UZIK", "and the cashier too");
+check((await boss.wait((m) => m.t === "announce_ok")).n >= 3, "the seller is told how many were reached");
+check((await boss.error({ t: "announce", text: "again" })) === "too_fast", "one word at a time");
+
+// ---- hello again on the same connection ----
+kas.forget();
+await kas.send({ t: "hello", nick: kas.nick, token: "token-of-Kas-" + run + "-xxxxxxxx", v: 1 });
+await kas.wait((m) => m.t === "welcome");
+check(Array.isArray(await waiting(kas)), "a cashier who says hello again on the same connection stays one");
+await boss.send({ t: "cashier_revoke" });
+await sleep(300);
+check(await kas.error({ t: "place_price", place: "spm", item: "c12", price: 5 }) === "not_seller", "and loses the right when it is taken back");
+await issue(kas.nick);
+kas.forget();
+await kas.send({ t: "hello", nick: kas.nick, token: "token-of-Kas-" + run + "-xxxxxxxx", v: 1 });
+await kas.wait((m) => m.t === "welcome");
+check(await kas.error({ t: "place_price", place: "spm", item: "c12", price: 5 }) === "not_seller", "a new key must be shown again, hello does not bring the right back");
+
 // ---- taking the right back ----
 kas.forget();
 ben.forget();

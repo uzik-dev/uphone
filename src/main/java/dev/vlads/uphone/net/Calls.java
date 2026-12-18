@@ -71,6 +71,23 @@ public final class Calls {
         return state != State.IDLE;
     }
 
+    /** In a connected call between two: the player turns the camera on (a voice call becomes a video call). */
+    public static void enableVideo() {
+        if (state != State.ACTIVE || video || !room.isEmpty()) return;
+        video = true;
+        CallMedia.cameraOff = false;
+    }
+
+    /**
+     * The other side sent a picture in a voice call: the call turns into a video one here too, with the own camera off
+     * until the player turns it on (nothing of this player's game is sent by itself).
+     */
+    static void peerStartedVideo() {
+        if (state != State.ACTIVE || video || !room.isEmpty()) return;
+        video = true;
+        CallMedia.cameraOff = true;
+    }
+
     /** An incoming call that shows and sounds: not one that waits for a fight to end. */
     public static boolean ringing() {
         return state == State.INCOMING && !Quiet.fighting();

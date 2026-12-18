@@ -78,6 +78,6 @@ public final class CallOverlay {
 
     private static void open(Phone phone) {
         phone.unlock();
-        phone.openApp(Calls.video ? Apps.VIDEO : Apps.PHONE, null);
+        phone.openApp(Apps.PHONE, null);
     }
 }

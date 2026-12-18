@@ -291,6 +291,7 @@ public final class Phone {
     }
 
     public void openApp(App next, float[] from) {
+        next = Apps.host(next); // a part of a combined app opens the combined one, at that part
         if (!dev.vlads.uphone.apps.Home.has(next)) { // a notification of an app that is not installed: its store page
             ((dev.vlads.uphone.apps.StoreApp) Apps.STORE).show(next);
             next = Apps.STORE;
@@ -309,9 +310,63 @@ public final class Phone {
         sw.go(0);
         appFrom = from != null ? from : new float[]{COL / 2f - ICON / 2f, H / 2f - ICON / 2f, ICON, ICON};
         sizeApps(next, wide());
-        app.open(this);
+        App opening = next;
+        guard(opening, "open", () -> opening.open(this));
         appAnim.go(1);
         click();
+    }
+
+    // ---- an app that fails ----
+
+    /** The app that threw and what it was doing, until the next tick takes it off the screen. */
+    private App crash;
+
+    /** Runs what an app does; an error in it takes that app off the screen, not the game down. */
+    private void guard(App a, String what, Runnable run) {
+        try {
+            run.run();
+        } catch (RuntimeException | LinkageError | StackOverflowError e) {
+            failed(a, what, e);
+        }
+    }
+
+    private <T> T guard(App a, String what, java.util.function.Supplier<T> run, T otherwise) {
+        try {
+            return run.get();
+        } catch (RuntimeException | LinkageError | StackOverflowError e) {
+            failed(a, what, e);
+            return otherwise;
+        }
+    }
+
+    private void failed(App a, String what, Throwable e) {
+        if (crash != null) return; // one report is enough while it is still on screen
+        crash = a;
+        dev.vlads.uphone.apps.Report.failure(a == null ? "?" : a.id, what, e);
+        dev.vlads.uphone.UPhone.LOG.error("App {} failed in {}", a == null ? "?" : a.id, what, e);
+    }
+
+    /** The app that failed is closed and told to forget what it had; the phone itself goes on. */
+    private void leaveCrashed() {
+        App a = crash;
+        crash = null;
+        if (a == null) return;
+        try {
+            a.hidden();
+        } catch (RuntimeException | LinkageError | StackOverflowError e) {
+            dev.vlads.uphone.UPhone.LOG.error("App {} failed to close", a.id, e);
+        }
+        if (app == a) {
+            app = null;
+            appAnim.set(0);
+            sw.go(0);
+        }
+        recents.remove(a);
+        try {
+            Banner.notify(Apps.SETTINGS, a.title(), net.minecraft.client.resources.language.I18n.get("uphone.crash.app"));
+        } catch (RuntimeException | LinkageError | StackOverflowError e) {
+            dev.vlads.uphone.UPhone.LOG.error("App {} failed to report", a.id, e);
+        }
     }
 
     public void goHome() {
@@ -473,7 +528,8 @@ public final class Phone {
 
     /** The app is on screen. */
     public boolean shows(App a) {
-        return a == app();
+        App now = app();
+        return a == now || now instanceof dev.vlads.uphone.apps.TabsApp t && t.current() == a;
     }
 
     /** Sets {@link #W} for an app (a folder keeps to one column) on the Duo's cover or its open screen. */
@@ -545,7 +601,11 @@ public final class Phone {
         if (Calls.ringing() && mc.level != null && mc.level.getGameTime() % 24 == 0) Fx.buzz();
         if (app != null && appAnim.target() == 0 && appAnim.done()) app = null;
         sizeApps(app, wide());
-        if (app != null && isOut()) app.tick();
+        if (crash != null) leaveCrashed();
+        if (app != null && isOut()) {
+            App ticking = app;
+            guard(ticking, "tick", ticking::tick);
+        }
         // A long press on a button of the lock screen.
         if (dragging && lockHold > 0 && locked() && System.currentTimeMillis() - dragStartMs >= HOLD_MS
                 && Math.hypot(dragX - dragStartX, dragY - dragStartY) < 8) {
@@ -932,7 +992,12 @@ public final class Phone {
             float[] corner = turnedCorner();
             pose.translate(corner[0], corner[1]);
             Draw.clipOut(g, 0, 0, H, COL);
-            app().renderLandscape(g, mx, my, H, COL);
+            try {
+                if (crash == null) app().renderLandscape(g, mx, my, H, COL);
+            } catch (RuntimeException | LinkageError | StackOverflowError e) {
+                Draw.night = false;
+                failed(app(), "render", e);
+            }
             g.disableScissor();
             float[] turnedBody = {model.bodyW() / 2f - model.bodyH() / 2f - corner[0], model.bodyH() / 2f - model.bodyW() / 2f - corner[1],
                     model.bodyH(), model.bodyW(), model.frameR - 2.2f};
@@ -1273,9 +1338,11 @@ public final class Phone {
 
     private void barRoom(GuiGraphicsExtractor g, float x, float w, float h) {
         if (app == null || app.overlay() || app.dark() || app.edgeToEdge() || appAnim.value() < 1 || sw.value() > 0.01f) return;
+        // The theme turns the colour once here; drawing it in night mode again would flip a strip this thin back to white.
         Draw.night = nightly(app);
-        Draw.rect(g, x, H - h, w, h, Draw.paper(app.background()));
+        int paper = Draw.paper(guard(app, "background", () -> app.background(), 0xFFFFFFFF));
         Draw.night = false;
+        Draw.rect(g, x, H - h, w, h, paper);
     }
 
     /** Android's three buttons: back, home, recent apps. */
@@ -1756,7 +1823,7 @@ public final class Phone {
         if (a < 0.35f) {
             float side = Math.min(w, h);
             int fading = Draw.withAlpha(0xFFFFFF, 1 - a / 0.35f);
-            if (!app.drawIcon(g, x + (w - side) / 2, y + (h - side) / 2, side, fading)) {
+            if (!guard(app, "icon", () -> app.drawIcon(g, x + (w - side) / 2, y + (h - side) / 2, side, fading), false)) {
                 Draw.image(g, app.icon(), x + (w - side) / 2, y + (h - side) / 2, side, side, app.iconSize(), app.iconSize(), fading);
             }
             Draw.night = false;
@@ -1770,11 +1837,16 @@ public final class Phone {
         float k = Draw.k;
         Draw.k = k * s;
         Draw.clip(g, 0, 0, W, H);
-        app.render(g, a >= 1 ? mx - left : -1, a >= 1 ? my : -1);
-        Draw.night = false;
-        g.disableScissor();
-        Draw.k = k;
-        pose.popMatrix();
+        try {
+            if (crash == null) app.render(g, a >= 1 ? mx - left : -1, a >= 1 ? my : -1);
+        } catch (RuntimeException | LinkageError | StackOverflowError e) {
+            failed(app, "render", e);
+        } finally {
+            Draw.night = false;
+            g.disableScissor();
+            Draw.k = k;
+            pose.popMatrix();
+        }
     }
 
     private static void badge(GuiGraphicsExtractor g, App ap, float[] r) {
@@ -1812,6 +1884,15 @@ public final class Phone {
     }
 
     // ---- input, in display units (from PhoneInputScreen) ----
+
+    /** The right button on the display: the open app may take it (a small menu on a list). True when it did. */
+    boolean mouseSecondary(double mx, double my) {
+        sizeApps(app, wide());
+        if (Battery.dead() || Fx.underWater() || Boot.covers() || shut() || locked() || switching() || shade.open() || sideways()
+                || !appAnim.done()) return false;
+        App open = app();
+        return open != null && !open.overlay() && guard(open, "click", () -> open.secondary(mx - appX(), my), false);
+    }
 
     void mouseDown(double mx, double my) {
         sizeApps(app, wide());
@@ -1862,7 +1943,8 @@ public final class Phone {
         pressedIcon = null;
         if (sideways()) { // the whole display is the app's
             dragFromBottom = false;
-            app().click(mx, my);
+            App sideApp = app();
+            guard(sideApp, "click", () -> sideApp.click(mx, my));
             return;
         }
         if (dev.vlads.uphone.apps.CallOverlay.click(this, mx - chromeX(), my)) {
@@ -1899,7 +1981,7 @@ public final class Phone {
         if (locked() || dragFromBottom || !appAnim.done()) return; // decided on release
         App open = app();
         if (open != null) {
-            open.click(mx - appX(), my);
+            guard(open, "click", () -> open.click(mx - appX(), my));
             return;
         }
         homePress = true;
@@ -1992,7 +2074,7 @@ public final class Phone {
                 return;
             }
             App open = app();
-            if (open != null && !switching() && !locked() && !dragFromBottom) open.drag(mx - appX(), my);
+            if (open != null && !switching() && !locked() && !dragFromBottom) guard(open, "drag", () -> open.drag(mx - appX(), my));
             if (switching() && !dragFromBottom && Math.abs(mx - dragStartX) > Math.abs(my - dragStartY) && Math.abs(mx - dragStartX) > 6) {
                 dragCard = -1;
                 swScroll = swTarget = Math.max(-0.3f, Math.min(recents.size() - 0.7f, swStart + (float) (mx - dragStartX) / cardSpacing()));
@@ -2039,7 +2121,7 @@ public final class Phone {
             openApp(Apps.SEARCH, null);
             return;
         }
-        if (open != null && !locked() && !dragFromBottom) open.release(dragX - appX(), dragY);
+        if (open != null && !locked() && !dragFromBottom) guard(open, "release", () -> open.release(dragX - appX(), dragY));
         long now = System.currentTimeMillis(), held = now - dragStartMs;
         // An up-swipe from the bottom edge: a quick one goes home (or opens the search on the home screen), one that
         // rests a moment before it lets go, or is slow, opens the switcher.
@@ -2113,7 +2195,7 @@ public final class Phone {
             return;
         }
         App open = app();
-        if (open != null) open.scroll(mx - appX(), my, amount);
+        if (open != null) guard(open, "scroll", () -> open.scroll(mx - appX(), my, amount), false);
         else if (wide() || page >= 0 || firstPage() >= 0 || !Widgets.scroll(amount, model.screenW())) {
             turnPage(-(int) Math.signum(amount));
         }
@@ -2129,13 +2211,13 @@ public final class Phone {
             return true;
         }
         App open = app();
-        return open != null && open.key(event);
+        return open != null && guard(open, "key", () -> open.key(event), false);
     }
 
     boolean chr(CharacterEvent event) {
         sizeApps(app, wide());
         App open = app();
-        return !locked() && open != null && open.chr(event);
+        return !locked() && open != null && guard(open, "key", () -> open.chr(event), false);
     }
 
     /** True while an app wants every key (typing). */

@@ -1023,8 +1023,8 @@ public class MessagesApp extends App {
         // send, or a voice message when there is nothing typed
         boolean online = Relay.status() == Relay.Status.ONLINE;
         boolean typed = !input.value().isBlank();
-        // In flight mode typed words are put by, so the button works then too.
-        boolean sends = online || typed && dev.vlads.uphone.net.Link.down();
+        // Without a signal or while the relay cannot be reached typed words are put by, so the button works then too.
+        boolean sends = online || typed && putBy();
         Draw.circle(g, Phone.W - 18, fy + 11, 11, sends ? Ui.BLUE : 0xFFD1D1D6);
         if (typed) Draw.centered(g, editing != null ? "✔" : "↑", Phone.W - 17.5f, fy + 7, 0xFFFFFFFF);
         else {
@@ -1481,7 +1481,7 @@ public class MessagesApp extends App {
         int i = (int) ((my - PICK_Y + pickScroll) / RESULT);
         if (i < 0 || i >= list.size()) return;
         String text = Waypoint.message(list.get(i));
-        if (dev.vlads.uphone.net.Link.down()) ChatSync.later(chat.id, "", text, 0);
+        if (putBy()) ChatSync.later(chat.id, "", text, 0);
         else if (!dev.vlads.uphone.net.Dark.write(chat, text)) return;
         page = Page.CHAT;
         chatScroll = 0;
@@ -1967,6 +1967,12 @@ public class MessagesApp extends App {
         sheet = s;
     }
 
+    /** The words cannot go now but will: no signal, or the relay is being reached for. They wait and go out by themselves. */
+    private static boolean putBy() {
+        Relay.Status status = Relay.status();
+        return dev.vlads.uphone.net.Link.down() || status == Relay.Status.OFF || status == Relay.Status.CONNECTING;
+    }
+
     private void sendInput() {
         String text = input.value().strip();
         if (text.isEmpty() || chat == null || !ChatSync.mayWrite(chat) || Messenger.blocked(chat)) return;
@@ -1979,7 +1985,7 @@ public class MessagesApp extends App {
             return;
         }
         String out = outgoing(text);
-        if (dev.vlads.uphone.net.Link.down()) {
+        if (putBy()) {
             // Put by, it would go out later under one's own name.
             if (!dev.vlads.uphone.net.Dark.mask().isEmpty() && chat.direct()) return;
             ChatSync.later(chat.id, "", out, 0);
