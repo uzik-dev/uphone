@@ -30,7 +30,12 @@ public class ChessApp extends DuelApp<ChessBoard> {
     private ChessBoard seen;
     private int seenFrom = -1, seenTo = -1, seenPiece;
     private long slideAt;
-    private static final long SLIDE_MS = 220;
+    private static final long SLIDE_MS = 220, BACK_MS = 170;
+    /** The own piece the press took (its cell), whether it is being carried, where the mouse is, and the way back of one let go. */
+    private int grabbed = -1, backAt = -1;
+    private boolean carrying, skipSlide, lastFlip;
+    private double pressX, pressY, carryX, carryY, backX, backY;
+    private long backSince;
 
     public ChessApp() {
         super("chess", "chess-");
@@ -45,6 +50,46 @@ public class ChessApp extends DuelApp<ChessBoard> {
     void forget() {
         from = promoting = -1;
         picked = null;
+        grabbed = -1;
+        carrying = false;
+    }
+
+    /** The cell under (mx, my) as the board counts it (turned round for the black side), or -1. */
+    private int cellUnder(double mx, double my) {
+        float c = cell(), x = left();
+        if (!Draw.inside(mx, my, x, TOP, 8 * c, 8 * c)) return -1;
+        int at = Math.min(7, (int) ((my - TOP) / c)) * 8 + Math.min(7, (int) ((mx - x) / c));
+        return lastFlip ? 63 - at : at;
+    }
+
+    @Override
+    void carryTo(double mx, double my) {
+        carryX = mx;
+        carryY = my;
+        if (grabbed >= 0 && !carrying && picked != null && Math.hypot(mx - pressX, my - pressY) >= 5) {
+            carrying = true;
+            from = grabbed; // taken, even if the press had just put it down
+        }
+    }
+
+    @Override
+    void drop(double mx, double my) {
+        if (!carrying) {
+            grabbed = -1;
+            return;
+        }
+        carrying = false;
+        int at = cellUnder(mx, my), was = grabbed;
+        grabbed = -1;
+        if (picked != null && from >= 0 && at >= 0 && at != from && picked.targets(from).contains(at)) {
+            skipSlide = true; // it is already where it goes: no slide from the cell it left
+            click(mx, my); // the move, as a press on that cell makes it
+            return;
+        }
+        backAt = was;
+        backX = mx;
+        backY = my;
+        backSince = System.currentTimeMillis();
     }
 
     @Override
@@ -87,6 +132,10 @@ public class ChessApp extends DuelApp<ChessBoard> {
         int at = Math.min(7, (int) ((my - TOP) / c)) * 8 + Math.min(7, (int) ((mx - x) / c));
         if (flip) at = 63 - at;
         if (board.own(at)) {
+            grabbed = at;
+            pressX = carryX = mx;
+            pressY = carryY = my;
+            carrying = false;
             from = from == at ? -1 : at;
             picked = board;
             phone.click();
@@ -106,6 +155,7 @@ public class ChessApp extends DuelApp<ChessBoard> {
     @Override
     void drawBoard(GuiGraphicsExtractor g, ChessBoard board, boolean flip, double mx, double my, boolean canMove) {
         float c = cell(), x0 = left();
+        lastFlip = flip;
         boolean choosing = canMove && picked == board && from >= 0 && board.own(from);
         List<Integer> targets = choosing ? board.targets(from) : List.of();
         int check = board.checked();
@@ -113,7 +163,8 @@ public class ChessApp extends DuelApp<ChessBoard> {
         int lastFrom = board.lastFrom(), lastTo = board.lastTo();
         long now = System.currentTimeMillis();
         if (board != seen || lastFrom != seenFrom || lastTo != seenTo || lastTo >= 0 && board.piece(lastTo) != seenPiece) {
-            slideAt = seen != null && lastFrom >= 0 && lastTo >= 0 ? now : 0;
+            slideAt = seen != null && lastFrom >= 0 && lastTo >= 0 && !skipSlide ? now : 0;
+            skipSlide = false;
             seen = board;
             seenFrom = lastFrom;
             seenTo = lastTo;
@@ -135,12 +186,31 @@ public class ChessApp extends DuelApp<ChessBoard> {
                 Draw.rect(g, x, y, c, c, 0x44FFFFFF);
             }
             if (sliding && at == lastTo) continue; // drawn below, on its way
-            if (board.piece(at) != 0) {
+            boolean held = carrying && at == from || backAt == at && now - backSince < BACK_MS;
+            if (held) {
+                Draw.circle(g, x + c / 2, y + c / 2, c * 0.38f, 0x22000000); // the empty place of the piece in the hand
+            } else if (board.piece(at) != 0) {
                 boolean lifted = choosing && at == from;
                 if (lifted) Draw.circle(g, x + c / 2, y + c * 0.86f, c * 0.3f, 0x44000000); // a shadow under the raised piece
                 piece(g, board.piece(at), x, lifted ? y - c * 0.09f : y, c);
             } else if (target) {
                 Draw.circle(g, x + c / 2, y + c / 2, c * 0.16f, 0xAA2D6B3F);
+            }
+        }
+        if (carrying && from >= 0 && board.piece(from) != 0) {
+            float px = (float) carryX - c / 2, py = (float) carryY - c / 2 - c * 0.3f;
+            Draw.circle(g, px + c / 2, py + c * 1.1f, c * 0.3f, 0x44000000);
+            piece(g, board.piece(from), px, py, c);
+        } else if (backAt >= 0) {
+            float t = (now - backSince) / (float) BACK_MS;
+            if (t >= 1 || board.piece(backAt) == 0) {
+                backAt = -1;
+            } else {
+                int shown = flip ? 63 - backAt : backAt;
+                float e = 1 - (1 - t) * (1 - t) * (1 - t);
+                float sx = (float) backX - c / 2, sy = (float) backY - c / 2 - c * 0.3f;
+                float hx = x0 + shown % 8 * c, hy = TOP + shown / 8 * c;
+                piece(g, board.piece(backAt), sx + (hx - sx) * e, sy + (hy - sy) * e, c);
             }
         }
         if (sliding) {
@@ -158,6 +228,31 @@ public class ChessApp extends DuelApp<ChessBoard> {
             float[] b = choice(i);
             Draw.roundRect(g, b[0] + 1, b[1], b[2] - 2, b[3], 6, Draw.inside(mx, my, b[0], b[1], b[2], b[3]) ? 0xFFFFFFFF : LIGHT);
             piece(g, sign * CHOICES[i], b[0], b[1], b[2]);
+        }
+    }
+
+    @Override
+    GameLook.Kind look() {
+        return GameLook.Kind.WOOD;
+    }
+
+    @Override
+    public int background() {
+        return 0xFF2B2018;
+    }
+
+    @Override
+    void menuArt(GuiGraphicsExtractor g, float cx, float top) {
+        // A strip of the board with a few pieces on it, as on the box of the game.
+        float c = 21;
+        int[][] row = {{-ChessBoard.ROOK, 0, ChessBoard.QUEEN, 0, 0, -ChessBoard.KNIGHT}, {0, ChessBoard.PAWN, 0, -ChessBoard.KING, ChessBoard.BISHOP, 0}, {ChessBoard.KING, 0, 0, 0, -ChessBoard.PAWN, ChessBoard.ROOK}};
+        float x0 = cx - 3 * c;
+        Draw.roundRect(g, x0 - 3, top - 3, 6 * c + 6, 3 * c + 6, 4, 0xFF5A3A22);
+        for (int r = 0; r < 3; r++) {
+            for (int k = 0; k < 6; k++) {
+                Draw.rect(g, x0 + k * c, top + r * c, c, c, (r + k) % 2 == 0 ? LIGHT : DARK);
+                if (row[r][k] != 0) piece(g, row[r][k], x0 + k * c, top + r * c, c);
+            }
         }
     }
 

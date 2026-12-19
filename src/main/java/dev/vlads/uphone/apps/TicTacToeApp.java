@@ -58,6 +58,32 @@ public class TicTacToeApp extends DuelApp<TicTacToeBoard> {
         }
     }
 
+    @Override
+    GameLook.Kind look() {
+        return GameLook.Kind.NEON;
+    }
+
+    @Override
+    public int background() {
+        return 0xFF14122B;
+    }
+
+    @Override
+    void menuArt(GuiGraphicsExtractor g, float cx, float top) {
+        float c = 25;
+        int[] marks = {1, 0, 2, 0, 1, 2, 2, 0, 1};
+        float x0 = cx - 1.5f * c;
+        for (int at = 0; at < 9; at++) {
+            float x = x0 + at % 3 * c, y = top + at / 3 * c;
+            Draw.roundRect(g, x + 1.5f, y + 1.5f, c - 3, c - 3, 6, at % 4 == 0 ? WON : TILE);
+            if (marks[at] == 1) cross(g, x + c / 2, y + c / 2, c);
+            else if (marks[at] == 2) {
+                Draw.circle(g, x + c / 2, y + c / 2, c * 0.31f, NOUGHT);
+                Draw.circle(g, x + c / 2, y + c / 2, c * 0.21f, at % 4 == 0 ? WON : TILE);
+            }
+        }
+    }
+
     private static void cross(GuiGraphicsExtractor g, float cx, float cy, float c) {
         float length = c * 0.72f, thick = c * 0.11f;
         Matrix3x2fStack pose = g.pose();

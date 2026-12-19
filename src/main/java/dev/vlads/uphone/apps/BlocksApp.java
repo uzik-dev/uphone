@@ -168,6 +168,8 @@ public class BlocksApp extends App {
             if (at != null) preview(g, b, piece, at, COLORS[b.tray[held][2] - 1]);
         }
 
+        // A tray under the three pieces.
+        if (!broad) Draw.roundRect(g, 8, slotY(0) - 40, w - 16, 80, 12, Draw.withAlpha(0x0F1430, 0.45f));
         for (int i = 0; i < 3; i++) {
             int[][] p = b.piece(i);
             if (p == null || i == held) continue;
@@ -221,6 +223,7 @@ public class BlocksApp extends App {
         Draw.roundRect(g, x + 0.5f, y + 0.5f, s, s, size * 0.14f, Draw.withAlpha(Draw.mix(color, 0xFF000000, 0.3f), alpha));
         Draw.rect(g, x + 0.5f + e / 2, y + 0.5f, s - e, e, Draw.withAlpha(Draw.mix(color, 0xFFFFFFFF, 0.5f), alpha));
         Draw.rect(g, x + 0.5f + e, y + 0.5f + e, s - 2 * e, s - 2 * e, Draw.withAlpha(color, alpha));
+        Draw.rect(g, x + 0.5f + e * 1.6f, y + 0.5f + e * 1.6f, Math.max(1, s * 0.2f), Math.max(1, s * 0.2f), Draw.withAlpha(0xFFFFFF, 0.4f * alpha));
     }
 
     private void preview(GuiGraphicsExtractor g, BlockBoard b, int[][] piece, int[] at, int color) {

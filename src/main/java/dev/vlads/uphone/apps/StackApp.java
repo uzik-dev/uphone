@@ -247,8 +247,14 @@ public class StackApp extends GameApp {
             int slot = (int) (shaking / 40);
             pose.translate((EndScreen.unit(slot, 5) - 0.5f) * 2 * amp, (EndScreen.unit(slot, 6) - 0.5f) * 2 * amp);
         }
-        Draw.rect(g, bx - 2, by - 2, COLS * size + 4, ROWS * size + 4, 0xFF343A4E);
-        Draw.rect(g, bx, by, COLS * size, ROWS * size, 0xFF181B26);
+        Draw.roundRect(g, bx - 3, by - 3, COLS * size + 6, ROWS * size + 6, 4, 0xFF3A4260);
+        Draw.rect(g, bx, by, COLS * size, ROWS * size, 0xFF141722);
+        // Darker towards the bottom, and a faint grid so the cells can be counted by eye.
+        for (int r = 0; r < ROWS; r++) {
+            Draw.rect(g, bx, by + r * size, COLS * size, size, Draw.withAlpha(0x000000, 0.22f * r / ROWS));
+        }
+        for (int c = 1; c < COLS; c++) Draw.rect(g, bx + c * size - 0.25f, by, 0.5f, ROWS * size, 0x26FFFFFF);
+        for (int r = 1; r < ROWS; r++) Draw.rect(g, bx, by + r * size - 0.25f, COLS * size, 0.5f, 0x26FFFFFF);
         for (int i = 0; i < well.length; i++) {
             if (well[i] != 0) square(g, bx + i % COLS * size, by + i / COLS * size, COLORS[well[i] - 1]);
         }
@@ -258,8 +264,13 @@ public class StackApp extends GameApp {
             while (fits(piece, px, ghost + 1)) ghost++;
             if (ghost > py) {
                 for (int i = 0; i < 8; i += 2) {
-                    Draw.roundRect(g, bx + (px + piece[i]) * size + 0.5f, by + (ghost + piece[i + 1]) * size + 0.5f, size - 1, size - 1, 2.5f,
-                            Draw.withAlpha(COLORS[kind], 0.18f));
+                    float gx = bx + (px + piece[i]) * size + 0.5f, gy = by + (ghost + piece[i + 1]) * size + 0.5f;
+                    int edge = Draw.withAlpha(COLORS[kind], 0.7f);
+                    Draw.roundRect(g, gx, gy, size - 1, size - 1, 2.5f, Draw.withAlpha(COLORS[kind], 0.14f));
+                    Draw.rect(g, gx, gy, size - 1, 1, edge);
+                    Draw.rect(g, gx, gy + size - 2, size - 1, 1, edge);
+                    Draw.rect(g, gx, gy, 1, size - 1, edge);
+                    Draw.rect(g, gx + size - 2, gy, 1, size - 1, edge);
                 }
             }
             for (int i = 0; i < 8; i += 2) square(g, bx + (drawX + piece[i]) * size, by + (drawY + piece[i + 1]) * size, COLORS[kind]);
@@ -281,9 +292,10 @@ public class StackApp extends GameApp {
         }
         pose.popMatrix();
         // The one that comes next, small, in the corner (bigger, beside the well, on the open Duo).
-        float step = Ui.broad() ? 12 : 5, nx = Ui.broad() ? bx + COLS * size + 24 : 5, ny = Ui.broad() ? 110 : by + 4;
+        float step = Ui.broad() ? 12 : 6, nx = Ui.broad() ? bx + COLS * size + 24 : 5, ny = Ui.broad() ? 110 : by + 4;
+        Draw.roundRect(g, nx - 4, ny - 4, 4 * step + 6, 3 * step + 6, 5, 0xFF1E2333);
         for (int i = 0; i < 8; i += 2) {
-            Draw.rect(g, nx + SHAPES[next][i] * step, ny + SHAPES[next][i + 1] * step, step - 0.5f, step - 0.5f, COLORS[next]);
+            minisquare(g, nx + SHAPES[next][i] * step, ny + SHAPES[next][i + 1] * step, step, COLORS[next]);
         }
         for (int i = 0; i < 4; i++) {
             float[] b = button(i);
@@ -308,8 +320,16 @@ public class StackApp extends GameApp {
     }
 
     private static void square(GuiGraphicsExtractor g, float x, float y, int color) {
-        float size = cell();
-        Draw.roundRect(g, x + 0.5f, y + 0.5f, size - 1, size - 1, 2.5f, color);
-        Draw.rect(g, x + 2.5f, y + 2.5f, size - 5, 2, Draw.mix(color, 0xFFFFFFFF, 0.4f));
+        minisquare(g, x, y, cell(), color);
+    }
+
+    /** A block with a bevel: light on the top and left, dark on the bottom and right, a spark in the corner. */
+    private static void minisquare(GuiGraphicsExtractor g, float x, float y, float size, int color) {
+        float e = Math.max(1f, size * 0.14f);
+        Draw.roundRect(g, x + 0.25f, y + 0.25f, size - 0.5f, size - 0.5f, 2.5f, Draw.mix(color, 0xFF000000, 0.45f));
+        Draw.rect(g, x + e, y + e, size - 2 * e, size - 2 * e, color);
+        Draw.rect(g, x + 0.75f, y + 0.75f, size - 1.5f, e, Draw.mix(color, 0xFFFFFFFF, 0.55f));
+        Draw.rect(g, x + 0.75f, y + 0.75f, e, size - 1.5f, Draw.mix(color, 0xFFFFFFFF, 0.3f));
+        Draw.rect(g, x + e + size * 0.12f, y + e + size * 0.12f, size * 0.2f, size * 0.2f, Draw.withAlpha(0xFFFFFF, 0.55f));
     }
 }

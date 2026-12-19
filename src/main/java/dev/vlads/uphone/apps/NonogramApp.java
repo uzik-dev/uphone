@@ -115,10 +115,11 @@ public final class NonogramApp extends GameApp {
             Draw.centered(g, tr("uphone.sudoku.pick"), width / 2f, 90, 0xFFB0B6C2);
             for (int i = 0; i < 3; i++) {
                 float y = 120 + i * 48;
-                Draw.roundRect(g, 20, y, width - 40, 36, 14, 0xFF2A303C);
-                Draw.centered(g, tr(LEVELS[i]) + " " + SIZES[i][0] + "×" + SIZES[i][1], width / 2f, y + 9, 0xFFFFFFFF);
+                float[] row = {20, y, width - 40, 36};
+                GameLook.button(g, row, "", GameLook.Kind.INK, i == 0, Draw.inside(mx, my, row[0], row[1], row[2], row[3]));
                 int best = PhoneConfig.get().best.getOrDefault("nonogram" + i, 0);
-                if (best > 0) Draw.centered(g, time(best), width / 2f, y + 22, 0xFFFFD23F);
+                Draw.centered(g, tr(LEVELS[i]) + " " + SIZES[i][0] + "×" + SIZES[i][1], width / 2f, best > 0 ? y + 9 : y + 14, 0xFF22252E);
+                if (best > 0) Draw.centered(g, time(best), width / 2f, y + 22, 0xFF8A5A00);
             }
             return;
         }

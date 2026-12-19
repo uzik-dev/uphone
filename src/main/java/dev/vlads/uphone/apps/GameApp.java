@@ -94,6 +94,11 @@ abstract class GameApp extends App {
         else turn(0, (int) Math.signum(dy));
     }
 
+    /** The press became something else (a drag of a card, say): no tap will follow it. */
+    void cancelSwipe() {
+        swiping = false;
+    }
+
     /** The mouse-up will not come, or belongs to the click that opened the game. */
     @Override
     public void unfocus() {

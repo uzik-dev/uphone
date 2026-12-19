@@ -38,14 +38,14 @@ abstract class DuelApp<B extends DuelBoard> extends GameApp {
     private static final int BG = 0xFF14202B, HOVER = 0xFF233546, SOFT = 0xFF9FB6D1, GOLD = 0xFFFFD23F;
     private static final int GREEN = 0xFF7DE08A, ORANGE = 0xFFFFB04A;
 
-    private enum State {MENU, SOLO, PAIR, LOBBY, INVITING, PLAY, OVER}
+    private enum State {MENU, SOLO, LOBBY, INVITING, PLAY, OVER}
 
     private final String prefix;
     private final Random random = new Random();
     private State state = State.MENU;
 
     // The games on this phone alone: against it, and both sides by hand. Null until first played.
-    private B solo, pair;
+    private B solo;
     private int wait;
     private boolean record;
 
@@ -130,7 +130,7 @@ abstract class DuelApp<B extends DuelBoard> extends GameApp {
         int outcome = board.outcome();
         if (outcome < 0) return;
         if (state == State.SOLO && outcome == 0) record = record(best() + 1, false); // the record counts the wins
-        fanfare(outcome == 0 || state == State.PAIR && outcome == 1);
+        fanfare(outcome == 0);
     }
 
     @Override
@@ -531,6 +531,24 @@ abstract class DuelApp<B extends DuelBoard> extends GameApp {
 
     // ---- touch ----
 
+    /** The mouse moves with a piece (or a card) taken on the press. */
+    void carryTo(double mx, double my) {
+    }
+
+    /** The mouse is let go: a piece carried is put down there. */
+    void drop(double mx, double my) {
+    }
+
+    @Override
+    public void drag(double mx, double my) {
+        if (caller == null && (state == State.SOLO || state == State.PLAY)) carryTo(mx, my);
+    }
+
+    @Override
+    public void release(double mx, double my) {
+        if (caller == null) drop(mx, my);
+    }
+
     @Override
     public boolean click(double mx, double my) {
         if (caller != null) {
@@ -543,7 +561,6 @@ abstract class DuelApp<B extends DuelBoard> extends GameApp {
         switch (state) {
             case MENU -> clickMenu(mx, my);
             case SOLO -> clickLocal(solo, mx, my);
-            case PAIR -> clickLocal(pair, mx, my);
             case LOBBY -> clickLobby(mx, my);
             case INVITING -> {
                 if (on(mx, my, middle(250))) {
@@ -562,17 +579,14 @@ abstract class DuelApp<B extends DuelBoard> extends GameApp {
     private void clickMenu(double mx, double my) {
         forget();
         sureAt = 0;
-        if (on(mx, my, middle(140))) {
+        if (on(mx, my, middle(150))) {
             if (solo == null || solo.outcome() >= 0) {
                 solo = newBoard();
                 record = false;
             }
             wait = 0;
             state = State.SOLO;
-        } else if (on(mx, my, middle(182))) {
-            if (pair == null || pair.outcome() >= 0) pair = newBoard();
-            state = State.PAIR;
-        } else if (on(mx, my, middle(224))) {
+        } else if (on(mx, my, middle(192))) {
             state = State.LOBBY;
             notice = "";
             scroll = 0;
@@ -594,13 +608,9 @@ abstract class DuelApp<B extends DuelBoard> extends GameApp {
             if (board.outcome() < 0 && now - sureAt >= SURE_MS) { // asked twice while a game is on
                 sureAt = now;
             } else {
-                if (state == State.SOLO) {
-                    solo = newBoard();
-                    record = false;
-                    wait = 0;
-                } else {
-                    pair = newBoard();
-                }
+                solo = newBoard();
+                record = false;
+                wait = 0;
                 sureAt = 0;
                 forget();
             }
@@ -663,7 +673,7 @@ abstract class DuelApp<B extends DuelBoard> extends GameApp {
     public boolean back() {
         if (caller != null) return false;
         if (cancel()) return true;
-        if (state == State.SOLO || state == State.PAIR || state == State.LOBBY) {
+        if (state == State.SOLO || state == State.LOBBY) {
             state = State.MENU;
             forget();
             return true;
@@ -697,7 +707,6 @@ abstract class DuelApp<B extends DuelBoard> extends GameApp {
         switch (state) {
             case MENU -> renderMenu(g, x, y);
             case SOLO -> renderLocal(g, solo, x, y);
-            case PAIR -> renderLocal(g, pair, x, y);
             case LOBBY -> renderLobby(g, x, y);
             case INVITING -> renderInviting(g, x, y);
             case PLAY -> renderPlay(g, x, y);
@@ -706,12 +715,15 @@ abstract class DuelApp<B extends DuelBoard> extends GameApp {
         if (card) renderCard(g, mx, my);
     }
 
-    private static void blue(GuiGraphicsExtractor g, double mx, double my, float[] b, String label) {
-        draw(g, b, on(mx, my, b) ? 0xFF3C6FA8 : 0xFF2A527F, label, 0xFFFFFFFF);
+    /** The look of this game's buttons. */
+    abstract GameLook.Kind look();
+
+    private void blue(GuiGraphicsExtractor g, double mx, double my, float[] b, String label) {
+        GameLook.button(g, b, label, look(), false, on(mx, my, b));
     }
 
-    private static void green(GuiGraphicsExtractor g, double mx, double my, float[] b, String label) {
-        draw(g, b, on(mx, my, b) ? 0xFF55E89A : 0xFF3DDC84, label, 0xFF0B2A18);
+    private void green(GuiGraphicsExtractor g, double mx, double my, float[] b, String label) {
+        GameLook.button(g, b, label, look(), true, on(mx, my, b));
     }
 
     private static void draw(GuiGraphicsExtractor g, float[] b, int fill, String label, int ink) {
@@ -728,12 +740,16 @@ abstract class DuelApp<B extends DuelBoard> extends GameApp {
         Draw.centered(g, Draw.fit(text, Phone.W - 8), Phone.W / 2f, y, color);
     }
 
+    /** A small picture of the game above the menu buttons, between the title and the first button. */
+    void menuArt(GuiGraphicsExtractor g, float cx, float top) {
+    }
+
     private void renderMenu(GuiGraphicsExtractor g, double mx, double my) {
         heading(g);
-        green(g, mx, my, middle(140), tr("uphone.battle.solo"));
-        blue(g, mx, my, middle(182), tr("uphone.duel.pair"));
-        blue(g, mx, my, middle(224), tr("uphone.battle.player"));
-        if (best() > 0) line(g, tr("uphone.game.wins", best()), 276, GOLD);
+        menuArt(g, Phone.W / 2f, 62);
+        green(g, mx, my, middle(150), tr("uphone.battle.solo"));
+        blue(g, mx, my, middle(192), tr("uphone.battle.player"));
+        if (best() > 0) line(g, tr("uphone.game.wins", best()), 244, GOLD);
     }
 
     /** The lang key of a text of this game: "uphone.chess.turn0". */

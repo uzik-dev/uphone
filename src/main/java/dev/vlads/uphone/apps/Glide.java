@@ -68,6 +68,19 @@ final class Glide {
         nodes.clear();
     }
 
+    /**
+     * A card let go away from its place: from now on it glides from (x, y), where the hand left it, to wherever it belongs
+     * (its old place, or the new one if the game has moved it).
+     */
+    void fling(int key, float x, float y) {
+        Node n = nodes.get(key);
+        if (n == null) return;
+        n.x = n.fromX = x;
+        n.y = n.fromY = y;
+        n.start = System.currentTimeMillis();
+        n.spin = 0;
+    }
+
     /** Where the card is shown now, or null when it is not known (never asked for). */
     float[] shown(int key) {
         Node n = nodes.get(key);

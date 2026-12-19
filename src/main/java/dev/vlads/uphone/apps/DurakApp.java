@@ -158,7 +158,40 @@ public class DurakApp extends CardApp {
         }
     }
 
+    @Override
+    int[] cards(int[] view) {
+        return read(view).hand;
+    }
+
+    @Override
+    int[] playables(int[] view) {
+        return read(view).playable;
+    }
+
+    @Override
+    boolean canGrab(int[] view) {
+        return !read(view).over();
+    }
+
+    @Override
+    void paintHand(GuiGraphicsExtractor g, int[] view, int i, float x, float y) {
+        CardArt.playing(g, read(view).hand[i], x, y, CARD_W, CARD_H, false);
+    }
+
+    @Override
+    void dropped(int[] view, int i, double mx, double my) {
+        DurakRules.View v = read(view);
+        // Beating one of several cards: let go over the one to beat.
+        if (defending(v) && targets(v, v.hand[i]).size() > 1) {
+            chosen = v.hand[i];
+            clickGame(view, mx, my);
+        } else {
+            super.dropped(view, i, mx, my);
+        }
+    }
+
     private void send(int... move) {
+        sent();
         chosen = -1;
         table.move(move);
         phone.click();
@@ -252,6 +285,7 @@ public class DurakApp extends CardApp {
             float lift = (v.playable[i] == 1 ? 5 : 0) + (v.hand[i] == card ? 6 : 0);
             p.y -= lift;
             if (v.hand[i] == card && p.visible) Draw.roundRect(g, p.x - 2.5f, p.y - 2.5f, CARD_W + 5, CARD_H + 5, 7, GOLD);
+            if (inHand(i)) continue; // in the hand of the mouse
             final int shownCard = v.hand[i];
             final boolean dim = any && v.playable[i] != 1;
             Glide.draw(g, p, CARD_W, CARD_H, (gg, x, y) -> CardArt.playing(gg, shownCard, x, y, CARD_W, CARD_H, dim),

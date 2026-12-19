@@ -146,10 +146,23 @@ public class BricksApp extends GameApp {
         header(g, tr("uphone.game.score", score), tr("uphone.game.best", Math.max(best(), score)));
         float bw = brickW(), wallX = wallX();
         for (int i = 0; i < brick.length; i++) {
-            if (brick[i]) Draw.roundRect(g, wallX + i % COLS * (bw + GAP), TOP + i / COLS * (BH + GAP), bw, BH, 2.5f, COLORS[i / COLS]);
+            if (!brick[i]) continue;
+            float bx = wallX + i % COLS * (bw + GAP), by = TOP + i / COLS * (BH + GAP);
+            int c = COLORS[i / COLS];
+            Draw.roundRect(g, bx, by, bw, BH, 2.5f, Draw.mix(c, 0xFF000000, 0.4f)); // the edge underneath
+            Draw.roundRect(g, bx, by, bw, BH - 1.2f, 2.5f, c);
+            Draw.rect(g, bx + 1.5f, by + 0.8f, bw - 3, 1.4f, Draw.mix(c, 0xFFFFFFFF, 0.55f)); // light along the top
+            Draw.rect(g, bx + bw * 0.12f, by + BH * 0.45f, bw * 0.18f, 1.1f, Draw.withAlpha(0xFFFFFF, 0.3f)); // glint
         }
-        Draw.roundRect(g, pad - padW / 2, PAD_Y, padW, 7, 3.5f, 0xFFE8E8F0);
-        if (!over) Draw.circle(g, x, y, R, 0xFFFFFFFF);
+        Draw.roundRect(g, pad - padW / 2, PAD_Y + 1.5f, padW, 7, 3.5f, 0xFF6F7390);
+        Draw.roundRect(g, pad - padW / 2, PAD_Y, padW, 6, 3f, 0xFFE8E8F0);
+        Draw.rect(g, pad - padW / 2 + 3, PAD_Y + 1, padW - 6, 1.2f, 0xFFFFFFFF);
+        if (!over) {
+            Draw.circle(g, x, y, R + 3, Draw.withAlpha(0xFFFFFF, 0.1f)); // a soft glow round the ball
+            Draw.circle(g, x, y + 0.8f, R, 0x66000000);
+            Draw.circle(g, x, y, R, 0xFFFFFFFF);
+            Draw.circle(g, x - R * 0.3f, y - R * 0.3f, R * 0.35f, 0xFFB9D7FF);
+        }
         for (int i = 0; i < lives; i++) Draw.circle(g, 16 + i * 11, Phone.H - 22, 3.5f, 0xFFFF453A);
         if (!flying && !over) Draw.centered(g, tr("uphone.game.tap"), Phone.W / 2f, 250, 0xFF8E8EA0);
         if (over) over(g, mx, my, tr("uphone.game.over"), String.valueOf(score), record);

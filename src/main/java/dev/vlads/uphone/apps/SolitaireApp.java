@@ -25,6 +25,10 @@ public final class SolitaireApp extends GameApp {
     private final Glide glide = new Glide();
     private final EndScreen party = new EndScreen();
     private int wasteSeen;
+    /** A card under the finger: its pile and place in it, and where in the card it was taken. */
+    private int[] grab;
+    private double grabX, grabY, cursorX, cursorY, pressX, pressY;
+    private boolean dragging;
 
     SolitaireApp() {
         super("solitaire");
@@ -124,6 +128,7 @@ public final class SolitaireApp extends GameApp {
             }
         }
         glide.end();
+        if (dragging) drawCarried(g);
         float bx = Phone.W / 2f - 50;
         Draw.roundRect(g, bx, Phone.H - 48, 100, 22, 11, 0x66000000);
         Draw.centered(g, tr("uphone.solitaire.again"), Phone.W / 2f, Phone.H - 41, 0xFFFFFFFF);
@@ -137,6 +142,7 @@ public final class SolitaireApp extends GameApp {
     /** One card at (x, y) by its own pace; {@code fromX} is NaN for a card that is just there. */
     private void glideCard(GuiGraphicsExtractor g, int card, float x, float y, boolean face, float fromX, float fromY, boolean picked) {
         Glide.Pose p = glide.at(card, x, y, fromX, fromY, face, true);
+        if (dragging && picked) return; // it is in the hand: drawn over everything else
         Glide.draw(g, p, cardW(), cardH(), (gg, cx, cy) -> card(gg, card, cx, cy, picked),
                 (gg, cx, cy) -> CardArt.playingBack(gg, cx, cy, cardW(), cardH()));
     }
@@ -154,6 +160,126 @@ public final class SolitaireApp extends GameApp {
         Draw.text(g, label, x + 2, y + 2, 0.9f, ink);
         CardArt.shape(g, suit(card), x + w - 6, y + 6, 7, ink);
         CardArt.shape(g, suit(card), x + w / 2, y + h * 0.66f, w * 0.55f, ink);
+    }
+
+    /** The column whose width the x falls in, or -1. */
+    private int columnAt(double mx) {
+        float w = cardW();
+        int col = -1;
+        for (int i = 0; i < 7; i++) if (mx >= colX(i) - 1 && mx < colX(i) + w + 1) col = i;
+        return col;
+    }
+
+    /** The card a press at (mx, my) takes: its pile and place in it, or null. */
+    private int[] cardAt(double mx, double my) {
+        int col = columnAt(mx);
+        if (col < 0) return null;
+        float h = cardH();
+        if (my >= TOP && my < TOP + h) {
+            if (col == 1 && !piles.get(WASTE).isEmpty()) return new int[]{WASTE, piles.get(WASTE).size() - 1};
+            if (col >= 3 && !piles.get(HOME + col - 3).isEmpty()) return new int[]{HOME + col - 3, piles.get(HOME + col - 3).size() - 1};
+            return null;
+        }
+        if (my < TABLE) return null;
+        List<Integer> pile = piles.get(COLUMN + col);
+        int hit = -1;
+        for (int i = hidden[col]; i < pile.size(); i++) {
+            float y = cardY(col, i);
+            if (my >= y && my < (i == pile.size() - 1 ? y + h : cardY(col, i + 1))) hit = i;
+        }
+        return hit < 0 ? null : new int[]{COLUMN + col, hit};
+    }
+
+    /** Where a card let go at (mx, my) would be put: a column or a home pile, or -1. */
+    private int pileAt(double mx, double my) {
+        float centre = (float) mx;
+        int col = -1;
+        float best = cardW() * 0.75f + 4;
+        for (int i = 0; i < 7; i++) {
+            float d = Math.abs(centre - (colX(i) + cardW() / 2));
+            if (d < best) {
+                best = d;
+                col = i;
+            }
+        }
+        if (col < 0) return -1;
+        if (my < TABLE - 6) return col >= 3 ? HOME + col - 3 : -1;
+        return COLUMN + col;
+    }
+
+    @Override
+    public boolean click(double mx, double my) {
+        grab = cardAt(mx, my);
+        dragging = false;
+        if (grab != null) {
+            // Where in the card the finger is, so that it does not jump to the corner.
+            int pile = grab[0], index = grab[1];
+            float cx, cy;
+            if (pile >= COLUMN) {
+                cx = colX(pile - COLUMN);
+                cy = cardY(pile - COLUMN, index);
+            } else {
+                cx = colX(pile == WASTE ? 1 : 3 + pile - HOME);
+                cy = TOP;
+            }
+            grabX = mx - cx;
+            grabY = my - cy;
+        }
+        cursorX = pressX = mx;
+        cursorY = pressY = my;
+        return super.click(mx, my);
+    }
+
+    @Override
+    public void drag(double mx, double my) {
+        cursorX = mx;
+        cursorY = my;
+        if (grab != null && !dragging && Math.hypot(mx - pressX, my - pressY) >= 5) {
+            dragging = true;
+            from = grab[0];
+            at = grab[1];
+            phone.click();
+        }
+        if (!dragging) super.drag(mx, my);
+        else cancelSwipe();
+    }
+
+    @Override
+    public void release(double mx, double my) {
+        if (!dragging) {
+            grab = null;
+            super.release(mx, my);
+            return;
+        }
+        dragging = false;
+        cursorX = mx;
+        cursorY = my;
+        // The cards let go glide on from where the hand left them.
+        List<Integer> source = piles.get(grab[0]);
+        for (int i = grab[1]; i < source.size(); i++) {
+            glide.fling(source.get(i), (float) (mx - grabX), (float) (my - grabY) + (i - grab[1]) * UP);
+        }
+        int target = pileAt(mx, my);
+        if (target < 0 || target == from || !move(target)) from = -1;
+        grab = null;
+        cancelSwipe();
+    }
+
+    @Override
+    public void unfocus() {
+        super.unfocus();
+        dragging = false;
+        grab = null;
+    }
+
+    /** The carried cards over the table, with a shadow, a little larger than on it. */
+    private void drawCarried(GuiGraphicsExtractor g) {
+        List<Integer> source = piles.get(grab[0]);
+        for (int i = grab[1]; i < source.size(); i++) {
+            float x = (float) (cursorX - grabX), y = (float) (cursorY - grabY) + (i - grab[1]) * UP;
+            Draw.roundRect(g, x + 1.5f, y + 3, cardW(), cardH(), 3.5f, 0x55000000);
+            card(g, source.get(i), x, y - 1, false);
+        }
     }
 
     @Override

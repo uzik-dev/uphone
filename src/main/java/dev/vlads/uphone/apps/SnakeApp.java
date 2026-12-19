@@ -141,11 +141,18 @@ public class SnakeApp extends GameApp {
     public void render(GuiGraphicsExtractor g, double mx, double my) {
         header(g, tr("uphone.game.score", score()), tr("uphone.game.best", Math.max(best(), score())));
         float size = cell(), bx = (Phone.W - cols * size) / 2f;
-        Draw.roundRect(g, bx - 3, BY - 3, cols * size + 6, ROWS * size + 6, 5, 0xFF1D3323);
+        Draw.roundRect(g, bx - 3, BY - 3, cols * size + 6, ROWS * size + 6, 5, 0xFF2C5236);
+        // Grass in a chequer, as the board of the classic game.
+        for (int r = 0; r < ROWS; r++) {
+            for (int c = 0; c < cols; c++) {
+                Draw.rect(g, bx + c * size, BY + r * size, size, size, (r + c) % 2 == 0 ? 0xFF1B3A24 : 0xFF21442B);
+            }
+        }
         long now = System.currentTimeMillis();
         // The apple, with a leaf, breathing a little.
         float ax = bx + apple % cols * size + size / 2, ay = BY + apple / cols * size + size / 2;
         float pulse = 1 + 0.07f * (float) Math.sin(now / 160.0);
+        Draw.circle(g, ax + 0.5f, ay + 1.4f, (size / 2 - 1) * pulse, 0x55000000);
         Draw.circle(g, ax, ay + 0.5f, (size / 2 - 1) * pulse, 0xFFFF453A);
         Draw.circle(g, ax - size * 0.15f, ay - size * 0.12f, size * 0.12f, 0x88FFFFFF);
         Draw.rect(g, ax, ay - size * 0.62f, Math.max(1, size * 0.12f), size * 0.25f, 0xFF7A4A24);
@@ -163,7 +170,10 @@ public class SnakeApp extends GameApp {
             float taper = k > n - 4 && n > 5 ? 0.08f * (3 - (n - 1 - k)) : 0; // the last few are a little thinner
             float inset = 0.5f + size * taper;
             int color = k == 0 ? 0xFF9BF27B : k % 2 == 0 ? 0xFF4FC15A : 0xFF46B552;
-            Draw.roundRect(g, x + inset, y + inset, size - 2 * inset, size - 2 * inset, Math.min(3, size * 0.3f), color);
+            float body = size - 2 * inset, rad = Math.min(3, size * 0.3f);
+            Draw.roundRect(g, x + inset, y + inset + 0.8f, body, body, rad, Draw.mix(color, 0xFF000000, 0.35f)); // shade below
+            Draw.roundRect(g, x + inset, y + inset, body, body - 0.8f, rad, color);
+            if (k > 0) Draw.rect(g, x + inset + body * 0.28f, y + inset + body * 0.14f, body * 0.44f, Math.max(1, body * 0.16f), Draw.withAlpha(0xFFFFFF, 0.28f)); // sheen
             if (k == 0) {
                 hx = x;
                 hy = y;

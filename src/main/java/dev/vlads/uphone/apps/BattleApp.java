@@ -1033,11 +1033,11 @@ public class BattleApp extends GameApp {
     }
 
     private static void blue(GuiGraphicsExtractor g, double mx, double my, float[] b, String label) {
-        draw(g, b, on(mx, my, b) ? 0xFF3C6FA8 : 0xFF2A527F, label, 0xFFFFFFFF);
+        GameLook.button(g, b, label, GameLook.Kind.STEEL, false, on(mx, my, b));
     }
 
     private static void green(GuiGraphicsExtractor g, double mx, double my, float[] b, String label) {
-        draw(g, b, on(mx, my, b) ? 0xFF55E89A : 0xFF3DDC84, label, 0xFF0B2A18);
+        GameLook.button(g, b, label, GameLook.Kind.STEEL, true, on(mx, my, b));
     }
 
     private static void draw(GuiGraphicsExtractor g, float[] b, int fill, String label, int ink) {
@@ -1048,6 +1048,7 @@ public class BattleApp extends GameApp {
     private void renderMenu(GuiGraphicsExtractor g, double mx, double my) {
         float cx = Phone.W / 2f;
         Draw.centered(g, title(), cx, 40, 2, 0xFFFFFFFF);
+        seaArt(g, cx, 62);
         green(g, mx, my, middle(150), tr("uphone.battle.solo"));
         blue(g, mx, my, middle(192), tr("uphone.battle.player"));
         if (Relay.status() == Relay.Status.ONLINE && Relay.games()) {
@@ -1056,6 +1057,30 @@ public class BattleApp extends GameApp {
             Draw.centered(g, Draw.fit(tr("uphone.battle.old_server"), Phone.W - 12), cx, 234, ORANGE);
         }
         if (best() > 0) Draw.centered(g, tr("uphone.game.wins", best()), cx, 262, GOLD);
+    }
+
+    /** A patch of sea: a ship, a hit with a flame, a miss with a ring, as on the box of the game. */
+    private static void seaArt(GuiGraphicsExtractor g, float cx, float top) {
+        float c = 14;
+        int cols = 9, rows = 5;
+        float x0 = cx - cols * c / 2;
+        Draw.roundRect(g, x0 - 3, top - 3, cols * c + 6, rows * c + 6, 5, 0xFF2A5278);
+        for (int r = 0; r < rows; r++) {
+            for (int k = 0; k < cols; k++) Draw.rect(g, x0 + k * c + 0.5f, top + r * c + 0.5f, c - 1, c - 1, (r + k) % 2 == 0 ? 0xFF153B5E : 0xFF18446A);
+        }
+        // A ship of three along the second row, a small one up and down on the right.
+        for (int k = 1; k <= 3; k++) Draw.roundRect(g, x0 + k * c + 1, top + c + 2, c - 2, c - 4, 3, 0xFFB7C4D6);
+        Draw.roundRect(g, x0 + 2 * c + 3, top + c + 5, c - 6, c - 10, 2, 0xFF6B7C93);
+        for (int k = 0; k < 2; k++) Draw.roundRect(g, x0 + 7 * c + 2, top + (2 + k) * c + 1, c - 4, c - 2, 3, 0xFFB7C4D6);
+        // The hit: a red cell with a flame. The misses: rings.
+        Draw.roundRect(g, x0 + 7 * c + 1, top + 2 * c + 1, c - 2, c - 2, 3, 0xCCE5483E);
+        Draw.circle(g, x0 + 7.5f * c, top + 2.5f * c + 1, 3.2f, 0xFFFFB02E);
+        Draw.circle(g, x0 + 7.5f * c, top + 2.5f * c + 2, 1.8f, 0xFFFFF2B0);
+        for (int[] m : new int[][]{{5, 3}, {2, 4}, {4, 0}}) {
+            float mx = x0 + (m[0] + 0.5f) * c, my = top + (m[1] + 0.5f) * c;
+            Draw.circle(g, mx, my, 3.6f, 0xFFDCE8F5);
+            Draw.circle(g, mx, my, 2.2f, 0xFF153B5E);
+        }
     }
 
     private void renderLobby(GuiGraphicsExtractor g, double mx, double my) {

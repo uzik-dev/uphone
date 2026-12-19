@@ -184,7 +184,15 @@ public class MinesApp extends GameApp {
             float x = bx + i % COLS * size, y = by + i / COLS * size;
             boolean shown = open[i] || over && mine[i];
             int color = !shown ? 0xFF4A90E2 : mine[i] ? open[i] ? 0xFFE53935 : 0xFFB0524F : 0xFFD9DDE4;
-            Draw.roundRect(g, x + 0.5f, y + 0.5f, size - 1, size - 1, 3, color);
+            Draw.roundRect(g, x + 0.5f, y + 0.5f, size - 1, size - 1, 3, shown ? Draw.mix(color, 0xFF000000, 0.12f) : Draw.mix(color, 0xFF000000, 0.35f));
+            if (!shown) {
+                // A raised tile: light on the top and left, dark underneath.
+                float e = Math.max(1.4f, size * 0.1f);
+                Draw.roundRect(g, x + 0.5f, y + 0.5f, size - 1 - e * 0.6f, size - 1 - e * 0.6f, 3, Draw.mix(color, 0xFFFFFFFF, 0.28f));
+                Draw.roundRect(g, x + 0.5f + e, y + 0.5f + e, size - 1 - e * 1.6f, size - 1 - e * 1.6f, 2, color);
+            } else {
+                Draw.roundRect(g, x + 1f, y + 1f, size - 1.8f, size - 1.8f, 2.5f, color); // sunk: the lit edge is on the other side
+            }
             float cx = x + size / 2, cy = y + size / 2;
             if (shown && mine[i]) {
                 Draw.circle(g, cx, cy, 5 * k, 0xFF1B1F27);

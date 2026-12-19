@@ -161,7 +161,29 @@ public class UnoApp extends CardApp {
         }
     }
 
+    @Override
+    int[] cards(int[] view) {
+        return read(view).hand;
+    }
+
+    @Override
+    int[] playables(int[] view) {
+        return read(view).playable;
+    }
+
+    @Override
+    boolean canGrab(int[] view) {
+        UnoRules.View v = read(view);
+        return !v.over() && !naming(v);
+    }
+
+    @Override
+    void paintHand(GuiGraphicsExtractor g, int[] view, int i, float x, float y) {
+        CardArt.uuno(g, read(view).hand[i], x, y, CARD_W, CARD_H, false);
+    }
+
     private void send(int... move) {
+        sent();
         wild = -1;
         table.move(move);
         phone.click();
@@ -294,6 +316,7 @@ public class UnoApp extends CardApp {
             Glide.Pose p = glide.at(1000 + kind * 8 + Math.min(7, seen[kind]++), at[i][0], at[i][1], drawPileX(), PILE_Y, true, true);
             p.y -= v.playable[i] == 1 ? 5 : 0;
             if (v.hand[i] == chosen && p.visible) Draw.roundRect(g, p.x - 2.5f, p.y - 2.5f, CARD_W + 5, CARD_H + 5, 7, GOLD);
+            if (inHand(i)) continue; // in the hand of the mouse
             final int shownCard = v.hand[i];
             final boolean dim = mine && v.playable[i] != 1;
             Glide.draw(g, p, CARD_W, CARD_H, (gg, x, y) -> CardArt.uuno(gg, shownCard, x, y, CARD_W, CARD_H, dim),

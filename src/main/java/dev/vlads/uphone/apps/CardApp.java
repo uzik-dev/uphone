@@ -95,6 +95,140 @@ abstract class CardApp extends GameApp implements CardTable.Game {
 
     abstract void clickGame(int[] view, double mx, double my);
 
+    // ---- a card of the hand is taken with the mouse, carried and let go over the table ----
+
+    /** The cards of my hand in this view, or null when there is no hand to take from. */
+    int[] cards(int[] view) {
+        return null;
+    }
+
+    /** 1 for each card of the hand that may be played now. */
+    int[] playables(int[] view) {
+        return null;
+    }
+
+    /** A hand may be taken from now (not while a colour is asked, say, or when the game is over). */
+    boolean canGrab(int[] view) {
+        return true;
+    }
+
+    /** Draws card {@code i} of the hand with its corner at (x, y). */
+    void paintHand(GuiGraphicsExtractor g, int[] view, int i, float x, float y) {
+    }
+
+    /** The card was let go over the table at (mx, my): play it as a tap on it would. */
+    void dropped(int[] view, int i, double mx, double my) {
+        clickGame(view, pressX, pressY);
+    }
+
+    /** A game calls this when it sends a move: a card let go over the table counts as played only then. */
+    void sent() {
+        sentCount++;
+    }
+
+    private static final long BACK_MS = 170, PLAYED_MS = 260;
+    private int grabbed = -1, sentCount;
+    private boolean carrying, played;
+    private double carryX, carryY, pressX, pressY;
+    private long backAt;
+    private float backX, backY;
+
+    /** The card is in the hand of the mouse (or on its way back), so the hand does not draw it. */
+    boolean inHand(int i) {
+        return i == grabbed && (carrying || backAt != 0);
+    }
+
+    private int grabAt(int[] view, double mx, double my) {
+        int[] hand = cards(view), play = playables(view);
+        if (hand == null || play == null || !canGrab(view)) return -1;
+        int i = onHand(hand(hand.length), play, mx, my);
+        return i >= 0 && play[i] == 1 ? i : -1;
+    }
+
+    @Override
+    public void drag(double mx, double my) {
+        carryX = mx - (Phone.W - columnWidth()) / 2f;
+        carryY = my;
+        if (grabbed >= 0 && !carrying && backAt == 0 && Math.hypot(carryX - pressX, carryY - pressY) >= 5) carrying = true;
+    }
+
+    @Override
+    public void release(double mx, double my) {
+        if (grabbed < 0 || backAt != 0) return;
+        double x = mx - (Phone.W - columnWidth()) / 2f;
+        int[] v = table.view();
+        if (v == null || cards(v) == null || grabbed >= cards(v).length) {
+            grabbed = -1;
+            carrying = false;
+            return;
+        }
+        Ui.column(columnWidth(), () -> finish(v, x, my));
+    }
+
+    private void finish(int[] v, double mx, double my) {
+        boolean taken = carrying;
+        carrying = false;
+        if (!taken) { // a tap, not a carry: it plays as before
+            grabbed = -1;
+            clickGame(v, pressX, pressY);
+            watch();
+            return;
+        }
+        float[][] at = hand(cards(v).length);
+        int before = sentCount;
+        if (my < at[grabbed][1] - 14) { // over the table, not back in the hand
+            dropped(v, grabbed, mx, my);
+            watch();
+        }
+        played = sentCount != before;
+        backAt = System.currentTimeMillis();
+        backX = (float) mx - CARD_W / 2;
+        backY = (float) my - CARD_H / 2 - 8;
+        carryX = mx;
+        carryY = my;
+    }
+
+    @Override
+    public void unfocus() {
+        super.unfocus();
+        grabbed = -1;
+        carrying = false;
+        backAt = 0;
+    }
+
+    /** The card in the hand of the mouse, over everything, with a shadow; on its way back it glides to its place. */
+    private void drawCarried(GuiGraphicsExtractor g, int[] v) {
+        if (grabbed < 0) return;
+        int[] hand = cards(v);
+        if (hand == null || grabbed >= hand.length) {
+            grabbed = -1;
+            carrying = false;
+            backAt = 0;
+            return;
+        }
+        float x, y;
+        if (carrying) {
+            x = (float) carryX - CARD_W / 2;
+            y = (float) carryY - CARD_H / 2 - 8;
+        } else if (backAt != 0) {
+            long age = System.currentTimeMillis() - backAt;
+            if (age >= (played ? PLAYED_MS : BACK_MS)) {
+                grabbed = -1;
+                backAt = 0;
+                return;
+            }
+            if (played) return; // it has gone to the table: only the hand keeps its place for a moment
+            float t = age / (float) BACK_MS, e = 1 - (1 - t) * (1 - t) * (1 - t);
+            float[] home = hand(hand.length)[grabbed];
+            x = backX + (home[0] - backX) * e;
+            y = backY + (home[1] - backY) * e;
+        } else {
+            return;
+        }
+        Draw.roundRect(g, x + 1.5f, y + 3, CARD_W, CARD_H, 5, 0x55000000);
+        paintHand(g, v, grabbed, x, y);
+    }
+
     // ---- the line ----
 
     private static String str(JsonObject o, String key) {
@@ -195,12 +329,17 @@ abstract class CardApp extends GameApp implements CardTable.Game {
         Draw.centered(g, Draw.fit(label, b[2] - 4), b[0] + b[2] / 2, b[1] + b[3] / 2 - 4, ink);
     }
 
-    static void blue(GuiGraphicsExtractor g, double mx, double my, float[] b, String label) {
-        pill(g, b, on(mx, my, b) ? 0xFF3C6FA8 : 0xFF2A527F, label, WHITE);
+    /** Felt and gold for the fool, bold cards for UNO. */
+    private GameLook.Kind look() {
+        return id.equals("uno") ? GameLook.Kind.UNO : GameLook.Kind.FELT;
     }
 
-    static void green(GuiGraphicsExtractor g, double mx, double my, float[] b, String label) {
-        pill(g, b, on(mx, my, b) ? 0xFF55E89A : 0xFF3DDC84, label, 0xFF0B2A18);
+    void blue(GuiGraphicsExtractor g, double mx, double my, float[] b, String label) {
+        GameLook.button(g, b, label, look(), false, on(mx, my, b));
+    }
+
+    void green(GuiGraphicsExtractor g, double mx, double my, float[] b, String label) {
+        GameLook.button(g, b, label, look(), true, on(mx, my, b));
     }
 
     static void grey(GuiGraphicsExtractor g, float[] b, String label) {
@@ -309,6 +448,9 @@ abstract class CardApp extends GameApp implements CardTable.Game {
             phone.click();
             return;
         }
+        grabbed = -1;
+        carrying = false;
+        backAt = 0;
         switch (table.state()) {
             case IDLE -> {
                 if (picking) pressPicking(mx, my);
@@ -388,6 +530,13 @@ abstract class CardApp extends GameApp implements CardTable.Game {
             phone.click();
             return;
         }
+        int i = grabAt(v, mx, my);
+        if (i >= 0) { // taken: played when let go (a tap plays it as it did), carried when moved
+            grabbed = i;
+            pressX = carryX = mx;
+            pressY = carryY = my;
+            return;
+        }
         clickGame(v, mx, my);
         watch();
     }
@@ -445,7 +594,11 @@ abstract class CardApp extends GameApp implements CardTable.Game {
                 line(g, tr(table.ended()), 200, ORANGE);
                 blue(g, x, y, middle(300), tr("uphone.cards.ok"));
             }
-            case PLAY -> drawPlay(g, x, y);
+            case PLAY -> {
+                drawPlay(g, x, y);
+                int[] view = table.view();
+                if (view != null) drawCarried(g, view);
+            }
         }
         if (card) drawInvitation(g, mx, my);
     }
