@@ -47,6 +47,8 @@ public final class Apps {
     public static final App DURAK = new DurakApp();
     public static final App UNO = new UnoApp();
     public static final App PET = new PetApp();
+    /** Slots and blackjack on the server balance; the relay draws everything. */
+    public static final App CASINO = new CasinoApp();
     public static final App SOLITAIRE = new SolitaireApp();
     public static final App NIM = new NimApp();
     public static final App SUDOKU = new SudokuApp();
@@ -113,7 +115,7 @@ public final class Apps {
             SOLITAIRE, NIM, SUDOKU, NONOGRAM, BRACKET);
     private static final List<App> SYSTEM = List.of(STORE, MODS, PHOTOS, CLOCK, SETTINGS, MAPS, WEATHER, NOTES, COMPASS,
             CALCULATOR, IDEAS, MUSIC, WAVE, PLACES, STATUS, CRAFT, YOUTUBE, BROWSER, FEED, LOOPS, MONEY, MARKET, SOS, LIST, PLAN, DICTAPHONE, LUCK, CARGO,
-            RADIO, HEALTH, RENAME, VILLAGERS, PORTAL, ELYTRA, POTIONS, RIDES, MATCH, STASH, DARK, BOUTIQUE, GUIDE);
+            RADIO, HEALTH, RENAME, VILLAGERS, PORTAL, ELYTRA, POTIONS, RIDES, MATCH, STASH, DARK, BOUTIQUE, CASINO, GUIDE);
     private static final List<App> DOCK = List.of(PHONE, MESSAGES, CAMERA, CONTACTS);
     private static final List<App> ADDONS = new ArrayList<>();
     private static List<App> all;

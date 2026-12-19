@@ -1,5 +1,6 @@
 package dev.vlads.uphone.apps;
 
+import dev.vlads.uphone.net.Casino;
 import dev.vlads.uphone.net.Numbers;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
@@ -27,7 +28,9 @@ final class TopupList {
     float render(GuiGraphicsExtractor g, float y, float limit, boolean both) {
         hits.clear();
         int w = Phone.W;
-        List<Numbers.Topup> list = both ? Numbers.topups() : Numbers.topups().stream().filter(t -> t.place().equals("spm")).toList();
+        List<Numbers.Topup> list = new ArrayList<>(Casino.withdrawals());
+        list.addAll(Numbers.topups());
+        if (!both) list = list.stream().filter(t -> t.place().equals("spm")).toList();
         if (list.isEmpty()) {
             Draw.centered(g, Draw.fit(App.tr("uphone.topup.none"), w - 24), w / 2f, y + 6, Ui.SECONDARY);
             return y + 24;
@@ -37,8 +40,8 @@ final class TopupList {
             Numbers.Topup t = list.get(i);
             Draw.roundRect(g, 8, y, w - 16, ROW - 4, 8, Ui.CELL);
             Draw.text(g, Draw.fit(t.nick(), w - 128), 16, y + 5, Ui.LABEL);
-            Draw.text(g, Draw.fit(App.tr("uphone.topup.row", t.amount(), App.tr("uphone.spin.cur." + t.place())), w - 128), 16, y + 17, Ui.BLUE);
-            boolean sure = armed == t.id() && System.currentTimeMillis() - armedAt < 3000;
+            Draw.text(g, Draw.fit(App.tr(t.out() ? "uphone.casino.wd.row" : "uphone.topup.row", t.amount(), App.tr("uphone.spin.cur." + t.place())), w - 128), 16, y + 17, t.out() ? 0xFFFF9500 : Ui.BLUE);
+            boolean sure = armed == key(t) && System.currentTimeMillis() - armedAt < 3000;
             float yes = w - 86;
             Draw.roundRect(g, yes, y + 5, 48, 20, 8, sure ? RED : GREEN);
             Draw.centered(g, Draw.fit(App.tr(sure ? "uphone.topup.sure" : "uphone.topup.yes"), 44), yes + 24, y + 11, 0xFFFFFFFF);
@@ -60,16 +63,21 @@ final class TopupList {
             if (!Draw.inside(mx, my, h.x(), h.y(), h.w(), h.h())) continue;
             if (!h.ok()) {
                 Numbers.answerTopup(h.topup(), false);
-            } else if (armed == h.topup().id() && System.currentTimeMillis() - armedAt < 3000) {
+            } else if (armed == key(h.topup()) && System.currentTimeMillis() - armedAt < 3000) {
                 armed = -1;
                 Numbers.answerTopup(h.topup(), true);
             } else {
-                armed = h.topup().id();
+                armed = key(h.topup());
                 armedAt = System.currentTimeMillis();
             }
             return true;
         }
         return false;
+    }
+
+    /** A top-up and a withdrawal can have the same number: the second kind is kept apart by its sign. */
+    private static int key(Numbers.Topup t) {
+        return t.out() ? -t.id() : t.id();
     }
 
     void left() {

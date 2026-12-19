@@ -2,6 +2,7 @@ package dev.vlads.uphone.apps;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.vlads.uphone.net.Announce;
+import dev.vlads.uphone.net.Casino;
 import dev.vlads.uphone.net.Numbers;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
@@ -19,10 +20,10 @@ final class AnnouncePage {
     private final TopupList asked = new TopupList();
     private static final String[] PLACES = {"neft", "spm"};
     private final TextField[] prices = {new TextField(7), new TextField(7)};
-    private final TextField who = new TextField(16), amount = new TextField(9);
+    private final TextField who = new TextField(16), amount = new TextField(9), cap = new TextField(6), rate = new TextField(6);
     private int place;
     private String note = "";
-    private static final float TABS_Y = 60, BODY_Y = 94, WHO_Y = 204, AMOUNT_Y = 236, ACT_Y = 270;
+    private static final float TABS_Y = 60, BODY_Y = 94, WHO_Y = 204, AMOUNT_Y = 236, ACT_Y = 270, CAP_Y = 350;
 
     private void tabs(GuiGraphicsExtractor g) {
         int w = Phone.W;
@@ -32,7 +33,8 @@ final class AnnouncePage {
             boolean on = i == (requests ? 2 : numbers ? 1 : 0);
             Draw.roundRect(g, 12 + i * third, TABS_Y, third, 24, 10, on ? Ui.BLUE : Ui.CELL);
             String label = App.tr(keys[i]);
-            if (i == 2 && !Numbers.topups().isEmpty()) label += " " + Numbers.topups().size();
+            int open = Numbers.topups().size() + dev.vlads.uphone.net.Casino.withdrawals().size();
+            if (i == 2 && open > 0) label += " " + open;
             Draw.centered(g, Draw.fit(label, third - 6), 12 + i * third + third / 2, TABS_Y + 8, on ? 0xFFFFFFFF : Ui.LABEL);
         }
     }
@@ -69,6 +71,16 @@ final class AnnouncePage {
         }
         if (!Numbers.checked().isEmpty()) Draw.centered(g, Draw.fit(Numbers.checked(), w - 24), w / 2f, ACT_Y + 40, Ui.LABEL);
         if (!note.isEmpty()) Draw.centered(g, Draw.fit(App.tr(note), w - 24), w / 2f, ACT_Y + 56, 0xFFFF9500);
+        // The casino's top bet on the server picked above; 0 shuts it there.
+        Draw.text(g, Draw.fit(App.tr("uphone.casino.seller", Casino.top(Casino.UZHI), Casino.rate()), w - 24), 16, CAP_Y - 12, Ui.SECONDARY);
+        cap.placeholder = App.tr("uphone.casino.topfield");
+        field(g, cap, 12, CAP_Y, 64);
+        Draw.roundRect(g, 80, CAP_Y, 24, 26, 13, Ui.BLUE);
+        Draw.centered(g, "OK", 92, CAP_Y + 9, 0xFFFFFFFF);
+        rate.placeholder = App.tr("uphone.casino.ratefield");
+        field(g, rate, 112, CAP_Y, 52);
+        Draw.roundRect(g, 168, CAP_Y, 24, 26, 13, Ui.BLUE);
+        Draw.centered(g, "OK", 180, CAP_Y + 9, 0xFFFFFFFF);
     }
 
     private boolean clickNumbers(double mx, double my) {
@@ -83,6 +95,20 @@ final class AnnouncePage {
                 else prices[i].set("");
                 return true;
             }
+        }
+        cap.focus(Draw.inside(mx, my, 12, CAP_Y, 64, 26));
+        rate.focus(Draw.inside(mx, my, 112, CAP_Y, 52, 26));
+        if (Draw.inside(mx, my, 80, CAP_Y, 24, 26)) {
+            long top = digits(cap.value());
+            if (top < 0 || top > 100_000 || !Casino.setTop(top)) note = "uphone.spin.bad";
+            else cap.set("");
+            return true;
+        }
+        if (Draw.inside(mx, my, 168, CAP_Y, 24, 26)) {
+            long r = digits(rate.value());
+            if (r < 0 || r > 100_000 || !Casino.setRate(r)) note = "uphone.spin.bad";
+            else rate.set("");
+            return true;
         }
         who.focus(Draw.inside(mx, my, 12, WHO_Y, w - 24, 26));
         amount.focus(Draw.inside(mx, my, 12, AMOUNT_Y, 90, 26));
@@ -99,7 +125,7 @@ final class AnnouncePage {
             else Numbers.addBalance(PLACES[place], nick, i == 1 ? -sum : sum);
             return true;
         }
-        return prices[0].focused() || prices[1].focused() || who.focused() || amount.focused();
+        return prices[0].focused() || prices[1].focused() || who.focused() || amount.focused() || cap.focused() || rate.focused();
     }
 
     /** A whole number of up to nine digits, or -1. */
@@ -143,6 +169,9 @@ final class AnnouncePage {
             int tab = (int) Math.min(2, (mx - 12) / ((w - 24) / 3f));
             numbers = tab == 1;
             requests = tab == 2;
+            if (numbers) Casino.refresh();
+            cap.focus(false);
+            rate.focus(false);
             text.focus(false);
             for (TextField f : prices) f.focus(false);
             who.focus(false);
@@ -174,6 +203,8 @@ final class AnnouncePage {
         for (TextField f : prices) f.focus(false);
         who.focus(false);
         amount.focus(false);
+        cap.focus(false);
+        rate.focus(false);
         asked.left();
         Announce.forget();
     }
@@ -182,7 +213,7 @@ final class AnnouncePage {
         if (requests) return null;
         if (!numbers) return text;
         for (TextField f : prices) if (f.focused()) return f;
-        return who.focused() ? who : amount.focused() ? amount : null;
+        return who.focused() ? who : amount.focused() ? amount : cap.focused() ? cap : rate.focused() ? rate : null;
     }
 
     boolean typing() {

@@ -81,7 +81,11 @@ public final class Numbers {
     private static boolean topupsOn;
     private static List<Integer> seenTopups = List.of();
     /** For the seller and the cashier: the requests of players that wait for a yes. */
-    public record Topup(int id, String nick, String place, long amount, long ts) {
+    public record Topup(int id, String nick, String place, long amount, long ts, boolean out) {
+        /** A request to take winnings out, paid by hand, not one to put money on a balance. */
+        public Topup(int id, String nick, String place, long amount, long ts) {
+            this(id, nick, place, amount, ts, false);
+        }
     }
 
     private static final List<Topup> TOPUPS = new ArrayList<>();
@@ -97,6 +101,11 @@ public final class Numbers {
     /** The relay in use lets numbers be spun. */
     public static boolean spinAvailable() {
         return rare > 0;
+    }
+
+    /** The relay says what is on a balance after a game. */
+    static void setBalance(String place, long amount) {
+        BALANCE.put(place, Math.max(0, amount));
     }
 
     public static long balance(String place) {
@@ -192,6 +201,7 @@ public final class Numbers {
 
     /** Says yes (the sum goes on the balance) or no to a request; it leaves the list at once and comes back if the relay refused. */
     public static boolean answerTopup(Topup t, boolean ok) {
+        if (t.out()) return Casino.answer(t, ok);
         JsonObject o = Relay.json("topup_answer");
         o.addProperty("id", t.id());
         o.addProperty("ok", ok);
@@ -213,6 +223,7 @@ public final class Numbers {
     }
 
     public static void init() {
+        Casino.init();
         Messenger.HANDLERS.put("numbers", Numbers::read);
         Messenger.HANDLERS.put("number_of", m -> OF.put(key(str(m, "nick")), str(m, "number")));
         Messenger.HANDLERS.put("dial", m -> {
@@ -378,6 +389,7 @@ public final class Numbers {
         spinning = false;
         spinFail = spunNumber = "";
         TOPUPS.clear();
+        Casino.clear();
         ASKED_SUM.clear();
         topupsOn = false;
         topupFail = "";
@@ -464,11 +476,11 @@ public final class Numbers {
         return item.isEmpty() ? item : format(item.substring(1));
     }
 
-    private static void notify(String text) {
+    static void notify(String text) {
         Banner.notify(Apps.CONTACTS, I18n.get("uphone.number.cool"), text);
     }
 
-    private static boolean nick(String nick) {
+    static boolean nick(String nick) {
         return NICK.matcher(nick).matches();
     }
 
@@ -476,7 +488,7 @@ public final class Numbers {
         return nick.toLowerCase(Locale.ROOT);
     }
 
-    private static String str(JsonObject o, String key) {
+    static String str(JsonObject o, String key) {
         JsonElement e = o.get(key);
         return e == null || e.isJsonNull() ? "" : e.getAsString();
     }
