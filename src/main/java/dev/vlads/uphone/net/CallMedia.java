@@ -62,6 +62,11 @@ public final class CallMedia {
     private CallMedia() {
     }
 
+    /** A call is connected: the microphone and the speaker are open. */
+    public static boolean live() {
+        return active;
+    }
+
     public static boolean microphoneMissing() {
         return active && noMic;
     }
@@ -129,16 +134,23 @@ public final class CallMedia {
 
     /** Microphone thread. */
     private static void heard(short[] frame) {
-        if (!active || micMuted || SvcCall.carries() || !dev.vlads.uphone.ui.Talk.open()) return;
+        if (!active) return;
+        boolean carried = SvcCall.carries();
+        boolean open = !micMuted && !carried && dev.vlads.uphone.ui.Talk.open();
+        short[] own = open ? frame : null;
+        // On speaker, the call goes on to the players nearby; and those beside who hold their key are heard in it.
+        Loud.share(own);
+        short[] out = carried ? null : Loud.mix(own, Loud.besides());
+        if (out == null) return;
         long sum = 0;
-        for (short s : frame) sum += (long) s * s;
-        quiet = Math.sqrt(sum / (double) frame.length) < QUIET ? quiet + 1 : 0;
+        for (short s : out) sum += (long) s * s;
+        quiet = Math.sqrt(sum / (double) out.length) < QUIET ? quiet + 1 : 0;
         if (quiet > HANGOVER) return;
-        byte[] block = Adpcm.encode(frame, frame.length, step);
-        byte[] out = new byte[block.length + 1];
-        out[0] = AUDIO;
-        System.arraycopy(block, 0, out, 1, block.length);
-        Relay.sendMedia(out);
+        byte[] block = Adpcm.encode(out, out.length, step);
+        byte[] sent = new byte[block.length + 1];
+        sent[0] = AUDIO;
+        System.arraycopy(block, 0, sent, 1, block.length);
+        Relay.sendMedia(sent);
     }
 
     /** A frame from the relay, on the socket's thread. */
@@ -161,7 +173,11 @@ public final class CallMedia {
         } else if (data[0] == AUDIO) {
             audioReceived++;
             Speaker s = speaker;
-            if (s != null && !speakerMuted && data.length <= 4096) s.play(Adpcm.decode(data, 1));
+            if (s != null && !speakerMuted && data.length <= 4096) {
+                short[] pcm = Adpcm.decode(data, 1);
+                s.play(pcm);
+                Loud.remote(pcm);
+            }
         } else if (data[0] == VIDEO && data.length == 2) {
             peerCameraOff = true; // their camera is off: not a picture, just the news
             waiting.set(null);
@@ -189,7 +205,9 @@ public final class CallMedia {
                 VOICES.put(nick, s = Speaker.forCall());
                 s.volume(0); // the next tick sets it, and keeps a blocked player silent
             }
-            s.play(Adpcm.decode(data, at + 1));
+            short[] pcm = Adpcm.decode(data, at + 1);
+            s.play(pcm);
+            if (!speakerMuted) Loud.remote(pcm);
         }
     }
 

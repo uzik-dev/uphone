@@ -17,7 +17,7 @@ public final class Speaker implements AutoCloseable {
 
     private final LinkedBlockingDeque<short[]> queue = new LinkedBlockingDeque<>();
     private final int rate, channels, keep, cushion;
-    private volatile boolean closed, finishing;
+    private volatile boolean closed, finishing, paused, flushing;
     private volatile float volume = 1;
     private volatile long played;
     /** A voice: a quiet one is brought up to a level that is easy to hear. */
@@ -63,6 +63,21 @@ public final class Speaker implements AutoCloseable {
         while (queue.size() > keep) queue.pollFirst();
     }
 
+    /** Holds the sound where it is, or goes on. What is queued waits. */
+    public void pause(boolean on) {
+        paused = on;
+    }
+
+    public boolean paused() {
+        return paused;
+    }
+
+    /** Drops what is queued and what the sound card still holds, so what comes next is heard at once (after a jump in a track). */
+    public void flush() {
+        queue.clear();
+        flushing = true;
+    }
+
     /** No more frames are coming: play what is queued and stop. */
     public void finish() {
         finishing = true;
@@ -95,15 +110,41 @@ public final class Speaker implements AutoCloseable {
                 line.start();
             }
             boolean waiting = true;
+            byte[] hush = new byte[rate / 50 * 2 * channels]; // 20 ms of silence
+            boolean stopped = false;
             while (!closed) {
+                if (flushing) {
+                    flushing = false;
+                    waiting = true;
+                    if (line != null) {
+                        line.stop();
+                        line.flush();
+                        if (!paused) line.start();
+                        stopped = paused;
+                    }
+                }
+                if (paused) {
+                    if (line != null && !stopped) {
+                        line.stop();
+                        stopped = true;
+                    }
+                    Thread.sleep(20);
+                    continue;
+                }
+                if (stopped) {
+                    if (line != null) line.start();
+                    stopped = false;
+                }
                 if (waiting && queue.size() < cushion && !finishing) {
+                    keepFed(line, hush);
                     Thread.sleep(10);
                     continue;
                 }
-                short[] frame = queue.poll(100, TimeUnit.MILLISECONDS);
+                short[] frame = queue.poll(20, TimeUnit.MILLISECONDS);
                 if (frame == null) {
                     if (finishing) break;
                     waiting = true; // ran dry: build the cushion again
+                    keepFed(line, hush);
                     continue;
                 }
                 waiting = false;
@@ -126,6 +167,17 @@ public final class Speaker implements AutoCloseable {
             closed = true;
             if (line != null) line.close();
         }
+    }
+
+    /**
+     * A sound card that is given nothing may go on playing what is left in its buffer over and over, which is heard
+     * as the last word of a call stuck on repeat once the other side stops talking. So while nothing is queued the
+     * line is kept supplied with a little silence: never more than about 60 ms of it, so a voice is not held back.
+     */
+    private static void keepFed(SourceDataLine line, byte[] hush) {
+        if (line == null) return;
+        int buffered = line.getBufferSize() - line.available();
+        if (buffered < hush.length * 2) line.write(hush, 0, hush.length);
     }
 
     @Override

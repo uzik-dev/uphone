@@ -136,6 +136,9 @@ const SPIN_PLACES = ["neft", ORE_PLACE];
 const SPIN_RARE = 0.05; // the chance that a spin gives one of the free special numbers, when there is one
 const SPIN_GAP_MS = 1500; // between two spins of one player
 const MAX_BALANCE = 1_000_000_000;
+// A player asks for money on their balance after paying it in the game; the seller (any server) or the cashier (ore server
+// only) says yes once they have seen the payment. One request per player and server, so that a double tap cannot ask twice.
+const TOPUP_MAX = 100_000, TOPUP_GAP_MS = 3000, MAX_OPEN_TOPUPS = 100;
 const MAX_ANNOUNCE = 300, ANNOUNCE_GAP = 10_000; // a word to every phone: its length, and the pause between two
 const SELLER_NAME = "UZIK";
 const ORE_RATE = 10; // money for one piece of ore, until the seller says otherwise
@@ -352,6 +355,8 @@ export class Hub extends DurableObject {
         CREATE TABLE IF NOT EXISTS place_prices (place TEXT NOT NULL, item TEXT NOT NULL, price INTEGER NOT NULL, who TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (place, item));
         CREATE TABLE IF NOT EXISTS balances (nick TEXT NOT NULL COLLATE NOCASE, place TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (nick, place));
         CREATE TABLE IF NOT EXISTS spin_prices (place TEXT PRIMARY KEY, price INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS topups (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT NOT NULL COLLATE NOCASE, place TEXT NOT NULL, amount INTEGER NOT NULL, ts INTEGER NOT NULL, UNIQUE (nick, place));
+        CREATE TABLE IF NOT EXISTS balance_log (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT NOT NULL COLLATE NOCASE, place TEXT NOT NULL, delta INTEGER NOT NULL, by_nick TEXT NOT NULL, why TEXT NOT NULL, ts INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS announces (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, ts INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS cashiers (place TEXT PRIMARY KEY, nick TEXT COLLATE NOCASE, key_hash TEXT, active INTEGER NOT NULL DEFAULT 0, rate INTEGER NOT NULL, sold INTEGER NOT NULL DEFAULT 0, ores INTEGER NOT NULL DEFAULT 0);
       `);
@@ -1247,7 +1252,10 @@ export class Hub extends DurableObject {
   cashierState(ws, nick) {
     const on = this.isCashier(ws, nick);
     this.send(ws, { t: "cashier", named: this.cashier().nick?.toLowerCase() === nick.toLowerCase(), on });
-    if (on) this.send(ws, { t: "cashier_orders", orders: this.cashierOrders(nick) });
+    if (on) {
+      this.send(ws, { t: "cashier_orders", orders: this.cashierOrders(nick) });
+      this.sendTopups(ws, nick);
+    }
   }
 
   pushCashier() {
@@ -1387,7 +1395,9 @@ export class Hub extends DurableObject {
     for (const r of this.sql.exec("SELECT place, amount FROM balances WHERE nick = ?", nick)) if (r.place in balance) balance[r.place] = r.amount;
     const cost = Object.fromEntries(SPIN_PLACES.map((p) => [p, 0]));
     for (const r of this.sql.exec("SELECT place, price FROM spin_prices")) if (r.place in cost) cost[r.place] = r.price;
-    return { spin: { balance, cost, rare: SPIN_RARE } };
+    const asked = Object.fromEntries(SPIN_PLACES.map((p) => [p, 0]));
+    for (const r of this.sql.exec("SELECT place, amount FROM topups WHERE nick = ?", nick)) if (r.place in asked) asked[r.place] = r.amount;
+    return { spin: { balance, cost, rare: SPIN_RARE, asked } };
   }
 
   /** A number to spin: now and then a free special one, else a random one nobody has that is not made of one digit. */
@@ -1449,6 +1459,85 @@ export class Hub extends DurableObject {
     if (m.amount !== 0) this.sql.exec("INSERT OR REPLACE INTO balances (nick, place, amount) VALUES (?, ?, ?)", m.to, m.place, next);
     this.send(ws, { t: "balance_ok", nick: m.to, place: m.place, balance: next });
     if (m.amount !== 0) this.sendTo(m.to, { t: "numbers", ...this.numbersFor(m.to) });
+  }
+
+  // ---- asking for money on the balance ----
+
+  /** What waits for the one who looks: the seller sees every request, the cashier those of the ore server. */
+  topupsFor(ws, nick) {
+    const seller = nick.toLowerCase() === SELLER;
+    if (!seller && !this.isCashier(ws, nick)) return null;
+    const rows = seller
+      ? this.sql.exec("SELECT id, nick, place, amount, ts FROM topups ORDER BY ts LIMIT ?", MAX_OPEN_TOPUPS)
+      : this.sql.exec("SELECT id, nick, place, amount, ts FROM topups WHERE place = ? AND nick <> ? ORDER BY ts LIMIT ?", ORE_PLACE, nick, MAX_OPEN_TOPUPS);
+    return rows.toArray();
+  }
+
+  sendTopups(ws, nick) {
+    const list = this.topupsFor(ws, nick);
+    if (list) this.send(ws, { t: "topup_list", list });
+  }
+
+  pushTopups() {
+    // Only the two who may see requests: the seller and the one named cashier, not every open socket.
+    const to = [SELLER, this.cashier().nick].filter(Boolean);
+    for (const nick of new Set(to.map((n) => n.toLowerCase()))) {
+      for (const ws of this.sockets(nick)) this.sendTopups(ws, this.nickOf(ws));
+    }
+  }
+
+  /** The player says they paid this much on this server. A new request replaces their old one there. */
+  topupAsk(ws, nick, m) {
+    const fail = (reason) => this.send(ws, { t: "topup_fail", reason });
+    if (typeof m.place !== "string" || !SPIN_PLACES.includes(m.place)) return fail("place");
+    if (!Number.isInteger(m.amount) || m.amount < 1 || m.amount > TOPUP_MAX) return fail("amount");
+    const now = Date.now();
+    if (!this.topupAt) this.topupAt = new Map();
+    if (now - (this.topupAt.get(nick.toLowerCase()) ?? 0) < TOPUP_GAP_MS) return fail("fast");
+    const mine = this.sql.exec("SELECT 1 FROM topups WHERE nick = ? AND place = ?", nick, m.place).toArray().length;
+    if (!mine && this.sql.exec("SELECT COUNT(*) AS n FROM topups").one().n >= MAX_OPEN_TOPUPS) return fail("full");
+    this.topupAt.set(nick.toLowerCase(), now);
+    this.sql.exec("INSERT INTO topups (nick, place, amount, ts) VALUES (?, ?, ?, ?) ON CONFLICT (nick, place) DO UPDATE SET amount = excluded.amount, ts = excluded.ts",
+      nick, m.place, m.amount, now);
+    this.sendTo(nick, { t: "numbers", ...this.numbersFor(nick) });
+    this.pushTopups();
+  }
+
+  topupCancel(ws, nick, m) {
+    if (typeof m.place !== "string") return;
+    this.sql.exec("DELETE FROM topups WHERE nick = ? AND place = ?", nick, m.place);
+    this.sendTo(nick, { t: "numbers", ...this.numbersFor(nick) });
+    this.pushTopups();
+  }
+
+  /**
+   * The seller or the cashier answers a request. The row is taken out first and only what that took out is paid, so a
+   * second answer to the same request (a double tap, two phones) pays nothing. The cashier answers for the ore server
+   * only and never for themselves.
+   */
+  topupAnswer(ws, nick, m) {
+    if (!Number.isInteger(m.id) || typeof m.ok !== "boolean") return this.send(ws, { t: "error", code: "bad_item" });
+    const seller = nick.toLowerCase() === SELLER;
+    if (!seller && !this.isCashier(ws, nick)) return this.send(ws, { t: "error", code: "not_cashier" });
+    this.ctx.storage.transactionSync(() => {
+      const row = this.sql.exec("SELECT nick, place, amount FROM topups WHERE id = ?", m.id).toArray()[0];
+      if (!row) return;
+      if (!seller && (row.place !== ORE_PLACE || row.nick.toLowerCase() === nick.toLowerCase())) {
+        return this.send(ws, { t: "error", code: "not_cashier" });
+      }
+      const taken = this.sql.exec("DELETE FROM topups WHERE id = ? RETURNING nick", m.id).toArray();
+      if (taken.length !== 1) return;
+      if (m.ok) {
+        const have = this.sql.exec("SELECT amount FROM balances WHERE nick = ? AND place = ?", row.nick, row.place).toArray()[0]?.amount ?? 0;
+        const next = Math.min(MAX_BALANCE, have + row.amount);
+        this.sql.exec("INSERT OR REPLACE INTO balances (nick, place, amount) VALUES (?, ?, ?)", row.nick, row.place, next);
+        this.sql.exec("INSERT INTO balance_log (nick, place, delta, by_nick, why, ts) VALUES (?, ?, ?, ?, 'topup', ?)",
+          row.nick, row.place, next - have, nick, Date.now());
+      }
+      this.sendTo(row.nick, { t: "topup_done", place: row.place, amount: row.amount, ok: m.ok });
+      this.sendTo(row.nick, { t: "numbers", ...this.numbersFor(row.nick) });
+    });
+    this.pushTopups();
   }
 
   pushNumbers() {
@@ -1909,6 +1998,10 @@ export class Hub extends DurableObject {
         case "spin": return this.spin(ws, nick, m);
         case "spin_price":
         case "balance_add": return this.spinManage(ws, nick, m);
+        case "topup_ask": return this.topupAsk(ws, nick, m);
+        case "topup_cancel": return this.topupCancel(ws, nick, m);
+        case "topup_list_get": return this.sendTopups(ws, nick);
+        case "topup_answer": return this.topupAnswer(ws, nick, m);
         case "announce": return this.announce(ws, nick, m);
         case "cashier_login": return await this.cashierLogin(ws, nick, m);
         case "cashier_answer": return this.cashierAnswer(ws, nick, m);
@@ -2093,6 +2186,7 @@ export class Hub extends DurableObject {
     this.send(ws, { t: "welcome", protocol: PROTOCOL, more: true, games: true, feed: true, plain: true, loops: true, gifts: true, table: true, market: true, services: true, dark: true, nick, chats, online: this.onlineFor(nick), hidden: this.hiddenFrom(nick),
       rooms, avatars: versions("avatars"), cases: versions("cases"), ...this.shopFor(nick), owned: this.owned(nick), orders: this.ordersFor(nick), requests: this.takesRequests(), phones: this.phoneList(), numbers });
     if (this.cashier().nick?.toLowerCase() === nick.toLowerCase()) this.cashierState(ws, nick);
+    if (nick.toLowerCase() === SELLER) this.sendTopups(ws, nick);
     if (nick.toLowerCase() !== SELLER && seen) this.missedAnnounce(ws, seen);
     if (nick.toLowerCase() === SELLER) { // ideas that came while the author was away
       const waiting = this.sql.exec("SELECT COUNT(*) AS n FROM ideas WHERE status = 'new' AND nick <> ?", nick).one().n;

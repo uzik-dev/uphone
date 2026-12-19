@@ -38,6 +38,7 @@ public final class Report {
                 .filter(m -> !m.getId().startsWith("fabric-") && !m.getId().startsWith("java") && !m.getId().equals("mixinextras"))
                 .sorted(Comparator.comparing(m -> m.getId()))
                 .forEach(m -> s.append("  ").append(m.getId()).append(' ').append(m.getVersion().getFriendlyString()).append('\n'));
+        s.append("Busiest apps on this phone:\n").append(Usage.top(15));
         s.append("Last app failures: ").append(FAILURES.isEmpty() ? "none" : "").append('\n');
         for (String f : FAILURES) s.append(f).append('\n');
         return s.toString();

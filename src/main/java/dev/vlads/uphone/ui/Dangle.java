@@ -283,6 +283,12 @@ public final class Dangle {
         float walk = (float) Math.min(1, player.getDeltaMovement().horizontalDistance() * 6);
         float push = (float) Math.sin(player.moveDist * Math.PI) * walk * 1100;
         float gx = -Mth.sin(roll) * GRAVITY + push, gy = Mth.cos(roll) * GRAVITY;
+        // A cat half of a pair is drawn to the other half when it is near: it leans towards it and floats a little.
+        float near = CharmLink.closeness();
+        if (near > 0.01f) {
+            gx += CharmLink.sideways() * near * GRAVITY * 0.9f;
+            gy -= near * GRAVITY * 0.35f;
+        }
         spare = Math.min(spare + Math.min(dt, 0.05f), 6 * STEP);
         for (; spare >= STEP; spare -= STEP) step(at, was, hang, bodyH, side, gx, gy, grabbed);
         return at;

@@ -17,8 +17,8 @@ import java.util.Set;
 public final class Home {
     /** The name that stands for the games folder, shown in the player's language. */
     static final String GAMES = "@games";
-    /** As many apps as a folder has room for. */
-    public static final int FOLDER_ROOM = 15;
+    /** As many apps as a folder has room for: five pages of nine. */
+    public static final int FOLDER_ROOM = 45;
     /** These are on every phone and cannot be removed. */
     private static final Set<String> BASIC = Set.of("phone", "messages", "contacts", "camera", "photos",
             "settings", "clock", "store", "stash", "boutique");
@@ -232,13 +232,33 @@ public final class Home {
 
     /** Takes an app out of a folder and gives it a place of its own right after. */
     static void takeOut(FolderApp folder, App app) {
+        takeOutTo(folder, app, -1, 0, 0);
+    }
+
+    /**
+     * Takes an app out of a folder and puts it on that square of that home page (what stood there moves to a free place);
+     * with no page it takes the first room free.
+     */
+    static void takeOutTo(FolderApp folder, App app, int page, int column, int row) {
         List<PhoneConfig.Slot> home = PhoneConfig.get().home;
         int at = home.indexOf(folder.slot);
         if (at < 0 || !folder.slot.apps.remove(app.id)) return;
+        cells(); // every place is written down before one is added
         PhoneConfig.Slot alone = new PhoneConfig.Slot();
         alone.app = app.id;
         home.add(at + 1, alone);
         if (folder.slot.apps.isEmpty()) home.remove(folder.slot);
+        changed();
+        if (page >= 0) put(home.indexOf(alone), page, column, row);
+        PhoneConfig.get().save();
+    }
+
+    /** Puts an app of the folder next to another one of it: it takes that one's place, the rest shift by one. */
+    static void moveInFolder(PhoneConfig.Slot folder, String id, String beside) {
+        int from = folder.apps.indexOf(id), to = folder.apps.indexOf(beside);
+        if (from < 0 || to < 0 || from == to) return;
+        folder.apps.remove(from);
+        folder.apps.add(to, id);
         changed();
         PhoneConfig.get().save();
     }

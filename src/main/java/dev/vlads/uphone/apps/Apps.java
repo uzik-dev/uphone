@@ -20,6 +20,8 @@ public final class Apps {
     public static final App CLOCK = new ClockApp();
     public static final App IDEAS = new IdeasApp();
     public static final App MUSIC = new MusicApp();
+    /** Music from the internet, played by {@link #MUSIC}'s player. */
+    public static final App WAVE = new WaveApp();
     public static final App PLACES = new PlacesApp();
     public static final App STATUS = new StatusApp();
     public static final App MAPS = new MapsApp();
@@ -84,6 +86,7 @@ public final class Apps {
     /** There only in the darknet. */
     public static final App STASH = new StashApp();
     public static final App DARK = new DarkApp();
+    /** Hidden from players until it is finished: on no list, so it is not in the store and not on any phone. */
     public static final App RUNNER = new RunnerApp();
     /** There only on the owner's phone. */
     public static final App BOUTIQUE = new BoutiqueApp();
@@ -107,9 +110,9 @@ public final class Apps {
 
     private static final List<App> GAME_LIST = List.of(BLOCKS, MERGE, SNAKE, MINES, BIRD, BRICKS, STACK, SEABATTLE, SLING,
             CHESS, TICTACTOE, DURAK, UNO, PET,
-            SOLITAIRE, NIM, SUDOKU, NONOGRAM, BRACKET, RUNNER);
+            SOLITAIRE, NIM, SUDOKU, NONOGRAM, BRACKET);
     private static final List<App> SYSTEM = List.of(STORE, MODS, PHOTOS, CLOCK, SETTINGS, MAPS, WEATHER, NOTES, COMPASS,
-            CALCULATOR, IDEAS, MUSIC, PLACES, STATUS, CRAFT, YOUTUBE, BROWSER, FEED, LOOPS, MONEY, MARKET, SOS, LIST, PLAN, DICTAPHONE, LUCK, CARGO,
+            CALCULATOR, IDEAS, MUSIC, WAVE, PLACES, STATUS, CRAFT, YOUTUBE, BROWSER, FEED, LOOPS, MONEY, MARKET, SOS, LIST, PLAN, DICTAPHONE, LUCK, CARGO,
             RADIO, HEALTH, RENAME, VILLAGERS, PORTAL, ELYTRA, POTIONS, RIDES, MATCH, STASH, DARK, BOUTIQUE, GUIDE);
     private static final List<App> DOCK = List.of(PHONE, MESSAGES, CAMERA, CONTACTS);
     private static final List<App> ADDONS = new ArrayList<>();

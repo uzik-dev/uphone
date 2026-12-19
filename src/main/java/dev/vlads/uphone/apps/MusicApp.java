@@ -40,7 +40,7 @@ public class MusicApp extends App {
             new Track("11", SoundEvents.MUSIC_DISC_11), new Track("5", SoundEvents.MUSIC_DISC_5),
             new Track("Pigstep", SoundEvents.MUSIC_DISC_PIGSTEP), new Track("Otherside", SoundEvents.MUSIC_DISC_OTHERSIDE),
             new Track("Relic", SoundEvents.MUSIC_DISC_RELIC), new Track("Creator", SoundEvents.MUSIC_DISC_CREATOR)};
-    private static final float TOP = 76, ROW = 34, BAR_H = 46, HEAR_H = 40, OUT_H = 42;
+    private static final float TOP = 76, ROW = 34, BAR_H = 64, HEAR_H = 40, OUT_H = 42;
     /** The choice of headphones or speaker on top, then the switch for hearing others. */
     private static final float HEAR_Y = TOP + OUT_H + 8;
     /** Where the discs start: under those two. */
@@ -81,6 +81,10 @@ public class MusicApp extends App {
     private float ownScroll;
     private FilePlayer file;
     private Path playingFile;
+    /** The name of an online track while one plays through {@link #playStream}; then no file or disc is the one playing. */
+    private String streamTitle;
+    /** Called to go on to the next (1) or back to the previous (-1) track when what played last was a stream. */
+    private java.util.function.IntConsumer streamSkip;
     private List<Path> own = List.of();
     private long listedAt;
     /** The own file whose ✕ was tapped once: a second tap deletes it. */
@@ -152,13 +156,20 @@ public class MusicApp extends App {
 
     /** Stops what plays, or starts the last one again (the first disc if there was none). */
     public void playPause() {
-        if (active()) stop();
+        if (active()) {
+            if (file != null) file.pause(!file.paused());
+            else stop();
+        } else if (streamSkip != null) streamSkip.accept(0);
         else if (lastFile != null && own().contains(lastFile)) play(lastFile);
         else play(lastDisc);
     }
 
     /** On to the next (1) or back to the previous (-1) disc or own file, round the list. */
     public void skip(int by) {
+        if (streamSkip != null) {
+            streamSkip.accept(by);
+            return;
+        }
         List<Path> files = own();
         int f = lastFile == null ? -1 : files.indexOf(lastFile);
         stop();
@@ -167,6 +178,8 @@ public class MusicApp extends App {
     }
 
     private void play(int disc) {
+        streamSkip = null;
+        streamTitle = null;
         Minecraft.getInstance().getMusicManager().stopPlaying(); // not both at once
         playing = new OwnDisc(TRACKS[disc].sound.value());
         Minecraft.getInstance().getSoundManager().play(playing);
@@ -214,6 +227,7 @@ public class MusicApp extends App {
     }
 
     private String playingName() {
+        if (streamTitle != null) return streamTitle;
         if (playingFile == null) return TRACKS[playingIndex].name;
         return name(playingFile);
     }
@@ -241,6 +255,7 @@ public class MusicApp extends App {
         if (!on) {
             playingIndex = -1;
             playingFile = null;
+            streamTitle = null;
         }
         if (Ui.broad()) {
             int half = w / 2;
@@ -264,12 +279,16 @@ public class MusicApp extends App {
             g.disableScissor();
         }
         if (on) {
-            Draw.roundRect(g, 9, Phone.H - 15 - BAR_H, w - 18, BAR_H - 5, 13, 0x30000000); // shadow: white on white otherwise
-            Draw.roundRect(g, 10, Phone.H - 14 - BAR_H, w - 20, BAR_H - 8, 12, 0xFFFFFFFF);
-            Draw.text(g, tr("uphone.music.playing"), 20, Phone.H - 14 - BAR_H + 7, Ui.SECONDARY);
-            Draw.text(g, Draw.fit(playingName(), w - 70), 20, Phone.H - 14 - BAR_H + 19, Ui.LABEL);
-            Draw.circle(g, w - 30, Phone.H - 14 - BAR_H + 19, 11, 0xFFFF2D55);
-            Draw.rect(g, w - 34, Phone.H - 14 - BAR_H + 15, 8, 8, 0xFFFFFFFF);
+            float y = Phone.H - 14 - BAR_H;
+            Draw.roundRect(g, 9, y - 1, w - 18, BAR_H - 5, 13, 0x30000000); // shadow: white on white otherwise
+            Draw.roundRect(g, 10, y, w - 20, BAR_H - 8, 12, 0xFFFFFFFF);
+            Draw.text(g, tr(paused() ? "uphone.music.paused" : "uphone.music.playing"), 20, y + 7, Ui.SECONDARY);
+            if (file != null) {
+                String t = clock(position());
+                Draw.text(g, t, w - 20 - Draw.font().width(t), y + 7, Ui.SECONDARY);
+            }
+            Draw.text(g, Draw.fit(playingName(), w - 40), 20, y + 19, Ui.LABEL);
+            drawButtons(g, w, y + 41, true);
         }
         Draw.roundRect(g, w - 44, Phone.STATUS + 4, 32, 16, 8, Ui.TINT);
         Draw.centered(g, "EQ", w - 28, Phone.STATUS + 8, 0xFFFF2D55);
@@ -336,9 +355,12 @@ public class MusicApp extends App {
         if (file != null) file.close();
         file = null;
         playingFile = null;
+        streamTitle = null;
     }
 
     private void play(Path track) {
+        streamSkip = null;
+        streamTitle = null;
         Minecraft.getInstance().getMusicManager().stopPlaying(); // not both at once
         file = new FilePlayer(track, musicVolume(), block -> {
             Broadcast.audio(block);
@@ -346,6 +368,123 @@ public class MusicApp extends App {
         });
         file.equalize = true;
         playingFile = lastFile = track;
+    }
+
+    /**
+     * Plays an online track as this player's: it shows in the shade and on the island, nearby players hear it, and
+     * play and pause work as for a file. {@code source} opens the MP3 stream and runs off the game's thread;
+     * {@code skip} is told 1 or -1 to go on or back, and 0 to start it again.
+     */
+    public void playStream(String title, java.util.concurrent.Callable<java.io.InputStream> source, java.util.function.IntConsumer skip) {
+        stop();
+        Minecraft.getInstance().getMusicManager().stopPlaying(); // not both at once
+        file = new FilePlayer(source, musicVolume(), block -> {
+            Broadcast.audio(block);
+            Soundtrack.music(block, musicVolume());
+        });
+        file.equalize = true;
+        streamTitle = title;
+        streamSkip = skip;
+        lastFile = null;
+    }
+
+    /** The online track that was playing has run out by itself (not been stopped). */
+    public boolean streamEnded() {
+        return streamSkip != null && file != null && file.done() && !file.failed();
+    }
+
+    /** The online track could not be played. */
+    public boolean streamFailed() {
+        return streamSkip != null && file != null && file.failed();
+    }
+
+    /** A file or stream is playing, so it can be paused (a disc of the game cannot). */
+    public boolean pausable() {
+        return file != null && !file.done();
+    }
+
+    public boolean paused() {
+        return file != null && file.paused();
+    }
+
+    /** Pauses what plays, or goes on. */
+    public void togglePause() {
+        if (pausable()) file.pause(!file.paused());
+    }
+
+    /** The track can be jumped about in. */
+    public boolean seekable() {
+        return pausable() && file.seekable();
+    }
+
+    /** Jumps by that many seconds, negative for back. */
+    public void seek(double seconds) {
+        if (pausable()) file.seekBy(seconds);
+    }
+
+    /** Seconds into the track; 0 for a disc. */
+    public double position() {
+        return file == null ? 0 : file.position();
+    }
+
+    /** The controls of the bar of what plays, drawn at {@code y}: the same on the music page and in the Wave app. */
+    public static final int BACK = 1, PAUSE = 2, FORWARD = 3, STOP = 4;
+
+    /** Where the buttons of the bar are: x of the centre of each, by the number above. */
+    public static float buttonX(int button, int w) {
+        return switch (button) {
+            case BACK -> w / 2f - 44;
+            case PAUSE -> w / 2f;
+            case FORWARD -> w / 2f + 44;
+            default -> w - 30;
+        };
+    }
+
+    /** What a tap at {@code x} on the row of buttons is: one of the numbers above, or 0. */
+    public static int buttonAt(double x, int w) {
+        for (int b = BACK; b <= STOP; b++) if (Math.abs(x - buttonX(b, w)) <= (b == PAUSE ? 14 : 13)) return b;
+        return 0;
+    }
+
+    /** Draws the buttons of the bar with their centre line at {@code cy}. */
+    public void drawButtons(GuiGraphicsExtractor g, int w, float cy, boolean stopButton) {
+        boolean paused = paused();
+        if (seekable()) {
+            for (int b : new int[]{BACK, FORWARD}) {
+                Draw.circle(g, buttonX(b, w), cy, 10, Ui.TINT);
+                Draw.centered(g, b == BACK ? "-10" : "+10", buttonX(b, w), cy - 4, Ui.BLUE);
+            }
+        }
+        if (pausable()) {
+            Draw.circle(g, buttonX(PAUSE, w), cy, 12, 0xFFFF2D55);
+            float px = buttonX(PAUSE, w);
+            if (paused) {
+                Draw.centered(g, "▶", px + 0.5f, cy - 4, 0xFFFFFFFF);
+            } else {
+                Draw.rect(g, px - 4, cy - 5, 3, 10, 0xFFFFFFFF);
+                Draw.rect(g, px + 1, cy - 5, 3, 10, 0xFFFFFFFF);
+            }
+        }
+        if (stopButton) {
+            Draw.circle(g, buttonX(STOP, w), cy, 10, Ui.TINT);
+            Draw.rect(g, buttonX(STOP, w) - 3.5f, cy - 3.5f, 7, 7, 0xFFFF2D55);
+        }
+    }
+
+    /** {@code m:ss}. */
+    public static String clock(double seconds) {
+        int t = (int) Math.max(0, seconds);
+        return t / 60 + ":" + (t % 60 < 10 ? "0" : "") + t % 60;
+    }
+
+    /** True while an online track is the one that plays. */
+    public boolean streaming() {
+        return streamTitle != null && active();
+    }
+
+    /** Stops whatever plays. */
+    public void silence() {
+        stop();
     }
 
     /** Not gone for good: it moves to the "deleted" folder beside the music. */
@@ -372,7 +511,13 @@ public class MusicApp extends App {
             return true;
         }
         if (active() && my > Phone.H - 14 - BAR_H) {
-            stop();
+            // The buttons are on the lower row; a tap anywhere else on the bar of a disc stops it, as it always did.
+            int b = my > Phone.H - 14 - BAR_H + 28 ? buttonAt(mx, Phone.W) : 0;
+            if (b == PAUSE && pausable()) togglePause();
+            else if (b == BACK && seekable()) seek(-10);
+            else if (b == FORWARD && seekable()) seek(10);
+            else if (b == STOP || !pausable()) stop();
+            else return false;
             phone.click();
             return true;
         }

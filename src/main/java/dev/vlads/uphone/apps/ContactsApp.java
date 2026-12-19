@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.net.Calls;
 import dev.vlads.uphone.net.Messenger;
+import dev.vlads.uphone.net.Cashier;
 import dev.vlads.uphone.net.Numbers;
 import dev.vlads.uphone.net.Relay;
 import dev.vlads.uphone.net.Shop;
@@ -46,6 +47,8 @@ public class ContactsApp extends App {
     private String asked = "", typed = "";
     private long typedAt;
     private final TextField name = new TextField(24);
+    /** The sum the player says they paid, when they ask to have it put on the balance. */
+    private final TextField topup = new TextField(6);
     private Page page = Page.LIST;
     private PhoneConfig.Contact selected;
     private boolean renaming;
@@ -96,11 +99,12 @@ public class ContactsApp extends App {
     public void unfocus() {
         nick.focus(false);
         name.focus(false);
+        topup.focus(false);
     }
 
     @Override
     public boolean typing() {
-        return nick.focused() || name.focused();
+        return nick.focused() || name.focused() || topup.focused();
     }
 
     private static List<PhoneConfig.Contact> contacts() {
@@ -255,6 +259,38 @@ public class ContactsApp extends App {
         boolean can = canSpin(place);
         Draw.roundRect(g, 20, SPIN_BUTTON_Y, Phone.W - 40, 30, 12, can ? Ui.BLUE : 0xFF8E8E93);
         Draw.centered(g, Draw.fit(tr("uphone.spin.button"), Phone.W - 44), Phone.W / 2f, SPIN_BUTTON_Y + 11, 0xFFFFFFFF);
+        if (Numbers.topupsOn()) topupBlock(g, place);
+    }
+
+    private static final float TOPUP_Y = 340;
+
+    /** How to get money on the balance: pay in the game, say how much, and wait for the seller or the cashier to say yes. */
+    private void topupBlock(GuiGraphicsExtractor g, String place) {
+        int w = Phone.W;
+        long waiting = Numbers.asked(place);
+        String how = tr("uphone.topup.how." + place, Cashier.to().isEmpty() ? tr("uphone.topup.cashier") : Cashier.to());
+        Pocket.wrap(g, how, w / 2f, TOPUP_Y, w - 24, Ui.SECONDARY, true);
+        float y = TOPUP_Y + 26;
+        if (waiting > 0) {
+            Draw.centered(g, Draw.fit(tr("uphone.topup.waiting", waiting, tr("uphone.spin.cur." + place)), w - 24), w / 2f, y + 4, Ui.BLUE);
+            Draw.roundRect(g, 20, y + 18, w - 40, 22, 10, Ui.TINT);
+            Draw.centered(g, Draw.fit(tr("uphone.topup.cancel"), w - 44), w / 2f, y + 24, Ui.LABEL);
+            return;
+        }
+        Draw.roundRect(g, 20, y, 70, 22, 10, Ui.CELL);
+        topup.placeholder = tr("uphone.spin.amount");
+        topup.render(g, 28, y + 7, 54, Ui.LABEL, Ui.SECONDARY);
+        boolean ready = online() && digitsOf(topup.value()) > 0;
+        Draw.roundRect(g, 96, y, w - 116, 22, 10, ready ? Ui.BLUE : 0xFF8E8E93);
+        Draw.centered(g, Draw.fit(tr("uphone.topup.ask"), w - 124), 96 + (w - 116) / 2f, y + 7, 0xFFFFFFFF);
+        if (!Numbers.topupFail().isEmpty()) {
+            Draw.centered(g, Draw.fit(tr("uphone.topup.fail." + Numbers.topupFail()), w - 24), w / 2f, y + 28, 0xFFFF9500);
+        }
+    }
+
+    private static long digitsOf(String text) {
+        String t = text.strip();
+        return t.matches("[0-9]{1,6}") ? Long.parseLong(t) : -1;
     }
 
     private static boolean canSpin(String place) {
@@ -277,6 +313,26 @@ public class ContactsApp extends App {
             return true;
         }
         String place = Numbers.place();
+        topup.focus(false);
+        if (!place.isEmpty() && online() && Numbers.spinAvailable() && Numbers.topupsOn()) {
+            float y = TOPUP_Y + 26;
+            if (Numbers.asked(place) > 0) {
+                if (Draw.inside(mx, my, 20, y + 18, Phone.W - 40, 22) && Numbers.cancelTopup(place)) {
+                    phone.click();
+                    return true;
+                }
+            } else if (Draw.inside(mx, my, 20, y, 70, 22)) {
+                topup.focus(true);
+                return true;
+            } else if (Draw.inside(mx, my, 96, y, Phone.W - 116, 22)) {
+                long sum = digitsOf(topup.value());
+                if (sum > 0 && Numbers.askTopup(place, sum)) {
+                    topup.set("");
+                    phone.click();
+                }
+                return true;
+            }
+        }
         if (!Draw.inside(mx, my, 20, SPIN_BUTTON_Y, Phone.W - 40, 30) || !canSpin(place) || !Numbers.spin(place)) return false;
         phone.click();
         return true;
@@ -617,11 +673,15 @@ public class ContactsApp extends App {
             else if (renaming) rename();
             return true;
         }
-        return nick.focused() ? nick.key(event) : name.key(event);
+        return topup.focused() ? topup.key(event) : nick.focused() ? nick.key(event) : name.key(event);
     }
 
     @Override
     public boolean chr(CharacterEvent event) {
+        if (topup.focused()) {
+            String c = event.codepointAsString(); // digits only
+            return c.length() != 1 || c.charAt(0) < '0' || c.charAt(0) > '9' || topup.chr(event);
+        }
         return nick.focused() ? nick.chr(event) : name.chr(event);
     }
 }

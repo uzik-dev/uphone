@@ -15,7 +15,8 @@ final class AnnouncePage {
     private static final int MAX = 300;
     private final TextField text = new TextField(MAX);
     private long sentAt;
-    private boolean numbers;
+    private boolean numbers, requests;
+    private final TopupList asked = new TopupList();
     private static final String[] PLACES = {"neft", "spm"};
     private final TextField[] prices = {new TextField(7), new TextField(7)};
     private final TextField who = new TextField(16), amount = new TextField(9);
@@ -25,11 +26,14 @@ final class AnnouncePage {
 
     private void tabs(GuiGraphicsExtractor g) {
         int w = Phone.W;
-        float half = (w - 24) / 2f;
-        for (int i = 0; i < 2; i++) {
-            boolean on = (i == 1) == numbers;
-            Draw.roundRect(g, 12 + i * half, TABS_Y, half, 24, 10, on ? Ui.BLUE : Ui.CELL);
-            Draw.centered(g, App.tr(i == 0 ? "uphone.announce.tab" : "uphone.spin.tab"), 12 + i * half + half / 2, TABS_Y + 8, on ? 0xFFFFFFFF : Ui.LABEL);
+        float third = (w - 24) / 3f;
+        String[] keys = {"uphone.announce.tab", "uphone.spin.tab", "uphone.topup.tab"};
+        for (int i = 0; i < 3; i++) {
+            boolean on = i == (requests ? 2 : numbers ? 1 : 0);
+            Draw.roundRect(g, 12 + i * third, TABS_Y, third, 24, 10, on ? Ui.BLUE : Ui.CELL);
+            String label = App.tr(keys[i]);
+            if (i == 2 && !Numbers.topups().isEmpty()) label += " " + Numbers.topups().size();
+            Draw.centered(g, Draw.fit(label, third - 6), 12 + i * third + third / 2, TABS_Y + 8, on ? 0xFFFFFFFF : Ui.LABEL);
         }
     }
 
@@ -106,6 +110,11 @@ final class AnnouncePage {
 
     void render(GuiGraphicsExtractor g) {
         tabs(g);
+        if (requests) {
+            Draw.text(g, App.tr("uphone.topup.about"), 16, BODY_Y - 4, Ui.SECONDARY);
+            asked.render(g, BODY_Y + 12, Phone.H - 20, true);
+            return;
+        }
         if (numbers) {
             renderNumbers(g);
             return;
@@ -131,10 +140,17 @@ final class AnnouncePage {
     boolean click(double mx, double my) {
         int w = Phone.W;
         if (Draw.inside(mx, my, 12, TABS_Y, w - 24, 24)) {
-            numbers = mx > w / 2f;
+            int tab = (int) Math.min(2, (mx - 12) / ((w - 24) / 3f));
+            numbers = tab == 1;
+            requests = tab == 2;
             text.focus(false);
+            for (TextField f : prices) f.focus(false);
+            who.focus(false);
+            amount.focus(false);
+            asked.left();
             return true;
         }
+        if (requests) return asked.click(mx, my);
         if (numbers) return clickNumbers(mx, my);
         float field = BODY_Y + 40;
         text.focus(Draw.inside(mx, my, 12, field, w - 24, 26));
@@ -158,10 +174,12 @@ final class AnnouncePage {
         for (TextField f : prices) f.focus(false);
         who.focus(false);
         amount.focus(false);
+        asked.left();
         Announce.forget();
     }
 
     private TextField focused() {
+        if (requests) return null;
         if (!numbers) return text;
         for (TextField f : prices) if (f.focused()) return f;
         return who.focused() ? who : amount.focused() ? amount : null;

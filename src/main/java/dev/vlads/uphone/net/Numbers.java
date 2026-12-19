@@ -74,6 +74,17 @@ public final class Numbers {
     private static String spunNumber = "", spinFail = "";
     private static boolean spunRare;
     private static String checked = "";
+    /** What this player asked to have put on each balance and is still waiting for, and why the last request was refused. */
+    private static final Map<String, Long> ASKED_SUM = new HashMap<>();
+    private static String topupFail = "";
+    /** The relay answers with "asked": an older relay does not know requests, and then the block is not shown. */
+    private static boolean topupsOn;
+    private static List<Integer> seenTopups = List.of();
+    /** For the seller and the cashier: the requests of players that wait for a yes. */
+    public record Topup(int id, String nick, String place, long amount, long ts) {
+    }
+
+    private static final List<Topup> TOPUPS = new ArrayList<>();
 
     private Numbers() {
     }
@@ -145,6 +156,50 @@ public final class Numbers {
         return checked;
     }
 
+    /** What is asked for and not yet answered on that server; 0 for nothing. */
+    public static long asked(String place) {
+        return ASKED_SUM.getOrDefault(place, 0L);
+    }
+
+    public static boolean topupsOn() {
+        return topupsOn;
+    }
+
+    public static String topupFail() {
+        return topupFail;
+    }
+
+    /** The player says they paid this much on this server and asks to have it put on the balance. */
+    public static boolean askTopup(String place, long amount) {
+        if (place.isEmpty() || amount < 1 || amount > 100_000) return false;
+        JsonObject o = Relay.json("topup_ask");
+        o.addProperty("place", place);
+        o.addProperty("amount", amount);
+        topupFail = "";
+        return Relay.send(o);
+    }
+
+    public static boolean cancelTopup(String place) {
+        JsonObject o = Relay.json("topup_cancel");
+        o.addProperty("place", place);
+        return Relay.send(o);
+    }
+
+    /** The seller's or cashier's side: the requests that wait. */
+    public static List<Topup> topups() {
+        return List.copyOf(TOPUPS);
+    }
+
+    /** Says yes (the sum goes on the balance) or no to a request; it leaves the list at once and comes back if the relay refused. */
+    public static boolean answerTopup(Topup t, boolean ok) {
+        JsonObject o = Relay.json("topup_answer");
+        o.addProperty("id", t.id());
+        o.addProperty("ok", ok);
+        if (!Relay.send(o)) return false;
+        TOPUPS.remove(t);
+        return true;
+    }
+
     /** Spends one spin of this server's balance, if the relay agrees. */
     public static boolean spin(String place) {
         if (spinning() || place.isEmpty() || !spinAvailable()) return false;
@@ -169,6 +224,31 @@ public final class Numbers {
             spunNumber = str(m, "number");
             spunRare = m.has("rare") && m.get("rare").getAsBoolean();
             mine = spunNumber;
+        });
+        Messenger.HANDLERS.put("topup_fail", m -> topupFail = str(m, "reason"));
+        Messenger.HANDLERS.put("topup_done", m -> {
+            String place = str(m, "place");
+            if (!place.equals("neft") && !place.equals("spm")) return;
+            long amount = m.has("amount") ? m.get("amount").getAsLong() : 0;
+            boolean ok = m.has("ok") && m.get("ok").getAsBoolean();
+            notify(I18n.get(ok ? "uphone.topup.done" : "uphone.topup.refused", amount, I18n.get("uphone.spin.cur." + place)));
+        });
+        Messenger.HANDLERS.put("topup_list", m -> {
+            TOPUPS.clear();
+            if (!m.has("list") || !m.get("list").isJsonArray()) return;
+            for (JsonElement e : m.getAsJsonArray("list")) {
+                JsonObject o = e.getAsJsonObject();
+                String place = str(o, "place"), nick = str(o, "nick");
+                if (!nick(nick) || !(place.equals("neft") || place.equals("spm"))) continue;
+                TOPUPS.add(new Topup(o.get("id").getAsInt(), nick, place, o.get("amount").getAsLong(),
+                        o.has("ts") ? o.get("ts").getAsLong() : 0));
+            }
+            // A request that was not in the last list: tell the one who answers it, as a new order tells a cashier.
+            List<Integer> before = seenTopups;
+            seenTopups = TOPUPS.stream().map(Topup::id).toList();
+            TOPUPS.stream().filter(t -> !before.contains(t.id())).reduce((a, c) -> c).ifPresent(t ->
+                    Banner.notify(Apps.SHOP, I18n.get("uphone.topup.tab"),
+                            I18n.get("uphone.topup.new", t.nick(), t.amount(), I18n.get("uphone.spin.cur." + t.place()))));
         });
         Messenger.HANDLERS.put("balance_ok", m -> checked = str(m, "nick") + " · " + str(m, "place") + ": " + str(m, "balance"));
         Messenger.HANDLERS.put("spin_fail", m -> {
@@ -297,6 +377,10 @@ public final class Numbers {
         rare = 0;
         spinning = false;
         spinFail = spunNumber = "";
+        TOPUPS.clear();
+        ASKED_SUM.clear();
+        topupsOn = false;
+        topupFail = "";
         OF.clear();
         ASKED.clear();
         DIALED.clear();
@@ -327,7 +411,12 @@ public final class Numbers {
             rare = spin.has("rare") ? spin.get("rare").getAsDouble() : 0;
             BALANCE.clear();
             COST.clear();
+            ASKED_SUM.clear();
+            topupsOn = spin.has("asked");
             for (String place : new String[]{"neft", "spm"}) {
+                if (spin.has("asked") && spin.get("asked").isJsonObject() && spin.getAsJsonObject("asked").has(place)) {
+                    ASKED_SUM.put(place, spin.getAsJsonObject("asked").get(place).getAsLong());
+                }
                 if (spin.has("balance")) BALANCE.put(place, spin.getAsJsonObject("balance").has(place) ? spin.getAsJsonObject("balance").get(place).getAsLong() : 0);
                 if (spin.has("cost")) COST.put(place, spin.getAsJsonObject("cost").has(place) ? spin.getAsJsonObject("cost").get(place).getAsLong() : 0);
             }

@@ -94,6 +94,7 @@ public class UPhone implements ClientModInitializer {
         dev.vlads.uphone.net.Shop.init();
         dev.vlads.uphone.net.Numbers.init();
         dev.vlads.uphone.net.Broadcast.init();
+        dev.vlads.uphone.net.Loud.init();
         dev.vlads.uphone.net.Attachments.init();
         dev.vlads.uphone.net.Locations.init();
         dev.vlads.uphone.net.Stashes.init();
@@ -130,6 +131,7 @@ public class UPhone implements ClientModInitializer {
             dev.vlads.uphone.net.Link.tick(mc);
             Relay.tick(mc);
             dev.vlads.uphone.net.Broadcast.tick(mc);
+            dev.vlads.uphone.net.Loud.tick(mc);
             dev.vlads.uphone.ui.Talk.tick(mc);
             dev.vlads.uphone.net.Calls.tick(mc);
             dev.vlads.uphone.net.Radio.tick(mc);

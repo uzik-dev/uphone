@@ -2,6 +2,7 @@ package dev.vlads.uphone.apps;
 
 import dev.vlads.uphone.net.CallMedia;
 import dev.vlads.uphone.net.Calls;
+import dev.vlads.uphone.net.Loud;
 import dev.vlads.uphone.net.Messenger;
 import dev.vlads.uphone.net.SvcCall;
 import dev.vlads.uphone.net.Numbers;
@@ -373,11 +374,31 @@ public class CallApp extends App {
                 button(g, activeX(1, false), cy, 24, 0x44FFFFFF, "camera", mx, my);
                 Draw.centered(g, tr("uphone.call.camera"), activeX(1, false), cy + 30, SOFT);
             }
+            speakerphone(g, mx, my);
             button(g, w / 2f, BUTTON_Y, 24, RED, "end", mx, my);
         } else {
             button(g, w / 2f, h - 100, 24, RED, "end", mx, my);
             Draw.centered(g, tr("uphone.call.end"), w / 2f, h - 68, SOFT);
         }
+    }
+
+    private static final float LOUD_W = 118, LOUD_H = 20;
+
+    private static float loudY() {
+        return Phone.H - 186;
+    }
+
+    private static boolean overLoud(double mx, double my) {
+        return Draw.inside(mx, my, (Phone.W - LOUD_W) / 2f, loudY(), LOUD_W, LOUD_H);
+    }
+
+    /** The speakerphone chip: the call comes out loud for the players nearby. Greyed out in headphones. */
+    private static void speakerphone(GuiGraphicsExtractor g, double mx, double my) {
+        boolean can = Loud.available(), on = Loud.on() && can;
+        float x = (Phone.W - LOUD_W) / 2f;
+        int fill = on ? 0xFF34C759 : can && overLoud(mx, my) ? 0x66FFFFFF : can ? 0x44FFFFFF : 0x22FFFFFF;
+        Draw.roundRect(g, x, loudY(), LOUD_W, LOUD_H, LOUD_H / 2, fill);
+        Draw.centered(g, Draw.fit(tr("uphone.call.loud"), LOUD_W - 10), Phone.W / 2f, loudY() + 6, can ? 0xFFFFFFFF : 0x77FFFFFF);
     }
 
     /**
@@ -671,6 +692,7 @@ public class CallApp extends App {
                 if (hit(mx, my, activeX(0, group), h - 120, 24)) CallMedia.micMuted = !CallMedia.micMuted;
                 else if (hit(mx, my, activeX(group ? 1 : 2, group), h - 120, 24)) CallMedia.speakerMuted = !CallMedia.speakerMuted;
                 else if (!group && hit(mx, my, activeX(1, false), h - 120, 24)) Calls.enableVideo();
+                else if (Loud.available() && overLoud(mx, my)) Loud.toggle();
                 else if (hit(mx, my, w / 2f, BUTTON_Y, 24)) Calls.end();
                 else return true;
             } else if (hit(mx, my, w / 2f, h - 100, 24)) Calls.end();

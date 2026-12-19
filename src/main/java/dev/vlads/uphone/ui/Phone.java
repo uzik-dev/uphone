@@ -301,6 +301,7 @@ public final class Phone {
             if (app.overlay()) appAnim.set(0); // the app grows out of its icon in the folder
         }
         app = next;
+        if (!next.overlay()) dev.vlads.uphone.apps.Usage.opened((next instanceof dev.vlads.uphone.apps.TabsApp tabs ? tabs.current() : next).id);
         edit.stop();
         shade.open(false);
         if (!next.overlay()) { // a folder is not one of the recent apps
@@ -379,6 +380,7 @@ public final class Phone {
         edit.stop();
         shade.open(false);
         if (app != null) app.hidden();
+        dev.vlads.uphone.apps.Usage.closed();
         appAnim.go(0);
     }
 
@@ -1864,6 +1866,12 @@ public final class Phone {
         float x = left + cell[1] * width, y = GRID_TOP + cell[2] * ROW;
         return cell[3] == 1 ? new float[]{x + (width - ICON) / 2f, y, ICON, ICON}
                 : new float[]{x + 4, y - 3, cell[3] * width - 8, 60};
+    }
+
+    /** Where something dropped at a point of the display lands on the home screen: page, column, row. */
+    public int[] homeSquare(double mx, double my) {
+        int[] square = squareAt(mx, my, 1, dockSide());
+        return new int[]{Math.max(0, shownPage()), square[0], square[1]};
     }
 
     /** The square of the home page under a point of the display: column and row, for something {@code span} wide. */

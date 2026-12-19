@@ -42,6 +42,8 @@ final class PhotoEditor {
     /** The longer side of the picture the marker is painted into. */
     private static final int LAYER = 768;
     private static final float SMALLEST = 0.4f, LARGEST = 4;
+    /** Width of the two small buttons that stand beside the field while words are picked. */
+    private static final float CHIPS = 70;
     private static final Identifier PAINT = UPhone.id("editor/paint");
 
     /** A line of the marker: points 0..1 of the picture. */
@@ -50,8 +52,10 @@ final class PhotoEditor {
 
     /** Words standing with their middle at (x, y), 0..1 of the picture. */
     private static final class Words {
-        final int ink;
-        final String text;
+        int ink;
+        String text;
+        /** The ground behind the words: 0 none, 1 dark, 2 light, 3 the ink itself. */
+        int back;
         float x, y, size = 1;
 
         Words(int ink, String text, float x, float y) {
@@ -64,8 +68,33 @@ final class PhotoEditor {
         Words copy() {
             Words w = new Words(ink, text, x, y);
             w.size = size;
+            w.back = back;
             return w;
         }
+    }
+
+    private static double luma(int color) {
+        return 0.299 * (color >> 16 & 0xFF) + 0.587 * (color >> 8 & 0xFF) + 0.114 * (color & 0xFF);
+    }
+
+    /** The colour of the letters: the ink, unless it would vanish into its own ground. */
+    private static int letters(Words t) {
+        return switch (t.back) {
+            case 1 -> luma(t.ink) < 60 ? 0xFFFFFFFF : t.ink; // black ink on a dark ground
+            case 2 -> luma(t.ink) > 200 ? 0xFF000000 : t.ink; // white or yellow ink on a light one
+            case 3 -> luma(t.ink) > 150 ? 0xFF000000 : 0xFFFFFFFF; // on the ink's own colour
+            default -> t.ink;
+        };
+    }
+
+    /** The ground behind words, as ARGB; 0 for none. */
+    private static int ground(Words t) {
+        return switch (t.back) {
+            case 1 -> 0xB3000000;
+            case 2 -> 0xD9FFFFFF;
+            case 3 -> t.ink;
+            default -> 0;
+        };
     }
 
     private final Gallery.Photo source;
@@ -137,9 +166,17 @@ final class PhotoEditor {
         }
         g.disableScissor();
         if (writing) {
-            Draw.roundRect(g, 8, FIELD_Y - 6, w - 16, 20, 10, 0xFF2C2C2E);
+            float room = picked != null ? w - 16 - CHIPS : w - 16;
+            Draw.roundRect(g, 8, FIELD_Y - 6, room, 20, 10, 0xFF2C2C2E);
             words.placeholder = App.tr(picked != null ? "uphone.photos.words_move" : "uphone.photos.words_hint");
-            words.render(g, 16, FIELD_Y, w - 32, 0xFFFFFFFF, 0xFF8E8E93);
+            words.render(g, 16, FIELD_Y, room - 16, 0xFFFFFFFF, 0xFF8E8E93);
+            if (picked != null) { // the ground behind the picked words, and taking them off
+                float x = 8 + room + 4;
+                Draw.roundRect(g, x, FIELD_Y - 6, 38, 20, 10, picked.back == 0 ? 0xFF2C2C2E : 0xFF0A84FF);
+                Draw.centered(g, Draw.fit(App.tr("uphone.photos.back"), 34), x + 19, FIELD_Y, 0xFFFFFFFF);
+                Draw.roundRect(g, x + 42, FIELD_Y - 6, 20, 20, 10, 0xFF2C2C2E);
+                Draw.centered(g, "×", x + 52, FIELD_Y, 0xFFFF453A);
+            }
         } else {
             Draw.centered(g, Draw.fit(App.tr("uphone.photos.draw_hint"), w - 16), w / 2f, FIELD_Y, 0xFF8E8E93);
         }
@@ -165,8 +202,15 @@ final class PhotoEditor {
 
     private void draw(GuiGraphicsExtractor g, Words t) {
         float s = scale(t), cx = bx + t.x * bw, y = by + t.y * bh - 4 * s;
-        Draw.centered(g, t.text, cx + 0.6f, y + 0.6f, s, t.ink == 0xFF000000 ? 0xFFFFFFFF : 0xFF000000);
-        Draw.centered(g, t.text, cx, y, s, t.ink);
+        int ground = ground(t), color = letters(t);
+        if (ground != 0) {
+            float[] box = box(t);
+            float pad = 2.5f * s;
+            Draw.roundRect(g, box[0] - pad, box[1] - pad, box[2] + 2 * pad, box[3] + 2 * pad, 3 * s, ground);
+        } else {
+            Draw.centered(g, t.text, cx + 0.6f, y + 0.6f, s, color == 0xFF000000 ? 0xFFFFFFFF : 0xFF000000);
+        }
+        Draw.centered(g, t.text, cx, y, s, color);
     }
 
     private float[] at(double mx, double my) {
@@ -178,6 +222,7 @@ final class PhotoEditor {
         int w = Phone.W;
         if (my >= Phone.STATUS + 22 && my < TOP - 2) {
             ink = Math.max(0, Math.min(INKS.length - 1, (int) ((mx - 8) / ((w - 16f) / INKS.length))));
+            if (writing && picked != null) picked.ink = INKS[ink]; // words that are already down change colour
         } else if (my >= BUTTON_Y && my < BUTTON_Y + 24) {
             int i = Math.max(0, Math.min(2, (int) ((mx - 8) / ((w - 32) / 3f + 8))));
             if (i == 0) {
@@ -185,9 +230,19 @@ final class PhotoEditor {
             } else if (i == 1) {
                 writing = !writing;
                 words.focus(writing);
+                words.set("");
                 picked = null;
             } else {
                 save(saved);
+            }
+        } else if (writing && picked != null && my >= FIELD_Y - 6 && my < FIELD_Y + 14 && mx >= w - 8 - CHIPS) {
+            if (mx < w - 8 - CHIPS + 42) {
+                picked.back = (picked.back + 1) % 4;
+            } else {
+                texts.remove(picked);
+                order.remove(picked);
+                picked = null;
+                words.set("");
             }
         } else if (writing && my >= FIELD_Y - 6 && my < FIELD_Y + 14) {
             words.focus(true);
@@ -218,21 +273,25 @@ final class PhotoEditor {
             float[] box = box(texts.get(i));
             if (!Draw.inside(mx, my, box[0] - 4, box[1] - 4, box[2] + 8, box[3] + 8)) continue;
             held = picked = texts.get(i);
+            words.set(picked.text); // typing now changes these words
+            words.focus(true);
+            for (int k = 0; k < INKS.length; k++) if (INKS[k] == picked.ink) ink = k;
             sizing = false;
             grabX = (float) (mx - bx) / bw - held.x;
             grabY = (float) (my - by) / bh - held.y;
             return;
         }
         if (!Draw.inside(mx, my, bx, by, bw, bh)) return;
-        if (words.value().isBlank()) {
+        if (picked != null) { // a tap beside picked words lets go of them, to type new ones
             picked = null;
+            words.set("");
             return;
         }
+        if (words.value().isBlank()) return;
         float[] p = at(mx, my);
         picked = new Words(INKS[ink], words.value().strip(), p[0], p[1]);
         texts.add(picked);
         order.add(picked);
-        words.set("");
     }
 
     void drag(double mx, double my) {
@@ -337,11 +396,22 @@ final class PhotoEditor {
             words.focus(false);
             return true;
         }
-        return words.key(event);
+        boolean used = words.key(event);
+        edited();
+        return used;
     }
 
     boolean chr(CharacterEvent event) {
-        return words.chr(event);
+        boolean used = words.chr(event);
+        edited();
+        return used;
+    }
+
+    /** What is typed goes into the picked words as it is typed; emptied, they keep what they had. */
+    private void edited() {
+        if (picked == null) return;
+        String v = words.value().strip();
+        if (!v.isEmpty()) picked.text = v;
     }
 
     private void save(Consumer<Gallery.Photo> saved) {
@@ -386,10 +456,17 @@ final class PhotoEditor {
             g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, Math.max(10, Math.round(WORDS * h * t.size))));
             int x = Math.round(t.x * w - g.getFontMetrics().stringWidth(t.text) / 2f);
             int y = Math.round(t.y * h + g.getFontMetrics().getAscent() * 0.35f);
-            int shadow = Math.max(1, h / 300);
-            g.setColor(t.ink == 0xFF000000 ? Color.WHITE : Color.BLACK);
-            g.drawString(t.text, x + shadow, y + shadow);
-            g.setColor(new Color(t.ink));
+            int shadow = Math.max(1, h / 300), color = letters(t), ground = ground(t);
+            if (ground != 0) {
+                var m = g.getFontMetrics();
+                int pad = Math.round(m.getHeight() * 0.22f);
+                g.setColor(new Color(ground, true));
+                g.fillRoundRect(x - pad, y - m.getAscent() - pad / 2, m.stringWidth(t.text) + 2 * pad, m.getHeight() + pad, pad, pad);
+            } else {
+                g.setColor(color == 0xFF000000 ? Color.WHITE : Color.BLACK);
+                g.drawString(t.text, x + shadow, y + shadow);
+            }
+            g.setColor(new Color(color));
             g.drawString(t.text, x, y);
         }
         g.dispose();

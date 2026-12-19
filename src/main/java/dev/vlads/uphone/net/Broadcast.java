@@ -103,11 +103,24 @@ public final class Broadcast {
     /** A block of the own file as it is being played, 16 kHz mono. From the music thread. */
     public static void audio(short[] block) {
         Radio.music(block);
+        if (Loud.active() || Loud.talkTarget() != null) return; // the voice of a call goes out in its place
+        send(block);
+    }
+
+    /** A block of the voice of a call on speaker, or of a player speaking into one, 16 kHz mono. From a microphone thread. */
+    public static void voice(short[] block) {
+        send(block);
+    }
+
+    private static void send(short[] block) {
         if (!listened) return;
-        byte[] sound = Adpcm.encode(block, block.length, step);
-        byte[] out = new byte[sound.length + 1];
+        byte[] out;
+        synchronized (step) {
+            byte[] sound = Adpcm.encode(block, block.length, step);
+            out = new byte[sound.length + 1];
+            System.arraycopy(sound, 0, out, 1, sound.length);
+        }
         out[0] = OWN_SOUND;
-        System.arraycopy(sound, 0, out, 1, sound.length);
         Relay.sendMedia(out);
     }
 
@@ -125,9 +138,13 @@ public final class Broadcast {
             told = listened = false;
             return;
         }
-        int what = PhoneConfig.get().headphones ? NOTHING : playing; // in headphones nobody else hears
+        String speakingInto = Loud.talkTarget(); // the own voice goes to a call on speaker beside, to nobody else
+        boolean loud = Loud.active(); // the call comes out loud
+        int what = speakingInto != null || loud ? FILE : PhoneConfig.get().headphones ? NOTHING : playing; // in headphones nobody else hears
         List<String> near = new ArrayList<>();
-        if (what != NOTHING && mc.level != null && mc.player != null) {
+        if (speakingInto != null) {
+            near.add(speakingInto);
+        } else if (what != NOTHING && mc.level != null && mc.player != null) {
             for (AbstractClientPlayer p : mc.level.players()) {
                 if (p == mc.player || mc.player.distanceTo(p) > REACH) continue;
                 String nick = p.getGameProfile().name();
@@ -142,7 +159,7 @@ public final class Broadcast {
             return;
         }
         long now = System.currentTimeMillis();
-        sing(near, now);
+        if (speakingInto == null && !loud) sing(near, now);
         if (!told || what != toldDisc || now - toldAt >= TELL_EVERY_MS) {
             send(near, what);
             told = true;
@@ -213,6 +230,8 @@ public final class Broadcast {
         if (length == 0 || data.length <= at + 4 || data.length - at > 4096) return;
         String nick = new String(data, 2, length, StandardCharsets.US_ASCII).toLowerCase(Locale.ROOT);
         try {
+            short[] block = Adpcm.decode(data, at);
+            Loud.beside(nick, block); // a player beside a call on speaker, who is holding their key: heard in the call too
             synchronized (SOURCES) {
                 if (world == null) return;
                 Source s = source(nick);
@@ -224,7 +243,7 @@ public final class Broadcast {
                     s.speaker = new Speaker(Mic.RATE, 1, 25, 5);
                     s.speaker.volume(0); // the next tick sets it
                 }
-                s.speaker.play(Adpcm.decode(data, at));
+                s.speaker.play(block);
             }
         } catch (RuntimeException e) {
             UPhone.LOG.debug("Bad music frame", e);

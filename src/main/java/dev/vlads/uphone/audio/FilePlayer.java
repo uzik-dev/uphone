@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.Locale;
+import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
 /**
@@ -42,6 +43,16 @@ public final class FilePlayer implements AutoCloseable {
     /** Set for the music the player listens to; ringtones stay as they are. */
     public volatile boolean equalize;
     private final Equalizer equalizer = new Equalizer();
+    /** The connection of a stream while it is read, so {@link #close} can cut a read that waits for data. */
+    private volatile InputStream open;
+    private volatile boolean paused, seekable;
+    /** A jump asked for, in seconds into the track; negative for none. Taken up by the reading thread. */
+    private volatile double seekTo = -1;
+    /** Where in the track the sound card was when {@code baseSamples} had been played: the clock for {@link #position()}. */
+    private volatile double base;
+    private volatile long baseSamples;
+    /** Reading thread: where in the track the next frame lies. */
+    private double clock;
 
     /** {@code heard} gets the blocks on the player's own thread, each when its time has come. */
     public FilePlayer(Path file, float volume, Consumer<short[]> heard) {
@@ -52,12 +63,38 @@ public final class FilePlayer implements AutoCloseable {
         t.start();
     }
 
+    /**
+     * Plays an MP3 stream, such as one from the internet. {@code source} is called on the reading thread, never on the
+     * caller's, because opening a connection can take a while. What is read is dropped once played: nothing is saved.
+     */
+    public FilePlayer(Callable<InputStream> source, float volume, Consumer<short[]> heard) {
+        this.volume = volume;
+        this.heard = heard;
+        Thread t = new Thread(() -> read(source), "UPhone stream");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void read(Callable<InputStream> source) {
+        read("stream", () -> mp3(() -> new BufferedInputStream(source.call(), 64 * 1024)));
+    }
+
     private void read(Path file) {
-        try {
+        read(file.toString(), () -> {
             String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-            if (name.endsWith(".mp3")) mp3(file);
+            if (name.endsWith(".mp3")) mp3(() -> new BufferedInputStream(Files.newInputStream(file)));
             else if (name.endsWith(".ogg")) ogg(file);
             else wav(file);
+        });
+    }
+
+    private interface Reading {
+        void run() throws Exception;
+    }
+
+    private void read(String what, Reading reading) {
+        try {
+            reading.run();
             if (!closed && speaker != null) {
                 if (filled > 0) {
                     short[] rest = java.util.Arrays.copyOf(piece, filled);
@@ -73,7 +110,8 @@ public final class FilePlayer implements AutoCloseable {
         } catch (InterruptedException ignored) {
         } catch (Exception e) {
             failed = true;
-            UPhone.LOG.warn("Could not play {}", file, e);
+            if (closed) return; // a read that was cut by close() is not a failure
+            UPhone.LOG.warn("Could not play {}", what, e);
         } finally {
             // Nothing could be read: let done() say so.
             if (speaker == null) failed = true;
@@ -99,23 +137,79 @@ public final class FilePlayer implements AutoCloseable {
         }
     }
 
-    private void mp3(Path file) throws Exception {
-        try (InputStream in = new BufferedInputStream(Files.newInputStream(file))) {
-            Bitstream stream = new Bitstream(in);
-            try {
-                Decoder decoder = new Decoder();
-                Header header;
-                while (!closed && (header = stream.readFrame()) != null) {
-                    SampleBuffer out = (SampleBuffer) decoder.decodeFrame(header, stream);
-                    if (speaker == null) start(out.getSampleFrequency(), out.getChannelCount());
-                    short[] samples = out.getBuffer();
-                    for (int i = 0, n = out.getBufferLength(); i < n; i++) add(samples[i]);
-                    stream.closeFrame();
-                }
+    /**
+     * Reads MP3 from a source that can be opened again, so a jump back begins anew and skips to the place. A jump
+     * forward only reads on without playing, which is quick.
+     */
+    private void mp3(Callable<InputStream> source) throws Exception {
+        seekable = true;
+        double from = 0;
+        while (!closed) {
+            double again;
+            try (InputStream in = source.call()) {
+                open = in;
+                if (closed) return; // closed while it was being opened
+                again = decode(in, from);
             } finally {
-                stream.close();
+                open = null;
             }
+            if (again < 0) return;
+            from = again;
         }
+    }
+
+    /** Plays from {@code from} seconds; returns -1 at the end, or the second to begin again at after a jump back. */
+    private double decode(InputStream in, double from) throws Exception {
+        Bitstream stream = new Bitstream(in);
+        try {
+            Decoder decoder = new Decoder();
+            Header header;
+            double skipTo = from;
+            clock = 0;
+            while (!closed && (header = stream.readFrame()) != null) {
+                double want = seekTo;
+                if (want >= 0) {
+                    seekTo = -1;
+                    jumped(want);
+                    if (want < clock) return want;
+                    skipTo = want;
+                }
+                double seconds = header.ms_per_frame() / 1000.0;
+                if (clock < skipTo) { // on the way to the place: not decoded, not heard
+                    clock += seconds;
+                    stream.closeFrame();
+                    continue;
+                }
+                SampleBuffer out = (SampleBuffer) decoder.decodeFrame(header, stream);
+                if (speaker == null) {
+                    start(out.getSampleFrequency(), out.getChannelCount());
+                    base = clock;
+                    baseSamples = 0;
+                }
+                short[] samples = out.getBuffer();
+                for (int i = 0, n = out.getBufferLength(); i < n; i++) add(samples[i]);
+                clock += seconds;
+                stream.closeFrame();
+            }
+        } finally {
+            stream.close();
+        }
+        return -1;
+    }
+
+    /** Throws away the sound that was ahead of a jump, and starts the clock at the place jumped to. */
+    private void jumped(double to) {
+        Speaker s = speaker;
+        if (s == null) return;
+        s.flush();
+        filled = 0;
+        ahead.clear();
+        blockFilled = 0;
+        sum = 0;
+        weight = 0;
+        shared = s.played() * Mic.RATE / rate;
+        base = to;
+        baseSamples = s.played();
     }
 
     private void wav(Path file) throws Exception {
@@ -147,6 +241,7 @@ public final class FilePlayer implements AutoCloseable {
         piece = new short[FRAME * channels];
         Speaker s = new Speaker(rate, channels, Integer.MAX_VALUE, 4);
         s.volume(volume);
+        s.pause(paused);
         speaker = s;
         if (closed) s.close();
     }
@@ -205,6 +300,34 @@ public final class FilePlayer implements AutoCloseable {
         if (s != null) s.volume(v);
     }
 
+    /** Holds the sound, or goes on from where it was. */
+    public void pause(boolean on) {
+        paused = on;
+        Speaker s = speaker;
+        if (s != null) s.pause(on);
+    }
+
+    public boolean paused() {
+        return paused;
+    }
+
+    /** Where in the track the sound is, in seconds. */
+    public double position() {
+        Speaker s = speaker;
+        return s == null ? base : base + Math.max(0, s.played() - baseSamples) / (double) rate;
+    }
+
+    /** A track in MP3 can be jumped about in; one in another format only paused. */
+    public boolean seekable() {
+        return seekable && speaker != null;
+    }
+
+    /** Jumps by that many seconds (negative for back), as soon as the reading thread comes to it. */
+    public void seekBy(double seconds) {
+        if (!seekable()) return;
+        seekTo = Math.max(0, position() + seconds);
+    }
+
     /** The track ended, was stopped or could not be played. */
     public boolean done() {
         Speaker s = speaker;
@@ -228,5 +351,12 @@ public final class FilePlayer implements AutoCloseable {
         closed = true;
         Speaker s = speaker;
         if (s != null) s.close();
+        InputStream in = open;
+        if (in != null) {
+            try {
+                in.close(); // a read that waits for data ends now
+            } catch (IOException ignored) {
+            }
+        }
     }
 }

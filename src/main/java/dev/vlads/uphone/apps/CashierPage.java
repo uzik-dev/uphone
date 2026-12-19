@@ -25,6 +25,7 @@ final class CashierPage {
     private static final float TOP = 64, END = Phone.H - 14;
     private static final int RED = 0xFFFF3B30, GREEN = 0xFF34C759, ORANGE = 0xFFFF9500;
 
+    private final TopupList asked = new TopupList();
     private final TextField name = new TextField(16), rate = new TextField(7), cost = new TextField(7);
     /** The list of prices for ore is open; the item whose price is being typed. */
     private boolean pricing;
@@ -231,7 +232,8 @@ final class CashierPage {
             button(g, mx, my, w - 50, y + 44, 34, "×", armed(key) ? RED : Ui.TINT, () -> twice(key, () -> Cashier.answer(o, false)));
             y += 76;
         }
-        y += 6;
+        text(g, tr("uphone.topup.about"), Ui.SECONDARY);
+        y = asked.render(g, y, Float.MAX_VALUE, false) + 6;
         wide(g, mx, my, tr("uphone.cashier.prices"), Ui.TINT, this::openPrices);
         wide(g, mx, my, tr(armed("forget") ? "uphone.cashier.forget_sure" : "uphone.cashier.forget"), armed("forget") ? RED : Ui.TINT,
                 () -> twice("forget", Cashier::forget));
@@ -251,7 +253,7 @@ final class CashierPage {
             h.run().run();
             return true;
         }
-        return false;
+        return Cashier.on() && !Shop.seller() && !pricing && my > TOP && my < END && asked.click(mx, my);
     }
 
     private void save(String value) {
@@ -277,6 +279,7 @@ final class CashierPage {
         scroll = 0;
         armed = "";
         noKey = false;
+        asked.left();
         Cashier.dropKey();
     }
 
