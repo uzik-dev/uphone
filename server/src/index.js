@@ -145,6 +145,13 @@ const CASINO_MIN_BET = 1, CASINO_TOP_BET = 100_000, CASINO_GAP_MS = 500;
 // The casino has a currency of its own, the "uzhi" (ужи), kept as a balance of the place "uzhi". Players swap AR (the "spm"
 // balance) for uzhi and back at the seller's rate (uzhi for one AR; 0 = swapping is off), and take AR out by request.
 const UZHI = "uzhi", CASINO_PLACES = [UZHI], WITHDRAW_PLACES = [ORE_PLACE], MAX_RATE = 100_000, SWAP_GAP_MS = 500;
+// Roulette: one zero (37 pockets), up to 12 bets on a spin, the sum of them is the stake that the top bet limits.
+// A number pays 36 for 1 (35 to 1), red/black, odd/even and low/high pay 2, a dozen pays 3; the zero beats all but a bet on 0.
+const ROULETTE_MAX_BETS = 12;
+const REDS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
+// Video poker (jacks or better, 8/5): five cards, hold some, draw again once. What a hand pays for a bet of 1, by POKER_RANKS.
+const POKER_RANKS = ["none", "jacks", "twopair", "trips", "straight", "flush", "full", "quads", "sflush", "royal"];
+const POKER_PAYS = [0, 1, 2, 3, 4, 5, 8, 25, 50, 250];
 const WITHDRAW_MAX = 100_000, WITHDRAW_GAP_MS = 3000, MAX_OPEN_WITHDRAWALS = 100;
 // A slot reel: six symbols (cherry, lemon, plum, bell, star, seven), the weight of each, and what three alike pay.
 // Two cherries pay 2, one pays nothing. About 94 of every 100 staked come back over a long run.
@@ -351,6 +358,62 @@ function bjTotal(hand) {
 
 const bjNatural = (hand) => hand.length === 2 && bjTotal(hand) === 21;
 
+/** What a roulette bet gets back for a number: its stake times the multiplier, or 0. Null for a bet that makes no sense. */
+function rouletteWin(bet, n) {
+  const { k, v, a } = bet;
+  switch (k) {
+    case "n": return v === n ? a * 36 : 0;
+    case "red": return n > 0 && REDS.has(n) ? a * 2 : 0;
+    case "black": return n > 0 && !REDS.has(n) ? a * 2 : 0;
+    case "odd": return n > 0 && n % 2 === 1 ? a * 2 : 0;
+    case "even": return n > 0 && n % 2 === 0 ? a * 2 : 0;
+    case "low": return n >= 1 && n <= 18 ? a * 2 : 0;
+    case "high": return n >= 19 ? a * 2 : 0;
+    case "dozen": return n > 0 && Math.floor((n - 1) / 12) === v ? a * 3 : 0;
+    default: return null;
+  }
+}
+
+/** The bets of a roulette message, cleaned, or null when anything in them is wrong. */
+function rouletteBets(list) {
+  if (!Array.isArray(list) || list.length < 1 || list.length > ROULETTE_MAX_BETS) return null;
+  const bets = [];
+  for (const b of list) {
+    if (!b || typeof b !== "object" || typeof b.k !== "string" || !Number.isInteger(b.a) || b.a < 1) return null;
+    if (b.v !== undefined && !Number.isInteger(b.v)) return null;
+    const bet = { k: b.k, v: b.v ?? 0, a: b.a };
+    if (bet.k === "n" && !(bet.v >= 0 && bet.v <= 36)) return null;
+    if (bet.k === "dozen" && !(bet.v >= 0 && bet.v <= 2)) return null;
+    if (rouletteWin(bet, 1) === null) return null;
+    bets.push(bet);
+  }
+  return bets;
+}
+
+/** The rank of five cards as an index into POKER_RANKS. */
+function pokerRank(hand) {
+  const ranks = hand.map((c) => c % 13 + 1).sort((a, b) => a - b);
+  const flush = hand.every((c) => Math.floor(c / 13) === Math.floor(hand[0] / 13));
+  const counts = new Map();
+  for (const r of ranks) counts.set(r, (counts.get(r) ?? 0) + 1);
+  const groups = [...counts.values()].sort((a, b) => b - a);
+  const distinct = counts.size === 5;
+  const wheelless = distinct && ranks[4] - ranks[0] === 4;
+  const broadway = distinct && ranks.join() === "1,10,11,12,13";
+  const straight = wheelless || broadway || (distinct && ranks.join() === "1,2,3,4,5");
+  if (straight && flush) return broadway ? 9 : 8;
+  if (groups[0] === 4) return 7;
+  if (groups[0] === 3 && groups[1] === 2) return 6;
+  if (flush) return 5;
+  if (straight) return 4;
+  if (groups[0] === 3) return 3;
+  if (groups[0] === 2 && groups[1] === 2) return 2;
+  if (groups[0] === 2) {
+    for (const [r, n] of counts) if (n === 2 && (r === 1 || r >= 11)) return 1;
+  }
+  return 0;
+}
+
 export class Hub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -422,6 +485,7 @@ export class Hub extends DurableObject {
         CREATE TABLE IF NOT EXISTS casino_rate (k INTEGER PRIMARY KEY CHECK (k = 1), rate INTEGER NOT NULL, base INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS withdrawals (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT NOT NULL COLLATE NOCASE, place TEXT NOT NULL, amount INTEGER NOT NULL, ts INTEGER NOT NULL, UNIQUE (nick, place));
         CREATE TABLE IF NOT EXISTS bj (nick TEXT PRIMARY KEY COLLATE NOCASE, place TEXT NOT NULL, bet INTEGER NOT NULL, deck TEXT NOT NULL, player TEXT NOT NULL, dealer TEXT NOT NULL, doubled INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS vp (nick TEXT PRIMARY KEY COLLATE NOCASE, place TEXT NOT NULL, bet INTEGER NOT NULL, deck TEXT NOT NULL, hand TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS balance_log (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT NOT NULL COLLATE NOCASE, place TEXT NOT NULL, delta INTEGER NOT NULL, by_nick TEXT NOT NULL, why TEXT NOT NULL, ts INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS announces (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, ts INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS cashiers (place TEXT PRIMARY KEY, nick TEXT COLLATE NOCASE, key_hash TEXT, active INTEGER NOT NULL DEFAULT 0, rate INTEGER NOT NULL, sold INTEGER NOT NULL DEFAULT 0, ores INTEGER NOT NULL DEFAULT 0);
@@ -1640,8 +1704,16 @@ export class Hub extends DurableObject {
     const top = this.sql.exec("SELECT max_bet FROM casino_cfg WHERE place = ?", UZHI).toArray()[0]?.max_bet ?? 0;
     const out = this.sql.exec("SELECT amount FROM withdrawals WHERE nick = ? AND place = ?", nick, ORE_PLACE).toArray()[0]?.amount ?? 0;
     const game = this.sql.exec("SELECT nick, place, bet, deck, player, dealer, doubled FROM bj WHERE nick = ?", nick).toArray()[0];
+    const poker = this.sql.exec("SELECT place, bet, hand FROM vp WHERE nick = ?", nick).toArray()[0];
     const balance = { ...this.spinFor(nick).spin.balance, [UZHI]: this.balanceOf(nick, UZHI) };
-    return { casino: { max: { [UZHI]: top }, out: { [ORE_PLACE]: out }, rate: this.casinoRate(), min: CASINO_MIN_BET, wmax: WITHDRAW_MAX, bj: game ? this.bjView(game, null) : null }, balance };
+    return {
+      casino: {
+        max: { [UZHI]: top }, out: { [ORE_PLACE]: out }, rate: this.casinoRate(), min: CASINO_MIN_BET, wmax: WITHDRAW_MAX,
+        bj: game ? this.bjView(game, null) : null,
+        vp: poker ? { place: poker.place, bet: poker.bet, hand: JSON.parse(poker.hand), over: false } : null,
+      },
+      balance,
+    };
   }
 
   /** The player's view of a hand: the dealer's second card stays hidden (-1) until it is over. */
@@ -1673,10 +1745,15 @@ export class Hub extends DurableObject {
     return m.bet;
   }
 
+  /** A hand of blackjack or poker is in play: nothing else is played, and the rate does not change, until it is over. */
+  inPlay(nick) {
+    return this.sql.exec("SELECT 1 FROM bj WHERE nick = ? UNION ALL SELECT 1 FROM vp WHERE nick = ?", nick, nick).toArray().length > 0;
+  }
+
   /** Three reels. The bet leaves the balance and the win comes back in the same step, so nothing is lost between them. */
   slots(ws, nick, m) {
     this.ctx.storage.transactionSync(() => {
-      if (this.sql.exec("SELECT 1 FROM bj WHERE nick = ?", nick).toArray().length) return this.send(ws, { t: "casino_fail", game: "slots", reason: "busy" });
+      if (this.inPlay(nick)) return this.send(ws, { t: "casino_fail", game: "slots", reason: "busy" });
       const bet = this.casinoBet(ws, nick, m, "slots");
       if (bet === null) return;
       const reels = [slotStop(), slotStop(), slotStop()];
@@ -1684,6 +1761,62 @@ export class Hub extends DurableObject {
       const balance = this.moveBalance(nick, m.place, win - bet);
       this.logBalance(nick, m.place, win - bet, "slots");
       this.send(ws, { t: "slots", place: m.place, reels, bet, win, balance });
+    });
+  }
+
+  /** One spin of the wheel with a stake spread over several bets; the stake leaves the balance and the win comes back in one step. */
+  roulette(ws, nick, m) {
+    this.ctx.storage.transactionSync(() => {
+      const fail = (reason) => this.send(ws, { t: "casino_fail", game: "roulette", reason });
+      if (this.inPlay(nick)) return fail("busy");
+      const bets = rouletteBets(m.bets);
+      if (!bets) return fail("bad");
+      const stake = bets.reduce((sum, b) => sum + b.a, 0);
+      const paid = this.casinoBet(ws, nick, { place: m.place, bet: stake }, "roulette");
+      if (paid === null) return;
+      const number = rnd(37);
+      const win = bets.reduce((sum, b) => sum + rouletteWin(b, number), 0);
+      const balance = this.moveBalance(nick, m.place, win - stake);
+      this.logBalance(nick, m.place, win - stake, "roulette");
+      this.send(ws, { t: "roulette", place: m.place, number, bet: stake, win, balance });
+    });
+  }
+
+  /** A new poker hand: five cards, the bet is taken now. The rest of the deck stays here until the draw. */
+  vpDeal(ws, nick, m) {
+    this.ctx.storage.transactionSync(() => {
+      if (this.inPlay(nick)) {
+        this.send(ws, { t: "casino_fail", game: "poker", reason: "busy" });
+        return this.sendCasino(ws, nick);
+      }
+      const bet = this.casinoBet(ws, nick, m, "poker");
+      if (bet === null) return;
+      this.moveBalance(nick, m.place, -bet);
+      const deck = shuffledDeck();
+      const hand = [deck.pop(), deck.pop(), deck.pop(), deck.pop(), deck.pop()];
+      this.sql.exec("INSERT INTO vp (nick, place, bet, deck, hand) VALUES (?, ?, ?, ?, ?)", nick, m.place, bet, JSON.stringify(deck), JSON.stringify(hand));
+      this.send(ws, { t: "vp", place: m.place, bet, hand, over: false, balance: this.balanceOf(nick, m.place) });
+    });
+  }
+
+  /** The draw: the cards not held are replaced once, the hand is paid by its rank and the row goes. */
+  vpDraw(ws, nick, m) {
+    this.ctx.storage.transactionSync(() => {
+      const fail = (reason) => this.send(ws, { t: "casino_fail", game: "poker", reason });
+      const row = this.sql.exec("SELECT place, bet, deck, hand FROM vp WHERE nick = ?", nick).toArray()[0];
+      if (!row) return fail("none");
+      if (!Array.isArray(m.hold) || m.hold.length !== 5 || !m.hold.every((h) => typeof h === "boolean")) return fail("bad");
+      const now = Date.now();
+      if (!this.casinoAt) this.casinoAt = new Map();
+      if (now - (this.casinoAt.get(nick.toLowerCase()) ?? 0) < 250) return fail("fast");
+      this.casinoAt.set(nick.toLowerCase(), now);
+      const deck = JSON.parse(row.deck);
+      const hand = JSON.parse(row.hand).map((c, i) => (m.hold[i] ? c : deck.pop()));
+      const rank = pokerRank(hand), payout = row.bet * POKER_PAYS[rank];
+      const balance = this.moveBalance(nick, row.place, payout);
+      this.logBalance(nick, row.place, payout - row.bet, "poker");
+      this.sql.exec("DELETE FROM vp WHERE nick = ?", nick);
+      this.send(ws, { t: "vp", place: row.place, bet: row.bet, hand, over: true, rank: POKER_RANKS[rank], payout, balance });
     });
   }
 
@@ -1719,7 +1852,7 @@ export class Hub extends DurableObject {
   /** A new hand: two cards each. A natural 21 ends it at once. */
   bjDeal(ws, nick, m) {
     this.ctx.storage.transactionSync(() => {
-      if (this.sql.exec("SELECT 1 FROM bj WHERE nick = ?", nick).toArray().length) {
+      if (this.inPlay(nick)) {
         this.send(ws, { t: "casino_fail", game: "bj", reason: "busy" });
         return this.sendCasino(ws, nick);
       }
@@ -1780,7 +1913,7 @@ export class Hub extends DurableObject {
       this.ctx.storage.transactionSync(() => {
         const row = this.sql.exec("SELECT rate, base FROM casino_rate WHERE k = 1").toArray()[0] ?? { rate: 0, base: 0 };
         if (m.rate > 0 && row.base > 0 && row.base !== m.rate) {
-          if (this.sql.exec("SELECT 1 FROM bj LIMIT 1").toArray().length) { busy = true; return; }
+          if (this.sql.exec("SELECT 1 FROM bj UNION ALL SELECT 1 FROM vp LIMIT 1").toArray().length) { busy = true; return; }
           this.sql.exec("UPDATE balances SET amount = MIN(?, (amount * ?) / ?) WHERE place = ?", MAX_BALANCE, m.rate, row.base, UZHI);
         }
         this.sql.exec("INSERT OR REPLACE INTO casino_rate (k, rate, base) VALUES (1, ?, ?)", m.rate, m.rate > 0 ? m.rate : row.base);
@@ -2363,6 +2496,9 @@ export class Hub extends DurableObject {
         case "slots": return this.slots(ws, nick, m);
         case "bj_deal": return this.bjDeal(ws, nick, m);
         case "bj_act": return this.bjAct(ws, nick, m);
+        case "roulette": return this.roulette(ws, nick, m);
+        case "vp_deal": return this.vpDeal(ws, nick, m);
+        case "vp_draw": return this.vpDraw(ws, nick, m);
         case "wd_ask": return this.withdrawAsk(ws, nick, m);
         case "wd_cancel": return this.withdrawCancel(ws, nick, m);
         case "wd_answer": return this.withdrawAnswer(ws, nick, m);

@@ -13,17 +13,18 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * The casino: slots and blackjack, playing on the balance of the server the player is on (the same one numbers are
- * spun with). The phone only draws: every draw of the cards and the reels is made by the relay. Roulette and poker are
- * on the lobby as "soon". Winnings are taken out by a request that the seller or the cashier pays by hand.
+ * The casino: slots, blackjack, roulette and video poker, playing on the balance of the server the player is on (the same one numbers are
+ * spun with). The phone only draws: every draw of the cards, the reels and the wheel is made by the relay. Winnings are taken out by a request that the seller or the cashier pays by hand.
  */
 public final class CasinoApp extends App {
-    private enum Page {LOBBY, SLOTS, BJ, CASH}
+    private enum Page {LOBBY, SLOTS, BJ, ROULETTE, POKER, CASH}
 
     private static final int BG = 0xFF1A0B12, PANEL = 0xFF2B1220, GOLD = 0xFFE9C46A, GOLD_DARK = 0xFF9A7A22, FELT = 0xFF14603A;
     private static final int GREEN = 0xFF34C759, RED = 0xFFFF453A, MUTED = 0xFFB9A3AE, INK = 0xFF2A1A06;
@@ -38,6 +39,11 @@ public final class CasinoApp extends App {
     private String handSig = "";
     private long overSince;
     private String note = "";
+    /** The bets on the roulette board (they stay for the next spin), and the cards held in the poker hand. */
+    private final List<Casino.Bet> board = new ArrayList<>();
+    private final boolean[] held = new boolean[5];
+    private String pokerSig = "";
+    private long pokerSince;
 
     CasinoApp() {
         super("casino");
@@ -58,6 +64,7 @@ public final class CasinoApp extends App {
         super.open(phone);
         page = Page.LOBBY;
         note = "";
+        board.clear();
         tab = Tab.SWAP;
         Casino.clearFail();
         Casino.refresh();
@@ -79,7 +86,7 @@ public final class CasinoApp extends App {
     @Override
     public boolean back() {
         if (page == Page.LOBBY) return false;
-        if (page == Page.BJ && Casino.hand() != null && !Casino.hand().over()) return true; // a hand in play is not left by a swipe
+        if ((page == Page.BJ || page == Page.POKER) && Casino.inPlay()) return true; // a hand in play is not left by a swipe
         page = Page.LOBBY;
         note = "";
         unfocus();
@@ -117,9 +124,8 @@ public final class CasinoApp extends App {
 
     private static void goldButton(GuiGraphicsExtractor g, float x, float y, float w, float h, String label, boolean on, boolean hover) {
         int base = on ? Draw.mix(GOLD, 0xFFFFFFFF, hover ? 0.22f : 0) : 0xFF5A4650;
-        Draw.roundRect(g, x, y + 1, w, h, h / 2, Draw.mix(base, 0xFF000000, 0.5f));
+        Draw.roundRect(g, x, y + 1.5f, w, h, h / 2, Draw.mix(base, 0xFF000000, 0.45f));
         Draw.roundRect(g, x, y, w, h, h / 2, base);
-        Draw.rect(g, x + h / 2, y + 1.5f, w - h, 1, Draw.mix(base, 0xFFFFFFFF, 0.45f));
         Draw.centered(g, Draw.fit(label, w - 10), x + w / 2, y + h / 2 - 4, on ? INK : 0xFFD9CBD2);
     }
 
@@ -146,11 +152,13 @@ public final class CasinoApp extends App {
             message(g, why, 170);
             return;
         }
-        if (Casino.top(place) < 1 && (page == Page.SLOTS || page == Page.BJ)) page = Page.LOBBY; // shut while it was played
+        if (Casino.top(place) < 1 && page != Page.CASH) page = Page.LOBBY; // shut while it was played
         switch (page) {
             case LOBBY -> lobby(g, place, mx, my);
             case SLOTS -> slots(g, place, mx, my);
             case BJ -> blackjack(g, place, mx, my);
+            case ROULETTE -> roulette(g, place, mx, my);
+            case POKER -> poker(g, place, mx, my);
             case CASH -> cash(g, place, mx, my);
         }
     }
@@ -170,12 +178,12 @@ public final class CasinoApp extends App {
         String[] keys = {"slots", "bj", "roulette", "poker"};
         for (int i = 0; i < keys.length; i++) {
             float y = tileY(i);
-            boolean live = i < 2 && !shut, hover = live && Draw.inside(mx, my, 10, y, w - 20, TILE);
+            boolean live = !shut, hover = live && Draw.inside(mx, my, 10, y, w - 20, TILE);
             Draw.roundRect(g, 10, y, w - 20, TILE, 12, Draw.mix(PANEL, 0xFFFFFFFF, hover ? 0.1f : 0));
             Draw.roundRect(g, 10, y, 4, TILE, 2, live ? GOLD : 0xFF5A4650);
             tileIcon(g, i, 36, y + TILE / 2, live);
             Draw.text(g, Draw.fit(tr("uphone.casino." + keys[i]), w - 80), 58, y + 11, live ? 0xFFFFFFFF : 0xFF8F7C86);
-            Draw.text(g, Draw.fit(tr(live ? "uphone.casino.about." + keys[i] : i < 2 ? "uphone.casino.shut" : "uphone.casino.soon"), w - 80), 58, y + 25, live ? MUTED : 0xFF6E5C66);
+            Draw.text(g, Draw.fit(tr(live ? "uphone.casino.about." + keys[i] : "uphone.casino.shut"), w - 80), 58, y + 25, live ? MUTED : 0xFF6E5C66);
         }
         float y = tileY(4) + 2;
         darkButton(g, 10, y, w - 20, 28, tr("uphone.casino.cash"), Draw.inside(mx, my, 10, y, w - 20, 28));
@@ -221,8 +229,12 @@ public final class CasinoApp extends App {
 
     /** The field and the quick changes under it, from {@code y}; the same on both games. */
     private void betBlock(GuiGraphicsExtractor g, String place, float y, double mx, double my) {
+        betBlock(g, place, y, mx, my, "uphone.casino.bet");
+    }
+
+    private void betBlock(GuiGraphicsExtractor g, String place, float y, double mx, double my, String label) {
         int w = Phone.W;
-        Draw.text(g, tr("uphone.casino.bet"), 14, y, MUTED);
+        Draw.text(g, tr(label), 14, y, MUTED);
         float fy = y + 11, fw = 64;
         Draw.roundRect(g, 10, fy, fw, 22, 11, PANEL);
         bet.placeholder = String.valueOf(Casino.min());
@@ -374,11 +386,11 @@ public final class CasinoApp extends App {
         Draw.text(g, Draw.fit(tr("uphone.casino.twocherry"), w - 24), 12, y + 42, MUTED);
         float by = y + 62;
         betBlock(g, place, by, mx, my);
-        boolean can = betOk(place) && !Casino.waiting() && !reeling && Casino.hand() == null;
+        boolean can = betOk(place) && !Casino.waiting() && !reeling && !Casino.inPlay();
         float sy = by + 40;
         goldButton(g, 10, sy, w - 20, 30, tr("uphone.casino.spin"), can, can && Draw.inside(mx, my, 10, sy, w - 20, 30));
         String bad = failText();
-        if (Casino.hand() != null) bad = tr("uphone.casino.fail.busy");
+        if (Casino.inPlay()) bad = tr("uphone.casino.fail.busy");
         if (!bad.isEmpty()) Draw.centered(g, Draw.fit(bad, w - 20), w / 2f, sy + 36, 0xFFFF9500);
         Draw.centered(g, Draw.fit(tr("uphone.casino.rtp"), w - 20), w / 2f, Phone.H - 36, 0xFF7C6A74);
     }
@@ -500,6 +512,318 @@ public final class CasinoApp extends App {
         }
         String bad = failText();
         if (!bad.isEmpty()) Draw.centered(g, Draw.fit(bad, w - 20), w / 2f, Phone.H - 22, 0xFFFF9500);
+    }
+
+    // ---- roulette ----
+
+    /** The pockets in the order they sit on a European wheel. */
+    private static final int[] WHEEL = {0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26};
+    private static final Set<Integer> REDS = Set.of(1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36);
+    private static final int RL_RED = 0xFFC4262E, RL_BLACK = 0xFF26262F, RL_GREEN = 0xFF1F8A43, RL_PLAIN = 0xFF3A1F2E;
+    private static final float RL_BOARD = TOP + 162, RL_ROW = 15, RL_BET = TOP + 263, RL_BUTTONS = TOP + 303;
+    private static final float WHEEL_R = 70, WHEEL_CY = TOP + 74;
+
+    private record Cell(float x, float y, float w, float h, String kind, int value, String label, int color) {
+    }
+
+    private static int pocketColor(int n) {
+        return n == 0 ? RL_GREEN : REDS.contains(n) ? RL_RED : RL_BLACK;
+    }
+
+    /** Every place on the board where a chip can go. */
+    private static List<Cell> cells() {
+        List<Cell> list = new ArrayList<>();
+        int w = Phone.W;
+        float zw = 14, cw = (w - 20 - zw) / 12f;
+        list.add(new Cell(10, RL_BOARD, zw - 1, RL_ROW * 3 - 1, "n", 0, "0", RL_GREEN));
+        for (int n = 1; n <= 36; n++) {
+            list.add(new Cell(10 + zw + (n - 1) / 3 * cw, RL_BOARD + (2 - (n - 1) % 3) * RL_ROW, cw - 1, RL_ROW - 1, "n", n, Integer.toString(n), pocketColor(n)));
+        }
+        float dy = RL_BOARD + RL_ROW * 3 + 3, dw = (w - 20) / 3f;
+        String[] dozens = {"1-12", "13-24", "25-36"};
+        for (int i = 0; i < 3; i++) list.add(new Cell(10 + i * dw, dy, dw - 2, RL_ROW, "dozen", i, dozens[i], RL_PLAIN));
+        float oy = dy + RL_ROW + 3, ow = (w - 20) / 6f;
+        String[] kinds = {"low", "even", "red", "black", "odd", "high"};
+        String[] labels = {"1-18", tr("uphone.casino.rl.even"), "", "", tr("uphone.casino.rl.odd"), "19-36"};
+        int[] colors = {RL_PLAIN, RL_PLAIN, RL_RED, RL_BLACK, RL_PLAIN, RL_PLAIN};
+        for (int i = 0; i < 6; i++) list.add(new Cell(10 + i * ow, oy, ow - 2, RL_ROW, kinds[i], 0, labels[i], colors[i]));
+        return list;
+    }
+
+    private long boardTotal() {
+        long sum = 0;
+        for (Casino.Bet b : board) sum += b.amount();
+        return sum;
+    }
+
+    private long chip() {
+        return digits(bet.value());
+    }
+
+    /** Whether the bets on the board can be spun now. */
+    private boolean spinnable(String place) {
+        long total = boardTotal();
+        return !board.isEmpty() && total <= Casino.top(place) && total <= Casino.uzhi() && !Casino.waiting() && !Casino.rolling() && !Casino.inPlay();
+    }
+
+    /** A rectangle turned by {@code angle} (clockwise from up) about (cx, cy), its inner edge {@code from} out, {@code to} out, {@code width} wide. */
+    private static void spoke(GuiGraphicsExtractor g, float cx, float cy, double angle, float from, float to, float width, int color) {
+        var pose = g.pose();
+        pose.pushMatrix();
+        pose.translate(cx, cy);
+        pose.rotate((float) angle);
+        Draw.rect(g, -width / 2, -to, width, to - from, color);
+        pose.popMatrix();
+    }
+
+    /** The wheel: a black rim, a wooden track for the ball, the ring of pockets with their numbers set along the radius, a wooden cone with golden spokes and a hub. */
+    private void wheel(GuiGraphicsExtractor g, float cx, float cy, long now) {
+        Casino.Roulette r = Casino.roulette();
+        float rad = WHEEL_R, ringOut = 60, ringIn = 41, mid = 50.5f;
+        Draw.circle(g, cx, cy + 1.5f, rad + 1, 0x66000000);
+        Draw.circle(g, cx, cy, rad, 0xFF0F0F13);
+        Draw.circle(g, cx, cy, rad - 1.2f, 0xFF2B2B33);
+        Draw.circle(g, cx, cy, rad - 2.6f, 0xFF121216);
+        Draw.circle(g, cx, cy, 66.5f, 0xFF3E200E);
+        Draw.circle(g, cx, cy, 64.5f, 0xFF6B3A1E);
+        Draw.circle(g, cx, cy, 63.5f, 0xFF7C4724);
+        Draw.circle(g, cx, cy, ringOut + 1, 0xFFC9A24A);
+        Draw.circle(g, cx, cy, ringOut, 0xFF1A1010);
+        double t = r == null ? 0 : Math.min(now - r.at(), Casino.BALL_MS + 800);
+        double rot = t * 0.0006, step = 2 * Math.PI / WHEEL.length;
+        for (int k = 0; k < WHEEL.length; k++) {
+            double a = rot + k * step;
+            int color = pocketColor(WHEEL[k]);
+            for (int sl = 0; sl < 4; sl++) { // a wedge, as four slices that widen outwards
+                float from = ringIn + (ringOut - ringIn) * sl / 4f, to = ringIn + (ringOut - ringIn) * (sl + 1) / 4f;
+                spoke(g, cx, cy, a, from, to + 0.4f, (float) (step * to) - 0.5f, color);
+            }
+        }
+        for (int k = 0; k < WHEEL.length; k++) { // the dividers
+            spoke(g, cx, cy, rot + (k + 0.5) * step, ringIn, ringOut, 0.9f, 0xFFC9A24A);
+        }
+        for (int k = 0; k < WHEEL.length; k++) { // the numbers: upright at the sides, turned to read upwards at the top and bottom, so that every pixel stays sharp
+            double a = rot + k * step, d = ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+            boolean vertical = d < Math.PI / 4 || d > 7 * Math.PI / 4 || (d > 3 * Math.PI / 4 && d < 5 * Math.PI / 4);
+            String label = Integer.toString(WHEEL[k]);
+            var pose = g.pose();
+            pose.pushMatrix();
+            pose.translate(Math.round(cx + (float) Math.sin(a) * mid), Math.round(cy - (float) Math.cos(a) * mid));
+            if (vertical) pose.rotate((float) (-Math.PI / 2));
+            Draw.text(g, label, -Math.round(net.minecraft.client.Minecraft.getInstance().font.width(label) / 2f), -4, 0xFFFFFFFF);
+            pose.popMatrix();
+        }
+        Draw.circle(g, cx, cy, ringIn, 0xFFC9A24A);
+        Draw.circle(g, cx, cy, ringIn - 0.8f, 0xFF6B3A1E);
+        Draw.circle(g, cx, cy, 36, 0xFF7C4724);
+        Draw.circle(g, cx, cy, 26, 0xFF8A5530);
+        Draw.circle(g, cx, cy, 25, 0xFF744222);
+        for (int i = 0; i < 4; i++) spoke(g, cx, cy, rot + i * Math.PI / 2 + Math.PI / 4, 6, 39, 2.2f, 0xFFB98A24);
+        for (int i = 0; i < 4; i++) spoke(g, cx, cy, rot + i * Math.PI / 2 + Math.PI / 4, 6, 39, 0.9f, 0xFFF2D77A);
+        Draw.circle(g, cx, cy, 9, 0xFF8A6418);
+        Draw.circle(g, cx, cy, 8, 0xFFE9C46A);
+        Draw.circle(g, cx, cy, 5, 0xFFB98A24);
+        Draw.circle(g, cx, cy, 3, 0xFFF2D77A);
+        Draw.circle(g, cx - 1, cy - 1, 1, 0xFFFFFFFF);
+        Draw.circle(g, cx, cy - rad + 4.5f, 1.8f, 0xFFE9C46A); // the mark at the top
+        if (r == null) return;
+        int k = 0;
+        while (k < WHEEL.length && WHEEL[k] != r.number()) k++;
+        double p = (now - r.at()) / (double) Casino.BALL_MS, target = rot + k * step;
+        double a = target + (1 - Anim.easeOutCubic((float) Math.min(p, 1))) * 2 * Math.PI * 4;
+        float br = p < 0.75 ? 62 : Anim.lerp(62, 58, (float) Math.min(1, (p - 0.75) / 0.25));
+        float bx = cx + (float) Math.sin(a) * br, by = cy - (float) Math.cos(a) * br;
+        Draw.circle(g, bx + 0.6f, by + 0.9f, 3, 0x77000000);
+        Draw.circle(g, bx, by, 2.8f, 0xFFF4F4F4);
+        Draw.circle(g, bx - 0.8f, by - 0.8f, 0.9f, 0xFFFFFFFF);
+    }
+
+    private void roulette(GuiGraphicsExtractor g, String place, double mx, double my) {
+        int w = Phone.W;
+        long now = System.currentTimeMillis();
+        wheel(g, w / 2f, WHEEL_CY, now);
+        Casino.Roulette r = Casino.roulette();
+        float ry = TOP + 148;
+        if (r == null) {
+            Draw.centered(g, Draw.fit(tr("uphone.casino.rl.hint"), w - 16), w / 2f, ry, MUTED);
+        } else if (Casino.rolling()) {
+            Draw.centered(g, "···", w / 2f, ry, MUTED);
+        } else {
+            String color = tr(r.number() == 0 ? "uphone.casino.rl.zero" : REDS.contains(r.number()) ? "uphone.casino.rl.red" : "uphone.casino.rl.black");
+            boolean win = r.win() > 0;
+            String text = tr(win ? "uphone.casino.rl.won" : "uphone.casino.rl.lost", r.number(), color, r.win());
+            Draw.centered(g, Draw.fit(text, w - 16), w / 2f, ry, win ? ((now / 220) % 2 == 0 ? 0xFFFFFFFF : GOLD) : 0xFF9C8791);
+        }
+        boolean editable = !Casino.rolling();
+        for (Cell c : cells()) {
+            boolean hover = editable && Draw.inside(mx, my, c.x(), c.y(), c.w() + 1, c.h() + 1);
+            Draw.rect(g, c.x(), c.y(), c.w(), c.h(), Draw.mix(c.color(), 0xFFFFFFFF, hover ? 0.25f : 0));
+            if (!c.label().isEmpty()) Draw.centered(g, c.label(), c.x() + c.w() / 2, c.y() + c.h() / 2 - 4, 0xFFFFFFFF);
+        }
+        for (Casino.Bet b : board) {
+            for (Cell c : cells()) {
+                if (!c.kind().equals(b.kind()) || c.value() != b.value()) continue;
+                float chx = c.x() + c.w() - 3.5f, chy = c.y() + c.h() - 3.5f;
+                Draw.circle(g, chx, chy, 3.6f, 0xFF2A1A06);
+                Draw.circle(g, chx, chy, 2.8f, GOLD);
+                break;
+            }
+        }
+        float sy = RL_BOARD + RL_ROW * 3 + 3 + (RL_ROW + 3) * 2 + 3;
+        Draw.centered(g, Draw.fit(board.isEmpty() ? tr("uphone.casino.rl.none") : tr("uphone.casino.rl.bets", board.size(), boardTotal(), cur(place)), w - 16), w / 2f, sy, board.isEmpty() ? MUTED : GOLD);
+        betBlock(g, place, RL_BET, mx, my, "uphone.casino.chip");
+        boolean can = spinnable(place);
+        float clearW = 62;
+        darkButton(g, 10, RL_BUTTONS, clearW, 28, tr("uphone.casino.clear"), !board.isEmpty() && editable && Draw.inside(mx, my, 10, RL_BUTTONS, clearW, 28));
+        goldButton(g, 10 + clearW + 6, RL_BUTTONS, w - 26 - clearW, 28, tr("uphone.casino.spin"), can, can && Draw.inside(mx, my, 10 + clearW + 6, RL_BUTTONS, w - 26 - clearW, 28));
+        String bad = failText();
+        if (Casino.inPlay()) bad = tr("uphone.casino.fail.busy");
+        else if (bad.isEmpty() && boardTotal() > Casino.top(place)) bad = tr("uphone.casino.fail.top");
+        else if (bad.isEmpty() && boardTotal() > Casino.uzhi()) bad = tr("uphone.casino.fail.poor");
+        if (!bad.isEmpty()) Draw.centered(g, Draw.fit(bad, w - 20), w / 2f, RL_BUTTONS + 34, 0xFFFF9500);
+        Draw.centered(g, Draw.fit(tr("uphone.casino.rl.rtp"), w - 20), w / 2f, Phone.H - 26, 0xFF7C6A74);
+    }
+
+    private boolean clickRoulette(String place, double mx, double my) {
+        int w = Phone.W;
+        if (betClick(place, mx, my, RL_BET)) return true;
+        float clearW = 62;
+        if (Draw.inside(mx, my, 10, RL_BUTTONS, clearW, 28)) {
+            if (!Casino.rolling() && !board.isEmpty()) {
+                board.clear();
+                phone.click();
+            }
+            return true;
+        }
+        if (Draw.inside(mx, my, 10 + clearW + 6, RL_BUTTONS, w - 26 - clearW, 28)) {
+            if (spinnable(place) && Casino.spinWheel(place, List.copyOf(board))) {
+                unfocus();
+                phone.click();
+            }
+            return true;
+        }
+        if (Casino.rolling()) return false;
+        for (Cell c : cells()) {
+            if (!Draw.inside(mx, my, c.x(), c.y(), c.w() + 1, c.h() + 1)) continue;
+            unfocus();
+            long amount = chip();
+            if (amount < Casino.min()) return true;
+            int at = -1;
+            for (int i = 0; i < board.size(); i++) if (board.get(i).kind().equals(c.kind()) && board.get(i).value() == c.value()) at = i;
+            if (at < 0 && board.size() >= 12) return true;
+            if (boardTotal() + amount > Casino.top(place) || boardTotal() + amount > Casino.uzhi()) return true;
+            if (at < 0) board.add(new Casino.Bet(c.kind(), c.value(), amount));
+            else board.set(at, new Casino.Bet(c.kind(), c.value(), board.get(at).amount() + amount));
+            phone.click();
+            return true;
+        }
+        return false;
+    }
+
+    // ---- video poker ----
+
+    private static final String[] PK_RANKS = {"royal", "sflush", "quads", "full", "flush", "straight", "trips", "twopair", "jacks"};
+    private static final String[] PK_PAYS = {"×250", "×50", "×25", "×8", "×5", "×4", "×3", "×2", "×1"};
+    private static final float PK_CARDS = TOP + 112, PK_CONTROLS = TOP + 264;
+
+    private static float pokerX(int i) {
+        float step = CW + 4;
+        return (Phone.W - (CW + step * 4)) / 2 + i * step;
+    }
+
+    private void poker(GuiGraphicsExtractor g, String place, double mx, double my) {
+        int w = Phone.W;
+        long now = System.currentTimeMillis();
+        Casino.Poker hand = Casino.poker();
+        Draw.roundRect(g, 4, TOP - 4, w - 8, 252, 30, Draw.mix(FELT, 0xFF000000, 0.2f));
+        Draw.roundRect(g, 6, TOP - 2, w - 12, 248, 28, FELT);
+        for (float x = 16; x < w - 16; x += 6) Draw.rect(g, x, TOP + 10, 1, 224, (int) (x / 6) % 2 == 0 ? 0x0CFFFFFF : 0x08000000);
+        boolean open = hand != null && !hand.over();
+        if (open) {
+            String sig = hand.hand().toString();
+            if (!sig.equals(pokerSig)) { // a new deal: the cards fly in again and nothing is held
+                pokerSig = sig;
+                seen.clear();
+                shownValue.clear();
+                flipped.clear();
+                java.util.Arrays.fill(held, false);
+                pokerSince = 0;
+            }
+        }
+        if (hand != null && hand.over() && pokerSince == 0) pokerSince = now;
+        for (int i = 0; i < PK_RANKS.length; i++) {
+            boolean won = hand != null && hand.over() && PK_RANKS[i].equals(hand.rank()) && now - pokerSince > 600;
+            float y = TOP + 6 + i * 10.5f;
+            Draw.text(g, Draw.fit(tr("uphone.casino.pk.rank." + PK_RANKS[i]), w - 70), 16, y, won ? GOLD : 0xFFB7E4C7);
+            Draw.right(g, PK_PAYS[i], w - 16, y, won ? GOLD : 0xFFB7E4C7);
+        }
+        if (hand != null) {
+            for (int i = 0; i < 5; i++) {
+                int c = hand.hand().get(i);
+                if (open && held[i]) Draw.roundRect(g, pokerX(i) - 2, PK_CARDS - 2, CW + 4, CH + 4, 6, GOLD);
+                card(g, "v" + i + "_" + c, c, pokerX(i), PK_CARDS, now, hand.over() ? 0L : i * 110L);
+                if (open && held[i]) {
+                    Draw.rect(g, pokerX(i) - 1, PK_CARDS + CH + 3, CW + 2, 2, GOLD);
+                    Draw.centered(g, tr("uphone.casino.pk.held"), pokerX(i) + CW / 2, PK_CARDS + CH + 7, GOLD);
+                }
+            }
+            Draw.centered(g, Draw.fit(tr("uphone.casino.stake", hand.bet(), cur(place)), w - 20), w / 2f, TOP + 182, GOLD);
+            if (open) {
+                Draw.centered(g, Draw.fit(tr("uphone.casino.pk.hint"), w - 20), w / 2f, TOP + 200, 0xFFB7E4C7);
+            } else {
+                if (now - pokerSince > 600) {
+                    boolean win = hand.payout() > 0;
+                    String text = win ? tr("uphone.casino.pk.won", tr("uphone.casino.pk.rank." + hand.rank()), hand.payout()) : tr("uphone.casino.lost");
+                    Draw.roundRect(g, 14, TOP + 196, w - 28, 26, 13, win ? 0xFF1F8A43 : 0xFF8A1F2B);
+                    Draw.centered(g, Draw.fit(text, w - 40), w / 2f, TOP + 205, 0xFFFFFFFF);
+                }
+            }
+        } else {
+            Draw.centered(g, Draw.fit(tr("uphone.casino.pk.rules"), w - 24), w / 2f, TOP + 130, 0xFFB7E4C7);
+            Draw.centered(g, Draw.fit(tr("uphone.casino.pk.rules2"), w - 24), w / 2f, TOP + 144, 0xFFB7E4C7);
+        }
+        float y = PK_CONTROLS;
+        if (open) {
+            boolean on = !Casino.waiting();
+            goldButton(g, 10, y, w - 20, 28, tr("uphone.casino.pk.draw"), on, on && Draw.inside(mx, my, 10, y, w - 20, 28));
+        } else {
+            betBlock(g, place, y - 4, mx, my);
+            boolean can = betOk(place) && !Casino.waiting() && !Casino.inPlay();
+            float by = y + 34;
+            goldButton(g, 10, by, w - 20, 28, tr(hand != null ? "uphone.casino.again" : "uphone.casino.deal"), can, can && Draw.inside(mx, my, 10, by, w - 20, 28));
+        }
+        String bad = failText();
+        if (!bad.isEmpty()) Draw.centered(g, Draw.fit(bad, w - 20), w / 2f, Phone.H - 22, 0xFFFF9500);
+    }
+
+    private boolean clickPoker(String place, double mx, double my) {
+        int w = Phone.W;
+        Casino.Poker hand = Casino.poker();
+        boolean open = hand != null && !hand.over();
+        float y = PK_CONTROLS;
+        if (open) {
+            for (int i = 0; i < 5; i++) {
+                if (Draw.inside(mx, my, pokerX(i), PK_CARDS, CW, CH + 12)) {
+                    held[i] = !held[i];
+                    phone.click();
+                    return true;
+                }
+            }
+            if (Draw.inside(mx, my, 10, y, w - 20, 28)) {
+                if (Casino.pokerDraw(held.clone())) phone.click();
+                return true;
+            }
+            return false;
+        }
+        if (betClick(place, mx, my, y - 4)) return true;
+        if (Draw.inside(mx, my, 10, y + 34, w - 20, 28)) {
+            if (betOk(place) && !Casino.inPlay() && Casino.pokerDeal(place, betValue(place))) {
+                unfocus();
+                phone.click();
+            }
+            return true;
+        }
+        return false;
     }
 
     // ---- the cash desk ----
@@ -667,9 +991,9 @@ public final class CasinoApp extends App {
         Casino.clearFail();
         switch (page) {
             case LOBBY -> {
-                for (int i = 0; i < 2; i++) {
+                for (int i = 0; i < 4; i++) {
                     if (Casino.top(place) >= 1 && Draw.inside(mx, my, 10, tileY(i), w - 20, TILE)) {
-                        page = i == 0 ? Page.SLOTS : Page.BJ;
+                        page = new Page[]{Page.SLOTS, Page.BJ, Page.ROULETTE, Page.POKER}[i];
                         if (bet.value().isEmpty()) bet.set(String.valueOf(Math.max(Casino.min(), Math.min(Casino.top(place), Casino.uzhi() > 0 ? Math.min(10, Casino.uzhi()) : 10))));
                         phone.click();
                         return true;
@@ -685,7 +1009,7 @@ public final class CasinoApp extends App {
                 if (betClick(place, mx, my, slotsBetY())) return true;
                 float sy = slotsBetY() + 40;
                 if (Draw.inside(mx, my, 10, sy, w - 20, 30)) {
-                    if (betOk(place) && !Casino.reeling() && Casino.hand() == null && Casino.spin(place, betValue(place))) {
+                    if (betOk(place) && !Casino.reeling() && !Casino.inPlay() && Casino.spin(place, betValue(place))) {
                         unfocus();
                         phone.click();
                     }
@@ -714,6 +1038,12 @@ public final class CasinoApp extends App {
                         return true;
                     }
                 }
+            }
+            case ROULETTE -> {
+                if (clickRoulette(place, mx, my)) return true;
+            }
+            case POKER -> {
+                if (clickPoker(place, mx, my)) return true;
             }
             case CASH -> {
                 return clickCash(mx, my);

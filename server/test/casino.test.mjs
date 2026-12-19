@@ -229,6 +229,125 @@ for (let i = 0; i < 12 && !doubled; i++) {
 }
 check(doubled, "a double was played");
 
+// The rules in the relay's own source, checked on hands and numbers that a few random games would never reach
+import fs from "node:fs";
+const source = fs.readFileSync(new URL("../src/index.js", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const grab = (name) => source.slice(source.indexOf("function " + name), source.indexOf("\n}\n", source.indexOf("function " + name)) + 3);
+const rules = new Function(
+  'const REDS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]); const ROULETTE_MAX_BETS = 12;' +
+  grab("rouletteWin") + grab("rouletteBets") + grab("pokerRank") + "return { rouletteWin, rouletteBets, pokerRank };")();
+const C = (rank, suit) => suit * 13 + rank - 1; // rank 1 = ace
+const pokerHands = [
+  ["nothing", 0, [C(2, 0), C(5, 1), C(9, 2), C(11, 3), C(13, 0)]],
+  ["a pair of tens pays nothing", 0, [C(10, 0), C(10, 1), C(3, 2), C(5, 3), C(8, 0)]],
+  ["a pair of jacks", 1, [C(11, 0), C(11, 1), C(3, 2), C(5, 3), C(8, 0)]],
+  ["a pair of aces", 1, [C(1, 0), C(1, 1), C(3, 2), C(5, 3), C(8, 0)]],
+  ["two pairs", 2, [C(4, 0), C(4, 1), C(9, 2), C(9, 3), C(8, 0)]],
+  ["three of a kind", 3, [C(7, 0), C(7, 1), C(7, 2), C(9, 3), C(8, 0)]],
+  ["a straight", 4, [C(5, 0), C(6, 1), C(7, 2), C(8, 3), C(9, 0)]],
+  ["ace low straight", 4, [C(1, 0), C(2, 1), C(3, 2), C(4, 3), C(5, 0)]],
+  ["ace high straight", 4, [C(10, 0), C(11, 1), C(12, 2), C(13, 3), C(1, 0)]],
+  ["no straight round the corner", 0, [C(12, 0), C(13, 1), C(1, 2), C(2, 3), C(3, 0)]],
+  ["a flush", 5, [C(2, 2), C(5, 2), C(9, 2), C(11, 2), C(13, 2)]],
+  ["a full house", 6, [C(6, 0), C(6, 1), C(6, 2), C(2, 3), C(2, 0)]],
+  ["four of a kind", 7, [C(6, 0), C(6, 1), C(6, 2), C(6, 3), C(2, 0)]],
+  ["a straight flush", 8, [C(4, 1), C(5, 1), C(6, 1), C(7, 1), C(8, 1)]],
+  ["ace low straight flush", 8, [C(1, 1), C(2, 1), C(3, 1), C(4, 1), C(5, 1)]],
+  ["a royal flush", 9, [C(10, 3), C(11, 3), C(12, 3), C(13, 3), C(1, 3)]],
+];
+check(pokerHands.every(([what, want, h]) => rules.pokerRank(h) === want || (console.log("   wrong:", what, rules.pokerRank(h)), false)), "poker ranks of " + pokerHands.length + " known hands");
+const w = (k, v, a, n) => rules.rouletteWin({ k, v, a }, n);
+check(w("n", 17, 1, 17) === 36 && w("n", 17, 1, 18) === 0 && w("n", 0, 1, 0) === 36, "a number pays 36 for 1, the zero too");
+check(w("red", 0, 5, 1) === 10 && w("red", 0, 5, 2) === 0 && w("black", 0, 5, 2) === 10 && w("red", 0, 5, 0) === 0 && w("black", 0, 5, 0) === 0, "red, black, and the zero is neither");
+check(w("odd", 0, 5, 7) === 10 && w("even", 0, 5, 8) === 10 && w("odd", 0, 5, 0) === 0 && w("even", 0, 5, 0) === 0, "odd, even, and the zero is neither");
+check(w("low", 0, 5, 18) === 10 && w("low", 0, 5, 19) === 0 && w("high", 0, 5, 19) === 10 && w("high", 0, 5, 0) === 0 && w("low", 0, 5, 0) === 0, "1-18 and 19-36");
+check(w("dozen", 0, 5, 12) === 15 && w("dozen", 1, 5, 13) === 15 && w("dozen", 2, 5, 36) === 15 && w("dozen", 0, 5, 13) === 0 && w("dozen", 0, 5, 0) === 0, "dozens pay 3, not the zero");
+const redCount = [...Array(37).keys()].filter((n) => w("red", 0, 1, n) > 0).length;
+check(redCount === 18 && [...Array(37).keys()].filter((n) => w("black", 0, 1, n) > 0).length === 18, "18 red and 18 black pockets");
+const expectOne = [...Array(37).keys()].reduce((sum, n) => sum + w("red", 0, 1, n) + w("n", 7, 1, n) + w("dozen", 1, 1, n), 0);
+check(expectOne === 18 * 2 + 36 + 12 * 3, "over all 37 pockets each bet pays what it should");
+check(rules.rouletteBets([]) === null && rules.rouletteBets(null) === null && rules.rouletteBets(Array(13).fill({ k: "red", a: 1 })) === null, "no bets or too many are refused");
+check(rules.rouletteBets([{ k: "n", v: 37, a: 1 }]) === null && rules.rouletteBets([{ k: "dozen", v: 3, a: 1 }]) === null && rules.rouletteBets([{ k: "magic", a: 1 }]) === null, "a number 37, a dozen 3 and a made-up bet are refused");
+check(rules.rouletteBets([{ k: "n", v: 17.5, a: 1 }]) === null && rules.rouletteBets([{ k: "n", v: "17", a: 1 }]) === null, "a number that is not whole is refused, not turned into 0");
+check(rules.rouletteBets([{ k: "red", a: 0 }]) === null && rules.rouletteBets([{ k: "red", a: -5 }]) === null && rules.rouletteBets([{ k: "red", a: 1.5 }]) === null, "a stake must be a whole number above 0");
+
+// Roulette on the relay
+let rl = await balance(ann), spent = true, spun = 0;
+const sets = [
+  [{ k: "red", a: 10 }],
+  [{ k: "n", v: 0, a: 5 }, { k: "n", v: 17, a: 5 }, { k: "dozen", v: 2, a: 10 }],
+  [{ k: "black", a: 20 }, { k: "odd", a: 20 }, { k: "low", a: 10 }],
+  [{ k: "high", a: 50 }, { k: "even", a: 25 }, { k: "n", v: 36, a: 25 }],
+];
+const seen37 = new Set();
+for (let i = 0; i < 20; i++) {
+  await sleep(520);
+  const bets = sets[i % sets.length];
+  const stake = bets.reduce((x, b) => x + b.a, 0);
+  const r = await ann.ask({ t: "roulette", place: "uzhi", bets }, "roulette", "casino_fail");
+  const win = r.t === "roulette" ? bets.reduce((x, b) => x + w(b.k, b.v ?? 0, b.a, r.number), 0) : -1;
+  if (r.t !== "roulette" || !(r.number >= 0 && r.number <= 36) || r.bet !== stake || r.win !== win || r.balance !== rl - stake + win) { spent = false; console.log(JSON.stringify(r)); break; }
+  rl = r.balance;
+  seen37.add(r.number);
+  spun++;
+}
+check(spent && spun === 20, "20 spins: the number, the stake, the win and the balance all agree with the rules (" + seen37.size + " different numbers)");
+check(await balance(ann) === rl, "the balance on the relay is what the last spin said");
+await sleep(600);
+const rbad = async (bets) => fail(await ann.ask({ t: "roulette", place: "uzhi", bets }, "casino_fail", "roulette"));
+check(await rbad([]) === "bad" && await rbad([{ k: "n", v: 40, a: 1 }]) === "bad", "bad bets are refused");
+await sleep(600);
+check(await rbad([{ k: "red", a: 60 }, { k: "black", a: 60 }]) === "top", "a stake above the top bet (100) is refused, all bets together");
+await sleep(600);
+check(fail(await poor.ask({ t: "roulette", place: "uzhi", bets: [{ k: "red", a: 5 }] }, "casino_fail", "roulette")) === "poor", "no money, no roulette");
+await sleep(600);
+
+// Video poker: the draw keeps what is held and pays by the rank of the five cards
+const PK = [0, 1, 2, 3, 4, 5, 8, 25, 50, 250];
+let vpOk = true, vpRanks = new Set(), vpPaid = 0, held = 0;
+for (let i = 0; i < 16 && vpOk; i++) {
+  await sleep(520);
+  const before = await balance(ann);
+  const d = await ann.ask({ t: "vp_deal", place: "uzhi", bet: 10 }, "vp", "casino_fail");
+  if (d.t !== "vp" || d.over || d.hand.length !== 5 || new Set(d.hand).size !== 5 || d.hand.some((c) => !(c >= 0 && c < 52)) || d.balance !== before - 10) { vpOk = false; console.log(JSON.stringify(d)); break; }
+  if (i === 0) {
+    check(fail(await ann.ask({ t: "slots", place: "uzhi", bet: 10 }, "casino_fail", "slots")) === "busy", "no slots while a poker hand is open");
+    await sleep(600);
+    check(fail(await ann.ask({ t: "bj_deal", place: "uzhi", bet: 10 }, "casino_fail", "bj")) === "busy", "no blackjack while a poker hand is open");
+    await sleep(600);
+    check(fail(await ann.ask({ t: "roulette", place: "uzhi", bets: [{ k: "red", a: 1 }] }, "casino_fail", "roulette")) === "busy", "no roulette while a poker hand is open");
+    await sleep(600);
+    check(fail(await ann.ask({ t: "vp_deal", place: "uzhi", bet: 10 }, "casino_fail", "vp")) === "busy", "no second poker hand");
+    const back = (await ann.ask({ t: "casino_get" }, "casino")).casino.vp;
+    check(back && back.bet === 10 && JSON.stringify(back.hand) === JSON.stringify(d.hand) && back.over === false, "the open hand comes back with casino_get");
+    check(await balance(ann) === before - 10, "the bet is already off the balance");
+    check(fail(await ann.ask({ t: "vp_draw", hold: [true, false] }, "casino_fail", "vp")) === "bad", "a draw needs five holds");
+    await sleep(300);
+    const noRate = await boss.ask({ t: "casino_rate", rate: 80 }, "shop_error", "casino");
+    check(noRate.t === "shop_error" && noRate.code === "busy", "the rate cannot change while a poker hand is open");
+    await sleep(600);
+  }
+  await sleep(300); // a draw comes at least a quarter of a second after the deal
+  const hold = d.hand.map((_, k) => (i + k) % 3 === 0);
+  const r = await ann.ask({ t: "vp_draw", hold }, "vp", "casino_fail");
+  if (r.t !== "vp" || !r.over || r.hand.length !== 5 || new Set(r.hand).size !== 5) { vpOk = false; console.log(JSON.stringify(r)); break; }
+  if (hold.some((h, k) => h && r.hand[k] !== d.hand[k]) || hold.some((h, k) => !h && d.hand.includes(r.hand[k]))) { vpOk = false; console.log("held cards moved or a thrown card came back", JSON.stringify([d.hand, hold, r.hand])); break; }
+  const rank = rules.pokerRank(r.hand);
+  if (r.rank !== ["none", "jacks", "twopair", "trips", "straight", "flush", "full", "quads", "sflush", "royal"][rank] || r.payout !== 10 * PK[rank] || r.balance !== before - 10 + r.payout) { vpOk = false; console.log("settled wrong", JSON.stringify(r), rank); break; }
+  vpRanks.add(r.rank);
+  vpPaid += r.payout;
+  held += hold.filter(Boolean).length;
+  const after = (await ann.ask({ t: "casino_get" }, "casino")).casino.vp;
+  if (after !== null) { vpOk = false; console.log("the hand is still open"); break; }
+}
+check(vpOk, "16 poker hands: held cards stay, the rest are new, rank, pay and balance agree with the rules (" + [...vpRanks].join(",") + ")");
+check(fail(await ann.ask({ t: "vp_draw", hold: [false, false, false, false, false] }, "casino_fail", "vp")) === "none", "no draw without a hand");
+await sleep(600);
+check(fail(await poor.ask({ t: "vp_deal", place: "uzhi", bet: 5 }, "casino_fail", "vp")) === "poor", "no money, no poker");
+await sleep(600);
+check(fail(await ann.ask({ t: "vp_deal", place: "uzhi", bet: 500 }, "casino_fail", "vp")) === "top", "a bet above the top is refused in poker too");
+await sleep(600);
+
 // Withdrawals
 bal = await ar(ann);
 check((await ann.ask({ t: "wd_ask", place: "mars", amount: 5 }, "wd_fail")).reason === "place", "withdraw: no such server");

@@ -336,6 +336,7 @@ public final class Relay {
 
         @Override
         public CompletionStage<?> onClose(WebSocket ws, int code, String reason) {
+            UPhone.LOG.info("The UPhone relay closed the line: {} {}", code, reason);
             Minecraft.getInstance().execute(() -> {
                 if (ws != socket) return;
                 if (code == 4001) onNickTaken();
@@ -346,6 +347,7 @@ public final class Relay {
 
         @Override
         public void onError(WebSocket ws, Throwable error) {
+            UPhone.LOG.info("The UPhone relay line failed: {}", String.valueOf(error));
             Minecraft.getInstance().execute(() -> {
                 if (ws == socket) dropped();
             });
