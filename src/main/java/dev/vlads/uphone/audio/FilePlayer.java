@@ -48,6 +48,8 @@ public final class FilePlayer implements AutoCloseable {
     private volatile boolean paused, seekable;
     /** A jump asked for, in seconds into the track; negative for none. Taken up by the reading thread. */
     private volatile double seekTo = -1;
+    /** Where an MP3 begins, in seconds. */
+    private final double startAt;
     /** Where in the track the sound card was when {@code baseSamples} had been played: the clock for {@link #position()}. */
     private volatile double base;
     private volatile long baseSamples;
@@ -56,8 +58,14 @@ public final class FilePlayer implements AutoCloseable {
 
     /** {@code heard} gets the blocks on the player's own thread, each when its time has come. */
     public FilePlayer(Path file, float volume, Consumer<short[]> heard) {
+        this(file, volume, 0, heard);
+    }
+
+    /** As above, but an MP3 begins {@code from} seconds in (other formats cannot be jumped about in and begin at the start). */
+    public FilePlayer(Path file, float volume, double from, Consumer<short[]> heard) {
         this.volume = volume;
         this.heard = heard;
+        this.startAt = from;
         Thread t = new Thread(() -> read(file), "UPhone music");
         t.setDaemon(true);
         t.start();
@@ -68,8 +76,14 @@ public final class FilePlayer implements AutoCloseable {
      * caller's, because opening a connection can take a while. What is read is dropped once played: nothing is saved.
      */
     public FilePlayer(Callable<InputStream> source, float volume, Consumer<short[]> heard) {
+        this(source, volume, 0, heard);
+    }
+
+    /** As above, beginning {@code from} seconds in. */
+    public FilePlayer(Callable<InputStream> source, float volume, double from, Consumer<short[]> heard) {
         this.volume = volume;
         this.heard = heard;
+        this.startAt = from;
         Thread t = new Thread(() -> read(source), "UPhone stream");
         t.setDaemon(true);
         t.start();
@@ -143,6 +157,11 @@ public final class FilePlayer implements AutoCloseable {
      */
     private void mp3(Callable<InputStream> source) throws Exception {
         seekable = true;
+        if (startAt > 0) {
+            synchronized (this) {
+                seekTo = startAt; // taken up at the first frame, so it begins there (seekAt needs the sound to be running)
+            }
+        }
         double from = 0;
         while (!closed) {
             double again;

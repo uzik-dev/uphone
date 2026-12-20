@@ -1,8 +1,6 @@
 package dev.vlads.uphone.apps;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import dev.vlads.uphone.Library;
-import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.net.Audius;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
@@ -11,8 +9,6 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 
 /**
@@ -27,20 +23,7 @@ public class WaveApp extends App {
     /** In the bar of what plays, from its top: the line of the slider, and the line of the buttons; and the slider's side margin. */
     private static final float SLIDER_AT = 24, BUTTONS_AT = 50, SLIDER_X = 20;
     /** The buttons of the bar. */
-    private static final int PREV = 1, PLAY = 2, NEXT = 3, SAVE = 4;
-    private static final int RUNNING = 0, DONE = 1, FAILED = 2;
-
-    /** A track being saved to the phone: the music folder, where the Music app shows it among the own files. */
-    private static final class Download {
-        final String id;
-        volatile float done;
-        volatile int state = RUNNING;
-        boolean told;
-
-        Download(String id) {
-            this.id = id;
-        }
-    }
+    private static final int PREV = 1, PLAY = 2, NEXT = 3;
 
     private final TextField query = new TextField(80);
     private Audius.Feed feed;
@@ -55,11 +38,6 @@ public class WaveApp extends App {
     /** Where a jump just asked for was to, shown until the player gets there (it takes a moment), or -1. */
     private double shownSeek = -1;
     private long shownSeekAt;
-    private Download job;
-    /** The track that plays is already in the music folder. */
-    private boolean saved;
-    private String note;
-    private long noteUntil;
 
     public WaveApp() {
         super("wave");
@@ -93,65 +71,12 @@ public class WaveApp extends App {
         playingId = t.id();
         scrubbing = false;
         shownSeek = -1;
-        note = null;
-        refreshSaved();
         String name = t.artist().isEmpty() ? t.title() : t.artist() + " – " + t.title();
         music().playStream(name, () -> Audius.stream(t.id()), this::step);
     }
 
-    private void refreshSaved() {
-        saved = !queue.isEmpty() && Files.exists(Library.music().resolve(Audius.fileName(queue.get(index))));
-    }
-
-    private void note(String text) {
-        note = text;
-        noteUntil = System.currentTimeMillis() + 3500;
-    }
-
-    /** Saves the track that plays to the music folder, if its artist allows it. */
-    private void save() {
-        if (queue.isEmpty()) return;
-        Audius.Track t = queue.get(index);
-        if (job != null && job.state == RUNNING) {
-            if (!job.id.equals(t.id())) note(tr("uphone.wave.busy"));
-            return;
-        }
-        if (!t.downloadable()) {
-            note(tr("uphone.wave.no_save"));
-            return;
-        }
-        Path target = Library.music().resolve(Audius.fileName(t));
-        if (Files.exists(target)) {
-            saved = true;
-            note(tr("uphone.wave.have"));
-            return;
-        }
-        Download d = new Download(t.id());
-        job = d;
-        Thread thread = new Thread(() -> {
-            try {
-                Audius.download(t.id(), target, p -> d.done = (float) p);
-                d.state = DONE;
-            } catch (Exception e) {
-                d.state = FAILED;
-                UPhone.LOG.warn("Could not save the track {}: {}", t.id(), e.toString());
-            }
-        }, "UPhone download");
-        thread.setDaemon(true);
-        thread.start();
-    }
-
-    /** Tells, once, how a download ended. */
-    private void finishJob() {
-        Download d = job;
-        if (d == null || d.state == RUNNING || d.told) return;
-        d.told = true;
-        note(tr(d.state == DONE ? "uphone.wave.saved" : "uphone.wave.save_fail"));
-        refreshSaved();
-    }
-
     private boolean canScrub() {
-        return !queue.isEmpty() && queue.get(index).seconds() > 0 && music().seekable();
+        return !queue.isEmpty() && queue.get(index).seconds() > 0 && (music().seekable() || music().resumableStream());
     }
 
     /** The second of the track a finger at {@code mx} on the slider points to. */
@@ -163,6 +88,7 @@ public class WaveApp extends App {
 
     /** Where the track is, or where it was just sent to while the player is still on its way. */
     private double shownPosition() {
+        if (!music().streaming()) return music().resumeAt();
         double at = music().position();
         if (shownSeek >= 0) {
             if (System.currentTimeMillis() - shownSeekAt > 2000 || Math.abs(at - shownSeek) < 1.5) shownSeek = -1;
@@ -175,13 +101,12 @@ public class WaveApp extends App {
         return switch (button) {
             case PREV -> w / 2f - 38;
             case NEXT -> w / 2f + 38;
-            case SAVE -> w - 26;
             default -> w / 2f;
         };
     }
 
     private static int buttonAt(double x, int w) {
-        for (int b = PREV; b <= SAVE; b++) if (Math.abs(x - buttonX(b, w)) <= (b == PLAY ? 16 : 14)) return b;
+        for (int b = PREV; b <= NEXT; b++) if (Math.abs(x - buttonX(b, w)) <= (b == PLAY ? 16 : 14)) return b;
         return 0;
     }
 
@@ -193,26 +118,6 @@ public class WaveApp extends App {
         Draw.rect(g, dir > 0 ? cx + 2.5f : cx - 4.5f, cy - 5, 2, 10, color);
     }
 
-    /** The save button: an arrow down (dim when the artist does not allow it), the percent while it saves, a tick once it is saved. */
-    private void drawSave(GuiGraphicsExtractor g, float cx, float cy) {
-        Audius.Track t = queue.isEmpty() ? null : queue.get(index);
-        Download d = job != null && t != null && job.id.equals(t.id()) ? job : null;
-        if (d != null && d.state == RUNNING) {
-            Draw.circle(g, cx, cy, 12, Ui.TINT);
-            Draw.centered(g, Math.round(d.done * 100) + "%", cx, cy - 4, 0.8f, Ui.BLUE);
-        } else if (saved) {
-            Draw.circle(g, cx, cy, 11, 0xFF34C759);
-            for (int k = 0; k < 4; k++) Draw.rect(g, cx - 5 + k * 1.2f, cy - 0.5f + k, 2, 2, 0xFFFFFFFF);
-            for (int k = 0; k < 6; k++) Draw.rect(g, cx - 1 + k, cy + 2.5f - k, 2, 2, 0xFFFFFFFF);
-        } else {
-            int color = t != null && t.downloadable() ? Ui.BLUE : 0xFFC7C7CC;
-            Draw.circle(g, cx, cy, 11, Ui.TINT);
-            Draw.rect(g, cx - 1, cy - 7, 2, 7, color);
-            for (int i = 0; i < 5; i++) Draw.rect(g, cx - (4 - i) - 0.5f, cy - 1 + i, 2 * (4 - i) + 1, 1, color);
-            Draw.rect(g, cx - 5.5f, cy + 6, 11, 1.6f, color);
-        }
-    }
-
     /** 1 for the next track, -1 for the one before, 0 to play the same one again. */
     private void step(int by) {
         if (queue.isEmpty()) return;
@@ -221,7 +126,6 @@ public class WaveApp extends App {
 
     @Override
     public void backgroundTick() {
-        finishJob();
         if (playingId == null || !music().streamEnded()) return;
         if (queue.size() > 1) step(1);
         else playingId = null;
@@ -240,8 +144,9 @@ public class WaveApp extends App {
         return seconds / 60 + ":" + (seconds % 60 < 10 ? "0" : "") + seconds % 60;
     }
 
+    /** The bar shows while a track plays, and while one that was stopped waits to be gone on with. */
     private boolean bar() {
-        return playingId != null && music().streaming();
+        return playingId != null && (music().streaming() || music().resumableStream());
     }
 
     @Override
@@ -280,18 +185,20 @@ public class WaveApp extends App {
             Draw.centered(g, now ? "■" : "▶", w - 27.5f, y + (ROW - 4) / 2f - 4, 0xFFFFFFFF);
         }
         float end = LIST_Y + tracks.size() * ROW - scroll;
-        if (!tracks.isEmpty() && end < bottom) Draw.centered(g, tr("uphone.wave.credit"), w / 2f, end + 4, Ui.SECONDARY);
+        if (!tracks.isEmpty() && end < bottom) {
+            Draw.centered(g, tr("uphone.wave.credit"), w / 2f, end + 4, Ui.SECONDARY);
+            Draw.centered(g, Draw.fit(tr("uphone.wave.legal"), w - 24), w / 2f, end + 15, Ui.SECONDARY); // the API terms ask that users are shown these
+        }
         g.disableScissor();
-        scrollMax = Math.max(0, tracks.size() * ROW + 16 - (bottom - LIST_Y));
+        scrollMax = Math.max(0, tracks.size() * ROW + 28 - (bottom - LIST_Y));
         scroll = Math.min(scroll, scrollMax);
 
         if (bar()) {
             float y = Phone.H - 14 - BAR_H;
             Draw.roundRect(g, 9, y - 1, w - 18, BAR_H - 5, 13, 0x30000000);
             Draw.roundRect(g, 10, y, w - 20, BAR_H - 8, 12, 0xFFFFFFFF);
-            boolean noted = note != null && System.currentTimeMillis() < noteUntil;
-            String line = noted ? note : queue.isEmpty() ? "" : queue.get(index).title();
-            Draw.text(g, Draw.fit(line, w - 40), 20, y + 6, noted ? 0xFFFF9500 : Ui.LABEL);
+            String line = queue.isEmpty() ? "" : queue.get(index).title();
+            Draw.text(g, Draw.fit(line, w - 40), 20, y + 6, Ui.LABEL);
             int total = queue.isEmpty() ? 0 : queue.get(index).seconds();
             double at = scrubbing ? scrubTo : shownPosition();
             float sy = y + SLIDER_AT;
@@ -314,17 +221,17 @@ public class WaveApp extends App {
             skipIcon(g, buttonX(PREV, w), cy, -1, Ui.BLUE);
             Draw.circle(g, buttonX(NEXT, w), cy, 11, Ui.TINT);
             skipIcon(g, buttonX(NEXT, w), cy, 1, Ui.BLUE);
-            if (music().pausable()) {
+            boolean stopped = !music().streaming();
+            if (stopped || music().pausable()) {
                 float px = buttonX(PLAY, w);
                 Draw.circle(g, px, cy, 13, 0xFFFF2D55);
-                if (music().paused()) {
+                if (stopped || music().paused()) {
                     for (int k = 0; k < 10; k++) Draw.rect(g, px - 3.5f + k, cy - 7 + k * 0.7f, 1.2f, 14 - k * 1.4f, 0xFFFFFFFF);
                 } else {
                     Draw.rect(g, px - 4, cy - 5, 3, 10, 0xFFFFFFFF);
                     Draw.rect(g, px + 1, cy - 5, 3, 10, 0xFFFFFFFF);
                 }
             }
-            drawSave(g, buttonX(SAVE, w), cy);
         } else if (playingId != null && music().streamFailed()) {
             Draw.centered(g, Draw.fit(tr("uphone.wave.fail"), w - 24), w / 2f, Phone.H - 30, 0xFFFF9500);
         }
@@ -359,8 +266,10 @@ public class WaveApp extends App {
             int b = buttonAt(mx, w);
             if (b == PREV) step(-1);
             else if (b == NEXT) step(1);
-            else if (b == PLAY) music().togglePause();
-            else if (b == SAVE) save();
+            else if (b == PLAY) {
+                if (music().streaming()) music().togglePause();
+                else music().resume();
+            }
             else return false;
             phone.click();
             return true;
@@ -369,7 +278,9 @@ public class WaveApp extends App {
             int i = (int) ((my - LIST_Y + scroll) / ROW);
             List<Audius.Track> tracks = feed.tracks;
             if (i < 0 || i >= tracks.size()) return false;
-            if (playing(tracks.get(i))) music().silence();
+            Audius.Track tapped = tracks.get(i);
+            if (playing(tapped)) music().silence(); // stopped, but kept: the bar goes on from here
+            else if (tapped.id().equals(playingId) && music().resumableStream()) music().resume();
             else play(tracks, i);
             phone.click();
             return true;
@@ -431,7 +342,6 @@ public class WaveApp extends App {
 
     @Override
     public void removed() {
-        if (playingId != null && music().streaming()) music().silence();
-        playingId = null;
+        if (playingId != null && music().streaming()) music().silence(); // kept to go on with, with its place in the queue
     }
 }

@@ -9,7 +9,6 @@ import dev.vlads.uphone.UPhone;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -17,8 +16,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,7 +25,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.function.DoubleConsumer;
 import java.util.regex.Pattern;
 
 /**
@@ -42,18 +38,12 @@ public final class Audius {
     private static final String APP = "UPhone";
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9]{1,24}");
     private static final int LIMIT = 30, MAX_BODY = 2 * 1024 * 1024;
-    private static final long TRENDING_KEPT_MS = 5 * 60_000L, SEARCH_GAP_MS = 1000, STALLED_MS = 20_000, FIRST_ANSWER_MS = 20_000,
-            MAX_DOWNLOAD = 64L << 20;
-    /** Names Windows will not give to a file, with any ending. */
-    private static final Pattern RESERVED = Pattern.compile("(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])");
+    private static final long TRENDING_KEPT_MS = 5 * 60_000L, SEARCH_GAP_MS = 1000, STALLED_MS = 20_000, FIRST_ANSWER_MS = 20_000;
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL).build(); // NORMAL never goes from https to http
 
-    /** One track of the catalog. {@code downloadable}: the artist allows it to be saved; a track is never saved otherwise. */
-    public record Track(String id, String title, String artist, int seconds, boolean downloadable) {
-        public Track(String id, String title, String artist, int seconds) {
-            this(id, title, artist, seconds, false);
-        }
+    /** One track of the catalog. */
+    public record Track(String id, String title, String artist, int seconds) {
     }
 
     /** What a screen shows of one request: empty and loading, then the tracks or the reason there are none. */
@@ -137,9 +127,7 @@ public final class Audius {
             if (title.isEmpty()) continue;
             String artist = o.has("user") && o.get("user").isJsonObject() ? clean(text(o.getAsJsonObject("user"), "name"), 40) : "";
             int seconds = o.has("duration") && o.get("duration").isJsonPrimitive() ? Math.max(0, o.get("duration").getAsInt()) : 0;
-            boolean saveable = flag(o, "is_downloadable", false)
-                    && (!o.has("access") || !o.get("access").isJsonObject() || flag(o.getAsJsonObject("access"), "download", true));
-            list.add(new Track(id, title, artist, seconds, saveable));
+            list.add(new Track(id, title, artist, seconds));
         }
         return List.copyOf(list);
     }
@@ -226,10 +214,6 @@ public final class Audius {
         watchdog.start();
     }
 
-    /** An opened MP3: its bytes, and how long it is in bytes (-1 when the server did not say). */
-    private record Opened(InputStream in, long length) {
-    }
-
     /**
      * Opens the MP3 of a track. Blocks until the first bytes come, so call it from a reading thread. Only https is
      * followed, and an answer that ends at an address of this computer or its network is refused.
@@ -238,7 +222,7 @@ public final class Audius {
      * every track stopped 20 seconds after it was asked for. The wait for the first answer is limited here instead,
      * and {@link Watched} cuts a stream that stands still.
      */
-    private static Opened open(String id) throws IOException, InterruptedException {
+    public static InputStream stream(String id) throws IOException, InterruptedException {
         if (!ID.matcher(id).matches()) throw new IOException("Bad track id");
         HttpRequest request = HttpRequest.newBuilder(URI.create(API + "/tracks/" + id + "/stream?app_name=" + APP))
                 .header("User-Agent", "UPhone").GET().build();
@@ -267,51 +251,7 @@ public final class Audius {
         }
         Watched watched = new Watched(body);
         watch(watched);
-        return new Opened(watched, response.headers().firstValueAsLong("content-length").orElse(-1));
-    }
-
-    /** The MP3 of a track to play; see {@link #open}. */
-    public static InputStream stream(String id) throws IOException, InterruptedException {
-        return open(id).in();
-    }
-
-    /**
-     * Saves the MP3 of a track as {@code target}. It is written under a temporary name and moved into place when whole,
-     * so a cut download never shows up as a track. {@code progress} gets 0 to 1 as it goes. Blocks: call it off the
-     * game's thread. Only for tracks whose artist allows downloads ({@link Track#downloadable()}).
-     */
-    public static void download(String id, Path target, DoubleConsumer progress) throws IOException, InterruptedException {
-        Opened opened = open(id);
-        Path part = target.resolveSibling(target.getFileName() + ".part");
-        try (InputStream in = opened.in()) {
-            if (opened.length() > MAX_DOWNLOAD) throw new IOException("Track too big: " + opened.length());
-            Files.createDirectories(target.getParent());
-            long done = 0;
-            try (OutputStream out = Files.newOutputStream(part)) {
-                byte[] buffer = new byte[32 * 1024];
-                for (int n; (n = in.read(buffer)) >= 0; ) {
-                    done += n;
-                    if (done > MAX_DOWNLOAD) throw new IOException("Track too big");
-                    out.write(buffer, 0, n);
-                    if (opened.length() > 0) progress.accept(Math.min(1.0, (double) done / opened.length()));
-                }
-            }
-            if (opened.length() > 0 && done < opened.length()) throw new IOException("Cut short: " + done + " of " + opened.length());
-            if (done == 0) throw new IOException("Empty track");
-            Files.move(part, target);
-            progress.accept(1);
-        } finally {
-            Files.deleteIfExists(part);
-        }
-    }
-
-    /** The name of the file a track is saved under: artist and title, nothing the file system would refuse. */
-    public static String fileName(Track t) {
-        String base = clean((t.artist().isEmpty() ? t.title() : t.artist() + " - " + t.title())
-                .replaceAll("[\\\\/:*?\"<>|]", "_"), 100).replaceAll("\\s+", " ").replaceAll("^[.\\s]+|[.\\s]+$", "");
-        if (base.isEmpty()) base = "audius-" + t.id();
-        if (RESERVED.matcher(base.split("\\.", 2)[0]).matches()) base = "_" + base; // "nul.remix" is a device name too
-        return base + ".mp3";
+        return watched;
     }
 
     private static boolean local(String host) throws IOException {

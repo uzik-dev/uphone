@@ -85,6 +85,17 @@ public class MusicApp extends App {
     private String streamTitle;
     /** Called to go on to the next (1) or back to the previous (-1) track when what played last was a stream. */
     private java.util.function.IntConsumer streamSkip;
+    /** Where the online track that plays came from, so it can be opened again to go on after a stop. */
+    private java.util.concurrent.Callable<java.io.InputStream> streamSource;
+    /**
+     * What the player stopped (not what ended by itself) and can go on with: its name, where it came from (an own file,
+     * or an online source) and how far it had got. Kept until something else is played.
+     */
+    private String resumeTitle;
+    private Path resumeFile;
+    private java.util.concurrent.Callable<java.io.InputStream> resumeSource;
+    private java.util.function.IntConsumer resumeSkip;
+    private double resumeAt;
     private List<Path> own = List.of();
     private long listedAt;
     /** The own file whose ✕ was tapped once: a second tap deletes it. */
@@ -159,7 +170,8 @@ public class MusicApp extends App {
         if (active()) {
             if (file != null) file.pause(!file.paused());
             else stop();
-        } else if (streamSkip != null) streamSkip.accept(0);
+        } else if (resumable()) resume();
+        else if (streamSkip != null) streamSkip.accept(0);
         else if (lastFile != null && own().contains(lastFile)) play(lastFile);
         else play(lastDisc);
     }
@@ -179,7 +191,9 @@ public class MusicApp extends App {
 
     private void play(int disc) {
         streamSkip = null;
+        streamSource = null;
         streamTitle = null;
+        forget();
         Minecraft.getInstance().getMusicManager().stopPlaying(); // not both at once
         playing = new OwnDisc(TRACKS[disc].sound.value());
         Minecraft.getInstance().getSoundManager().play(playing);
@@ -259,7 +273,7 @@ public class MusicApp extends App {
         }
         if (Ui.broad()) {
             int half = w / 2;
-            float end = Phone.H - 14 - (on ? BAR_H : 0);
+            float end = Phone.H - 14 - (on || resumable() ? BAR_H : 0);
             scroll = clamped(scroll, DISCS_Y + TRACKS.length * ROW - end);
             ownScroll = clamped(ownScroll, SIDE_Y + (own().size() + 1) * ROW - end);
             Ui.column(g, 0, half, () -> {
@@ -277,6 +291,20 @@ public class MusicApp extends App {
             drawDiscs(g);
             drawOwn(g, OWN_Y - scroll);
             g.disableScissor();
+        }
+        if (!on && resumable()) { // stopped by the player: one tap goes on from where it was
+            float y = Phone.H - 14 - BAR_H;
+            Draw.roundRect(g, 9, y - 1, w - 18, BAR_H - 5, 13, 0x30000000);
+            Draw.roundRect(g, 10, y, w - 20, BAR_H - 8, 12, 0xFFFFFFFF);
+            Draw.text(g, tr("uphone.music.stopped"), 20, y + 7, Ui.SECONDARY);
+            if (resumeAt > 0) {
+                String t = clock(resumeAt);
+                Draw.text(g, t, w - 20 - Draw.font().width(t), y + 7, Ui.SECONDARY);
+            }
+            Draw.text(g, Draw.fit(resumeTitle, w - 40), 20, y + 19, Ui.LABEL);
+            float px = buttonX(PAUSE, w), cy = y + 41;
+            Draw.circle(g, px, cy, 12, 0xFFFF2D55);
+            Draw.centered(g, "▶", px + 0.5f, cy - 4, 0xFFFFFFFF);
         }
         if (on) {
             float y = Phone.H - 14 - BAR_H;
@@ -348,7 +376,54 @@ public class MusicApp extends App {
         stop();
     }
 
+    /** Keeps what plays, and how far it is, so that it can be gone on with; nothing if it ended by itself or is a disc. */
+    private void remember() {
+        if (file == null || file.done() || streamTitle == null && playingFile == null) return;
+        resumeTitle = playingName();
+        resumeFile = streamTitle == null ? playingFile : null;
+        resumeSource = streamTitle == null ? null : streamSource;
+        resumeSkip = streamSkip;
+        resumeAt = file.seekable() ? file.position() : 0;
+    }
+
+    private void forget() {
+        resumeTitle = null;
+        resumeFile = null;
+        resumeSource = null;
+        resumeSkip = null;
+        resumeAt = 0;
+    }
+
+    /** Something was stopped by the player and can be gone on with (and nothing plays now). */
+    public boolean resumable() {
+        return resumeTitle != null && !active();
+    }
+
+    /** What stopped is an online track. */
+    public boolean resumableStream() {
+        return resumable() && resumeSource != null;
+    }
+
+    /** Seconds into the track at which what stopped will go on. */
+    public double resumeAt() {
+        return resumeAt;
+    }
+
+    /** Goes on with what was stopped, from where it was. */
+    public void resume() {
+        if (!resumable()) return;
+        String title = resumeTitle;
+        Path path = resumeFile;
+        java.util.concurrent.Callable<java.io.InputStream> source = resumeSource;
+        java.util.function.IntConsumer skip = resumeSkip;
+        double at = resumeAt;
+        if (source != null) startStream(title, source, skip, at);
+        else if (path != null && java.nio.file.Files.isRegularFile(path)) startFile(path, at);
+        else forget(); // the file is gone
+    }
+
     private void stop() {
+        remember();
         if (playing != null) Minecraft.getInstance().getSoundManager().stop(playing);
         playing = null;
         playingIndex = -1;
@@ -359,10 +434,16 @@ public class MusicApp extends App {
     }
 
     private void play(Path track) {
+        startFile(track, 0);
+    }
+
+    private void startFile(Path track, double from) {
         streamSkip = null;
+        streamSource = null;
         streamTitle = null;
+        forget();
         Minecraft.getInstance().getMusicManager().stopPlaying(); // not both at once
-        file = new FilePlayer(track, musicVolume(), block -> {
+        file = new FilePlayer(track, musicVolume(), from, block -> {
             Broadcast.audio(block);
             Soundtrack.music(block, musicVolume()); // a video being filmed keeps it too
         });
@@ -376,15 +457,21 @@ public class MusicApp extends App {
      * {@code skip} is told 1 or -1 to go on or back, and 0 to start it again.
      */
     public void playStream(String title, java.util.concurrent.Callable<java.io.InputStream> source, java.util.function.IntConsumer skip) {
+        startStream(title, source, skip, 0);
+    }
+
+    private void startStream(String title, java.util.concurrent.Callable<java.io.InputStream> source, java.util.function.IntConsumer skip, double from) {
         stop();
+        forget();
         Minecraft.getInstance().getMusicManager().stopPlaying(); // not both at once
-        file = new FilePlayer(source, musicVolume(), block -> {
+        file = new FilePlayer(source, musicVolume(), from, block -> {
             Broadcast.audio(block);
             Soundtrack.music(block, musicVolume());
         });
         file.equalize = true;
         streamTitle = title;
         streamSkip = skip;
+        streamSource = source;
         lastFile = null;
     }
 
@@ -425,6 +512,7 @@ public class MusicApp extends App {
     /** Jumps to that many seconds into the track. */
     public void seekTo(double seconds) {
         if (pausable()) file.seekAt(seconds);
+        else if (resumableStream()) resumeAt = Math.max(0, seconds); // stopped: it will go on from there
     }
 
     /** Seconds into the track; 0 for a disc. */
@@ -495,6 +583,7 @@ public class MusicApp extends App {
     /** Not gone for good: it moves to the "deleted" folder beside the music. */
     private void delete(Path track) {
         if (track.equals(playingFile)) stop();
+        if (track.equals(resumeFile)) forget();
         try {
             Library.delete(track);
         } catch (IOException e) {
@@ -512,6 +601,11 @@ public class MusicApp extends App {
         }
         if (Draw.inside(mx, my, Phone.W - 46, Phone.STATUS + 2, 36, 20)) {
             equalizer();
+            phone.click();
+            return true;
+        }
+        if (resumable() && my > Phone.H - 14 - BAR_H) {
+            resume();
             phone.click();
             return true;
         }
@@ -578,7 +672,7 @@ public class MusicApp extends App {
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
-        float end = Phone.H - 14 - (active() ? BAR_H : 0), files = (own().size() + 1) * ROW;
+        float end = Phone.H - 14 - (active() || resumable() ? BAR_H : 0), files = (own().size() + 1) * ROW;
         if (!Ui.broad()) {
             scroll = clamped(scroll - (float) amount * 20, OWN_Y + files - end);
         } else if (mx < Phone.W / 2f) {
