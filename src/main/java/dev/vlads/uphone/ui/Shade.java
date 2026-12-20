@@ -199,8 +199,12 @@ final class Shade {
             Draw.text(g, Draw.fit(name, WIDTH - 116), LEFT + 38, musicY + 17, WHITE);
             float my = musicY + MUSIC_H / 2;
             arrow(g, LEFT + WIDTH - 62, my, -1);
-            Draw.rect(g, LEFT + WIDTH - 41, my - 5, 3, 10, WHITE);
-            Draw.rect(g, LEFT + WIDTH - 35, my - 5, 3, 10, WHITE);
+            if (((MusicApp) Apps.MUSIC).paused()) { // held: a play triangle, so that it does not look as if it still sounds
+                for (int k = 0; k < 10; k++) Draw.rect(g, LEFT + WIDTH - 42 + k, my - 7 + k * 0.65f, 1.2f, 14 - k * 1.3f, WHITE);
+            } else {
+                Draw.rect(g, LEFT + WIDTH - 41, my - 5, 3, 10, WHITE);
+                Draw.rect(g, LEFT + WIDTH - 35, my - 5, 3, 10, WHITE);
+            }
             arrow(g, LEFT + WIDTH - 14, my, 1);
         }
 

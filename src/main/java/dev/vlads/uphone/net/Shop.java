@@ -253,6 +253,14 @@ public final class Shop {
         return Relay.send(o);
     }
 
+    /** The seller gives a player a number for nothing: it must be free; the one they had is let go. */
+    public static boolean giveNumber(String nick, String number) {
+        JsonObject o = Relay.json("number_give");
+        o.addProperty("nick", nick);
+        o.addProperty("num", number);
+        return Relay.send(o);
+    }
+
     public static boolean removeNumber(String number) {
         JsonObject o = Relay.json("number_del");
         o.addProperty("num", number);

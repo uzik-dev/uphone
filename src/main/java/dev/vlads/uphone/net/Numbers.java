@@ -270,6 +270,7 @@ public final class Numbers {
         Messenger.HANDLERS.put("number_busy", Numbers::busy);
         Messenger.HANDLERS.put("number_taken", Numbers::taken);
         Messenger.HANDLERS.put("number_bought", Numbers::bought);
+        Messenger.HANDLERS.put("number_gave", m -> notify(I18n.get("uphone.admin.gave", format(str(m, "number")), str(m, "nick"))));
         Messenger.HANDLERS.put("number_sold", m -> notify(I18n.get("uphone.market.sold", format(str(m, "number")), str(m, "nick"))));
     }
 

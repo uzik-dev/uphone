@@ -1078,6 +1078,7 @@ export class Hub extends DurableObject {
     }
     const num = m.num;
     if (typeof num !== "string" || !NUMBER.test(num)) return fail("number");
+    if (m.t === "number_give") return this.giveTo(ws, fail, m.nick, num);
     if (m.t === "number_add") {
       if (!isPrice(m.price) || m.price < 1) return fail("price");
       const have = this.sql.exec("SELECT 1 FROM extra_numbers WHERE num = ?", num).toArray().length > 0;
@@ -1098,6 +1099,29 @@ export class Hub extends DurableObject {
     this.pushShop();
     this.pushNumbers();
     this.pushOrders(nick);
+  }
+
+  /**
+   * The seller hands a player a number of their own choosing, for nothing. It must be free and the player must be known to
+   * the relay; the number they had goes back to the pool, and so does a listing of it. A number the seller has on sale is
+   * taken off sale (unless somebody's money is on its way to it).
+   */
+  giveTo(ws, fail, to, num) {
+    if (typeof to !== "string" || !isNick(to)) return fail("nick");
+    const target = this.sql.exec("SELECT nick FROM users WHERE nick = ?", to).toArray()[0]?.nick;
+    if (!target) return fail("gift_to");
+    const owner = this.ownerOf(num);
+    if (owner) return fail(owner.toLowerCase() === target.toLowerCase() ? "gift_has" : "taken");
+    if (this.sql.exec("SELECT 1 FROM orders WHERE item = ? AND ts > ? LIMIT 1", "n" + num, Date.now() - RESERVE_MS).toArray().length) return fail("held");
+    this.sql.exec("DELETE FROM extra_numbers WHERE num = ?", num);
+    this.sql.exec("DELETE FROM sales WHERE nick = ?", target);
+    this.sql.exec("UPDATE wants SET ts = 0 WHERE buyer = ? AND done IS NULL", target); // asked for with the old number
+    if (this.numberOf(target)) this.sql.exec("UPDATE numbers SET num = ?, ts = ? WHERE nick = ?", num, Date.now(), target);
+    else this.sql.exec("INSERT INTO numbers (num, nick, ts) VALUES (?, ?, ?)", num, target, Date.now());
+    this.sendTo(target, { t: "number_bought", number: num });
+    this.send(ws, { t: "number_gave", number: num, nick: target });
+    this.pushShop();
+    this.pushNumbers();
   }
 
   /** A player sends a picture for a case of their own, or takes the request back. */
@@ -2471,6 +2495,7 @@ export class Hub extends DurableObject {
         case "price":
         case "hide":
         case "number_add":
+        case "number_give":
         case "number_del": return this.manage(ws, nick, m);
         case "personal": return this.askPersonal(ws, nick, m);
         case "personal_answer": return this.answerPersonal(ws, nick, m);

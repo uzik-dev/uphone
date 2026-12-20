@@ -131,18 +131,11 @@ public record PhoneStyle(Case cover, Charm charm, String owner, List<Integer> st
     }
 
     /**
-     * The charm is lit: the skull always, a half of the heart while a player with the other one stands near. A half
-     * that is paired with someone beats instead ({@link #beats}).
+     * The charm is lit: only the skull, always. A half of a pair does not light up for whoever happens to wear the other
+     * one: it beats ({@link #beats}) only for the player it is paired with, the two having named each other.
      */
     public boolean glows() {
-        if (charm == Charm.GLOW_SKULL) return true;
-        Player holder = glowing(charm) ? holder() : null;
-        if (holder == null || !mate(holder).isEmpty()) return false;
-        Charm other = partner(charm);
-        for (var p : holder.level().players()) {
-            if (p != holder && p.distanceTo(holder) <= 10 && charmOf(p) == other) return true;
-        }
-        return false;
+        return charm == Charm.GLOW_SKULL;
     }
 
     /** A half of a heart beats while the player it is paired with, both having named each other, is near. */

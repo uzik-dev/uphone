@@ -387,6 +387,32 @@ check((await d.wait((m) => m.t === "numbers" && m.selling)).mine === num, "an ol
 d.send({ t: "sell", on: false });
 await d.wait((m) => m.t === "numbers" && !m.selling);
 
+// ---- the seller gives numbers away ----
+await new Promise((r) => setTimeout(r, 10_500)); // the seller's connection may send 30 frames in ten seconds, and has
+const gil = client("Gil_" + run, "token-of-gil-" + run + "-xxxxxxxx"); // sent most of them by now
+await gil.connect();
+const gift = String(30_000_000 + Math.floor(Math.random() * 60_000_000));
+gil.send({ t: "number_give", nick: gil.nick, num: gift });
+check((await gil.wait((m) => m.t === "error")).code === "not_seller", "only the seller can give a number away");
+boss.forget();
+boss.send({ t: "number_give", nick: "Nobody_" + run, num: gift });
+check((await boss.wait((m) => m.t === "shop_error")).code === "gift_to", "a player the relay does not know gets nothing");
+boss.send({ t: "number_give", nick: gil.nick, num: "12ab" });
+check((await boss.wait((m) => m.t === "shop_error")).code === "number", "and the number must be digits");
+const before = (await (async () => { gil.send({ t: "numbers" }); return gil.wait((m) => m.t === "numbers"); })()).mine;
+boss.send({ t: "number_give", nick: gil.nick, num: gift });
+check((await gil.wait((m) => m.t === "number_bought")).number === gift, "the player is told that the number is theirs");
+check((await boss.wait((m) => m.t === "number_gave")).nick === gil.nick, "and the seller that it was given");
+gil.send({ t: "number_of", nick: gil.nick });
+check((await gil.wait((m) => m.t === "number_of")).number === gift, "it replaces the one they had");
+boss.send({ t: "number_give", nick: gil.nick, num: gift });
+check((await boss.wait((m) => m.t === "shop_error")).code === "gift_has", "giving the same number again is refused");
+boss.send({ t: "number_give", nick: d.nick, num: gift });
+check((await boss.wait((m) => m.t === "shop_error")).code === "taken", "and so is a number somebody else has");
+boss.send({ t: "number_give", nick: d.nick, num: before });
+check((await d.wait((m) => m.t === "number_bought")).number === before, "the number they let go is free to give");
+gil.close();
+
 /** The same player on a new connection: an updated phone with {digits: 8}, an old one without. */
 const relog = async (who, token, extra) => {
   const next = client(who.nick, token);

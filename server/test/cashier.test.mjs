@@ -146,7 +146,7 @@ check(["c4", "c5", "c6"].every((item) => orders.some((o) => o.item === item)), "
 // ---- nothing of the seller's ----
 const before = (await shopOf(boss)).shop.c3;
 for (const frame of [{ t: "price", item: "c3", price: 1 }, { t: "hide", item: "c3", on: true }, { t: "number_add", num: "555", price: 1 },
-  { t: "number_del", num: "555" }, { t: "grant", nick: ben.nick, item: "c4" }, { t: "dismiss", nick: ben.nick, item: "c4" },
+  { t: "number_del", num: "555" }, { t: "number_give", nick: ben.nick, num: "555" }, { t: "grant", nick: ben.nick, item: "c4" }, { t: "dismiss", nick: ben.nick, item: "c4" },
   { t: "paid", from: ben.nick, item: "c4", sum: 100000 }, { t: "personal_answer", nick: ben.nick, v: 1, ok: true, price: 0 },
   { t: "cashier_set", nick: sid.nick }, { t: "cashier_rate", rate: 1000000 }, { t: "cashier_revoke" }]) {
   check(await kas.error(frame) === "not_seller", "the cashier may not send " + frame.t);

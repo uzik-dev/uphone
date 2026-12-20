@@ -424,9 +424,9 @@ final class FlipCover {
         for (int i = -1; i <= 1; i++) {
             float cx = width() / 2 + i * 52, r = i == 0 ? ANSWER_R : R;
             Draw.circle(g, cx, CALL_Y, r, Math.hypot(mx - cx, my - CALL_Y) <= r ? HOVER : PANEL);
-            if (i == 0 && name != null) { // stop
+            if (i == 0 && name != null && !((MusicApp) Apps.MUSIC).paused()) { // stop
                 Draw.rect(g, cx - 5, CALL_Y - 5, 10, 10, WHITE);
-            } else if (i == 0) { // play
+            } else if (i == 0) { // play, or go on after a pause
                 for (int k = 0; k < 10; k++) Draw.rect(g, cx - 4 + k, CALL_Y - 7 + k * 0.65f, 1.2f, 14 - k * 1.3f, WHITE);
             } else { // to the previous or the next: two small arrows
                 for (int k = 0; k < 6; k++) {

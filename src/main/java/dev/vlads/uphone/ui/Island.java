@@ -75,7 +75,8 @@ final class Island {
             long soon = ((CalendarApp) Apps.CALENDAR).soonIn();
             if (soon > 0) list.add(new Now(Apps.CALENDAR, time(soon + 999), 0xFF0A84FF));
         }
-        if (front != Apps.MUSIC && Home.has(Apps.MUSIC) && ((MusicApp) Apps.MUSIC).nowPlaying() != null) {
+        if (front != Apps.MUSIC && Home.has(Apps.MUSIC) && ((MusicApp) Apps.MUSIC).nowPlaying() != null
+                && !((MusicApp) Apps.MUSIC).paused()) { // held music is not "going on": no chip for it
             list.add(new Now(Apps.MUSIC, null, 0xFFFF375F));
         }
         return list;

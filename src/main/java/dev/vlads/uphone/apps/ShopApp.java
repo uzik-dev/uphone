@@ -32,7 +32,7 @@ public class ShopApp extends App {
     private enum Tab {CASES, NUMBERS, PERSONAL, ORDERS}
 
     private static final float TAB_Y = 62, LIST_Y = 88, END = Phone.H - 26, CASHIER_ROW = 28;
-    private static final float CASE_ROW = 38, NUMBER_ROW = 28, ASK_ROW = 100, ORDER_ROW = 52, FORM_H = 78;
+    private static final float CASE_ROW = 38, NUMBER_ROW = 28, ASK_ROW = 100, ORDER_ROW = 52, FORM_H = 130;
     private static final int RED = 0xFFFF3B30, GREEN = 0xFF34C759, GREY = Ui.TINT;
     /** What a new request's price starts at: a charm from a picture is the dearest thing sold. */
     private static final int PERSONAL_PRICE = 500, CHARM_PRICE = 1000, STICKER_PRICE = 200;
@@ -64,7 +64,8 @@ public class ShopApp extends App {
     private float scroll;
     /** The price being typed: a case "c7" or a request's nick; empty while none. */
     private String editing = "";
-    private final TextField price = new TextField(7), number = new TextField(Numbers.MAX_DIGITS), numberPrice = new TextField(7);
+    private final TextField price = new TextField(7), number = new TextField(Numbers.MAX_DIGITS), numberPrice = new TextField(7),
+            giveTo = new TextField(16);
     /** Prices typed for requests, by nick. */
     private final Map<String, Integer> asked = new HashMap<>();
     /** The thing whose removal was tapped once: a second tap within three seconds does it. */
@@ -107,12 +108,13 @@ public class ShopApp extends App {
         price.focus(false);
         number.focus(false);
         numberPrice.focus(false);
+        giveTo.focus(false);
         cashier.unfocus();
     }
 
     @Override
     public boolean typing() {
-        return price.focused() || number.focused() || numberPrice.focused() || cashier.typing() || announcing && announce.typing();
+        return price.focused() || number.focused() || numberPrice.focused() || giveTo.focused() || cashier.typing() || announcing && announce.typing();
     }
 
     /** The page on screen is the cashier's one, of either side. */
@@ -272,6 +274,13 @@ public class ShopApp extends App {
         Draw.roundRect(g, 8, LIST_Y + 48, W - 16, 22, 9, !number.value().isEmpty() && !numberPrice.value().isEmpty()
                 ? Ui.BLUE : 0xFFC7C7CC);
         Draw.centered(g, tr("uphone.admin.create"), W / 2f, LIST_Y + 55, 0xFFFFFFFF);
+        // Giving the number typed above to a player, for nothing.
+        giveTo.placeholder = tr("uphone.admin.give_hint");
+        Draw.roundRect(g, 8, LIST_Y + 76, W - 16, 20, 8, Ui.CELL);
+        giveTo.render(g, 16, LIST_Y + 82, W - 32, Ui.LABEL, Ui.SECONDARY);
+        Draw.roundRect(g, 8, LIST_Y + 100, W - 16, 22, 9, !number.value().isEmpty() && !giveTo.value().isBlank()
+                ? GREEN : 0xFFC7C7CC);
+        Draw.centered(g, tr("uphone.admin.give"), W / 2f, LIST_Y + 107, 0xFFFFFFFF);
     }
 
     private void drawNumbers(GuiGraphicsExtractor g, float top) {
@@ -447,9 +456,24 @@ public class ShopApp extends App {
         } else if (my < LIST_Y + 46) {
             unfocus();
             numberPrice.focus(true);
-        } else {
+        } else if (my < LIST_Y + 74) {
             return create();
+        } else if (my < LIST_Y + 98) {
+            unfocus();
+            giveTo.focus(true);
+        } else {
+            return give();
         }
+        return true;
+    }
+
+    /** The number typed in the first field goes to the player named under it. */
+    private boolean give() {
+        String num = number.value(), to = giveTo.value().trim();
+        if (num.isEmpty() || to.isEmpty() || !Shop.giveNumber(to, num)) return false;
+        number.set("");
+        giveTo.set("");
+        unfocus();
         return true;
     }
 
@@ -566,6 +590,8 @@ public class ShopApp extends App {
             } else if (number.focused()) {
                 number.focus(false);
                 numberPrice.focus(true);
+            } else if (giveTo.focused()) {
+                give();
             } else {
                 create();
             }
@@ -579,12 +605,15 @@ public class ShopApp extends App {
         if (cashier.typing()) return cashier.chr(event);
         if (announcing && announce.typing()) return announce.chr(event);
         if (!typing()) return false;
-        // Digits only.
         String c = event.codepointAsString();
-        return c.length() != 1 || c.charAt(0) < '0' || c.charAt(0) > '9' || focused().chr(event);
+        if (c.length() != 1) return true;
+        char ch = c.charAt(0);
+        // A nick takes letters, digits and the underscore; everything else here, digits only.
+        boolean fine = giveTo.focused() ? ch < 128 && (Character.isLetterOrDigit(ch) || ch == '_') : ch >= '0' && ch <= '9';
+        return !fine || focused().chr(event);
     }
 
     private TextField focused() {
-        return price.focused() ? price : number.focused() ? number : numberPrice;
+        return price.focused() ? price : number.focused() ? number : giveTo.focused() ? giveTo : numberPrice;
     }
 }
