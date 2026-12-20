@@ -167,9 +167,12 @@ public final class FilePlayer implements AutoCloseable {
             double skipTo = from;
             clock = 0;
             while (!closed && (header = stream.readFrame()) != null) {
-                double want = seekTo;
-                if (want >= 0) {
+                double want;
+                synchronized (this) { // taken and cleared in one step, so a jump asked for meanwhile is not lost
+                    want = seekTo;
                     seekTo = -1;
+                }
+                if (want >= 0) {
                     jumped(want);
                     if (want < clock) return want;
                     skipTo = want;
@@ -250,7 +253,8 @@ public final class FilePlayer implements AutoCloseable {
         piece[filled++] = sample;
         if (filled < piece.length) return;
         filled = 0;
-        while (!speaker.done() && speaker.waiting() > 24) { // stay about a second ahead
+        // Stay about a second ahead; a jump asked for while paused ends the wait, or it would never be taken up.
+        while (!speaker.done() && speaker.waiting() > 24 && seekTo < 0) {
             share();
             Thread.sleep(20);
         }
@@ -324,8 +328,13 @@ public final class FilePlayer implements AutoCloseable {
 
     /** Jumps by that many seconds (negative for back), as soon as the reading thread comes to it. */
     public void seekBy(double seconds) {
+        seekAt(position() + seconds);
+    }
+
+    /** Jumps to that many seconds into the track, as soon as the reading thread comes to it. */
+    public synchronized void seekAt(double seconds) {
         if (!seekable()) return;
-        seekTo = Math.max(0, position() + seconds);
+        seekTo = Math.max(0, seconds);
     }
 
     /** The track ended, was stopped or could not be played. */

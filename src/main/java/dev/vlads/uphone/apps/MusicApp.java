@@ -422,6 +422,11 @@ public class MusicApp extends App {
         if (pausable()) file.seekBy(seconds);
     }
 
+    /** Jumps to that many seconds into the track. */
+    public void seekTo(double seconds) {
+        if (pausable()) file.seekAt(seconds);
+    }
+
     /** Seconds into the track; 0 for a disc. */
     public double position() {
         return file == null ? 0 : file.position();
