@@ -222,7 +222,7 @@ ben.forget();
 kas.forget();
 await boss.send({ t: "announce", text: "Hello all" });
 check((await ben.wait((m) => m.t === "announce")).text === "Hello all", "a player online gets it");
-check((await kas.wait((m) => m.t === "announce")).from === "UZIK", "and the cashier too");
+check((await kas.wait((m) => m.t === "announce")).from === "UPhone", "and the cashier too, from the phone itself");
 check((await boss.wait((m) => m.t === "announce_ok")).n >= 3, "the seller is told how many were reached");
 check((await boss.error({ t: "announce", text: "again" })) === "too_fast", "one word at a time");
 

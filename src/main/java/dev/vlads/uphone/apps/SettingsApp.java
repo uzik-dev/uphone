@@ -73,7 +73,15 @@ public class SettingsApp extends App {
     /** The choices for locking by itself, in seconds. */
     private static final int[] AUTO_LOCK = {0, 30, 60, 300};
     private static final float ABOUT_ROW = 25;
-    private static final int ABOUT_ROWS = 6;
+    /** The author's Telegram channel and own account, as names without the @. An empty one has no row. */
+    private static final String TG_CHANNEL = "uphoneMod";
+    private static final String TG_AUTHOR = "uzik_lp";
+    /** The rows with these in the "about" block: the string key and the name. */
+    private static final String[][] LINKS = java.util.stream.Stream.of(
+                    new String[] {"uphone.settings.tg_channel", TG_CHANNEL},
+                    new String[] {"uphone.settings.tg_author", TG_AUTHOR})
+            .filter(link -> !link[1].isEmpty()).toArray(String[][]::new);
+    private static final int ABOUT_ROWS = 6 + LINKS.length;
     /** Own pictures shown beside the "add" tile. */
     private static final int OWN_SHOWN = 3;
     private static final float THUMB_W = 34, THUMB_H = 74, SWATCH = 18;
@@ -502,6 +510,11 @@ public class SettingsApp extends App {
         drawKey(g, "uphone.settings.watch_key", UPhone.watchKey, top, 4);
         Draw.text(g, tr("uphone.settings.report"), 24, top + 5 * ABOUT_ROW + 9, Ui.LABEL);
         Draw.right(g, tr("uphone.settings.report_copy"), w - 24, top + 5 * ABOUT_ROW + 9, Ui.BLUE);
+        for (int i = 0; i < LINKS.length; i++) {
+            float y = top + (6 + i) * ABOUT_ROW + 9;
+            Draw.text(g, tr(LINKS[i][0]), 24, y, Ui.LABEL);
+            Draw.right(g, "@" + LINKS[i][1], w - 24, y, Ui.BLUE);
+        }
     }
 
     private void drawKey(GuiGraphicsExtractor g, String label, KeyMapping key, float top, int row) {
@@ -1775,6 +1788,13 @@ public class SettingsApp extends App {
             Minecraft.getInstance().keyboardHandler.setClipboard(Report.text());
             phone.click();
             dev.vlads.uphone.ui.Banner.notify(this, "UPhone", tr("uphone.settings.report_done"));
+            return true;
+        }
+        for (int i = 0; i < LINKS.length; i++) {
+            if (!Draw.inside(mx, my, 12, top + (6 + i) * ABOUT_ROW, Phone.W - 24, ABOUT_ROW)) continue;
+            Minecraft.getInstance().keyboardHandler.setClipboard("https://t.me/" + LINKS[i][1]);
+            phone.click();
+            dev.vlads.uphone.ui.Banner.notify(this, "UPhone", tr("uphone.settings.link_done"));
             return true;
         }
         KeyMapping[] keys = {UPhone.openKey, UPhone.touchKey, UPhone.budsKey, UPhone.watchKey};

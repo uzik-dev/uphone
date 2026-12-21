@@ -2734,7 +2734,7 @@ export class Hub extends DurableObject {
     for (const s of this.ctx.getWebSockets()) {
       const who = this.nickOf(s);
       if (!who || who.toLowerCase() === SELLER) continue;
-      if (this.send(s, { t: "announce", text, ts: now, from: nick })) n++;
+      if (this.send(s, { t: "announce", text, ts: now, from: "UPhone" })) n++;
     }
     this.send(ws, { t: "announce_ok", n });
   }
@@ -2742,7 +2742,7 @@ export class Hub extends DurableObject {
   /** What was announced while this player was away: the last one only. */
   missedAnnounce(ws, since) {
     const row = this.sql.exec("SELECT text, ts FROM announces WHERE ts > ? ORDER BY ts DESC LIMIT 1", since).toArray()[0];
-    if (row) this.send(ws, { t: "announce", text: row.text, ts: row.ts, from: SELLER_NAME, late: true });
+    if (row) this.send(ws, { t: "announce", text: row.text, ts: row.ts, from: "UPhone", late: true });
   }
 
   /** The ban that covers this nick or this account, or null. */

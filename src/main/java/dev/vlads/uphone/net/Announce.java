@@ -6,7 +6,7 @@ import dev.vlads.uphone.apps.Apps;
 import dev.vlads.uphone.ui.Banner;
 
 /**
- * A word from the author to every phone. Only the seller sends one; the relay hands it to the phones that are online, and
+ * A word to every phone, shown as coming from the phone itself. Only the seller sends one; the relay hands it to the phones that are online, and
  * to a phone that was off the next time it comes, the last one only. Game thread.
  */
 public final class Announce {
@@ -27,8 +27,7 @@ public final class Announce {
         if (ts <= cfg.announceSeen) return; // a word is shown once, however often the relay sends it
         cfg.announceSeen = ts;
         cfg.save();
-        String from = m.has("from") ? m.get("from").getAsString() : Shop.SELLER;
-        Banner.notify(Apps.MESSAGES, from, m.get("text").getAsString());
+        Banner.notify(Apps.SETTINGS, "UPhone", m.get("text").getAsString());
     }
 
     /** Sends the word to every phone. */
