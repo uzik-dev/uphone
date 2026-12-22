@@ -8,6 +8,10 @@ const HOUR_MS = Number(process.env.HOUR_MS) || 0;
 const SALE_MS = Number(process.env.SALE_MS) || 0;
 const run = Math.random().toString(36).slice(2, 7);
 
+// The relay shows a player only those they follow or are followed by: here each follows everyone before them.
+const met = [];
+const everyone = (nick) => (met.push(nick), met.slice(-300));
+
 function client(nick, token) {
   const ws = new WebSocket(URL_);
   const inbox = [];
@@ -21,7 +25,7 @@ function client(nick, token) {
   const open = new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   return {
     nick,
-    async connect() { await open; this.send({ t: "hello", nick, token, v: 1 }); return this.wait((m) => m.t === "welcome" || m.t === "error"); },
+    async connect() { await open; this.send({ t: "hello", nick, token, v: 1, follow: everyone(nick) }); return this.wait((m) => m.t === "welcome" || m.t === "error"); },
     send(obj) { ws.send(JSON.stringify(obj)); },
     raw(text) { ws.send(text); },
     wait(pred, ms = 4000) {

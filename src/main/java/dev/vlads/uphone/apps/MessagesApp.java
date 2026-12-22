@@ -1628,7 +1628,7 @@ public class MessagesApp extends App {
             if (hover) Draw.rect(g, 0, ry, Phone.W, 36, bg);
             Avatar.player(g, nick, 14, ry + 5, 26, bg);
             Draw.text(g, Draw.fit(PhoneConfig.nameOf(nick), Phone.W - 100), 50, ry + 9, Ui.LABEL);
-            if (Messenger.online(nick)) Draw.text(g, "UPhone", 50, ry + 20, 0xFF34C759);
+            if (Messenger.listed(nick)) Draw.text(g, "UPhone", 50, ry + 20, 0xFF34C759);
             boolean on = picked.contains(nick);
             Draw.circle(g, Phone.W - 22, ry + 18, 9, on ? Ui.BLUE : 0xFFC7C7CC);
             if (!on) Draw.circle(g, Phone.W - 22, ry + 18, 7.5f, bg);
@@ -1650,7 +1650,7 @@ public class MessagesApp extends App {
         String me = Minecraft.getInstance().getUser().getName();
         if (net != null) {
             List<PlayerInfo> list = new ArrayList<>(net.getListedOnlinePlayers());
-            list.sort((a, b) -> Boolean.compare(Messenger.online(b.getProfile().name()), Messenger.online(a.getProfile().name())));
+            list.sort((a, b) -> Boolean.compare(Messenger.listed(b.getProfile().name()), Messenger.listed(a.getProfile().name())));
             for (PlayerInfo p : list) out.add(p.getProfile().name());
         }
         for (Chat c : Messenger.chats()) if (c.direct()) out.add(c.title());

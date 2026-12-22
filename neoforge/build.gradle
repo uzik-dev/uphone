@@ -1,0 +1,93 @@
+// The NeoForge build of the same mod. The sources are shared with the Fabric build in the folder above: they are
+// copied here with the Fabric API imports turned to the small stand-ins of dev.vlads.uphone.compat (src/main/java),
+// which dev.vlads.uphone.neo feeds with NeoForge's events. So a change is made once, for both loaders.
+plugins {
+    id 'net.neoforged.moddev' version '2.0.151'
+}
+
+def shared = new Properties()
+file('../gradle.properties').withInputStream { shared.load(it) }
+
+base {
+    archivesName = 'uphone-neoforge'
+}
+version = shared.mod_version
+group = shared.maven_group
+
+repositories {
+    mavenCentral()
+}
+
+neoForge {
+    version = project.neo_version
+    runs {
+        client { client() }
+    }
+    mods {
+        uphone { sourceSet sourceSets.main }
+    }
+}
+
+def sharedSources = tasks.register('sharedSources', Sync) {
+    from('../src/main/java') {
+        filter { String line -> line.replace('net.fabricmc.', 'dev.vlads.uphone.compat.')
+                .replace('MOD_LOADER = "fabric"', 'MOD_LOADER = "neoforge"')
+                // What 26.4 changed and the shared sources (written for 26.3) still say the old way.
+                .replace('net.minecraft.client.renderer.texture.DynamicTexture', 'dev.vlads.uphone.compat.mc.DynamicTexture')
+                .replaceAll(/(Minecraft\.getInstance\(\)|mc)\.getTextureManager\(\)\.register\(/, 'dev.vlads.uphone.compat.mc.Textures.register(')
+                .replaceAll(/Minecraft\.getInstance\(\)\.getTextureManager\(\)\.getTexture\((\w+)\)/, 'dev.vlads.uphone.compat.mc.Textures.get($1)')
+                .replace('net.minecraft.client.renderer.RenderPipelines', 'net.minecraft.client.renderer.pipeline.RenderPipelines')
+                .replace('Mth.clamp(', 'dev.vlads.uphone.compat.mc.Clamp.clamp(') }
+    }
+    into layout.buildDirectory.dir('shared-src')
+    filteringCharset = 'UTF-8'
+    inputs.file('shared-changes.gradle')
+    doLast { apply from: 'shared-changes.gradle' }
+}
+
+sourceSets.main.java.srcDir sharedSources
+sourceSets.main.resources.srcDir '../src/main/resources'
+
+dependencies {
+    // MP3 decoder for the player's own music (LGPL 2.1), carried inside the mod's jar.
+    implementation "javazoom:jlayer:1.0.1"
+    jarJar "javazoom:jlayer:[1.0.1]"
+    // The same optional mods as on Fabric: only their APIs are compiled against.
+    compileOnly files("../libs/rinku_fabric_3.0.5_MC_26.3.jar")
+    compileOnly files("../libs/voicechat-fabric-2.6.27+26.3.jar")
+    compileOnly files("../libs/plasmovoice-fabric-26.3-2.2.1.jar")
+}
+
+processResources {
+    exclude 'fabric.mod.json'
+    inputs.property "version", project.version
+    filesMatching("META-INF/neoforge.mods.toml") {
+        expand "version": project.version
+    }
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(26)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = 25
+    it.options.encoding = 'UTF-8'
+    it.options.compilerArgs += ['-Xmaxerrs', '2000']
+}
+
+jar {
+    // the name the Fabric updater's pattern does not take for its own jar
+    archiveVersion = "${project.version}-mc26.4"
+    from("../THIRD_PARTY.txt")
+    from("../LICENSE") {
+        rename { "${it}_uphone" }
+    }
+}
+
+// NeoForge's own steps ask for Java 25; the installed JDK (26) runs them as well, so nothing more has to be installed.
+tasks.matching { it.hasProperty('javaExecutable') }.configureEach {
+    def jdk = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(26) }.map { it.executablePath.asFile.absolutePath }
+    javaExecutable.set(jdk)
+    if (it.hasProperty("toolsJavaExecutable")) toolsJavaExecutable.set(jdk)
+}

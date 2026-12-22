@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.vlads.uphone.UPhone;
+import net.minecraft.client.Minecraft;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -93,6 +94,9 @@ public final class Messenger {
     private static final Map<String, Chat> CHATS = new LinkedHashMap<>();
     private static final Set<String> ONLINE = new HashSet<>();
     private static final List<String> ONLINE_NAMES = new ArrayList<>();
+    /** Nick (lower case) to Minecraft server; the relay sends it to the seller's phone only. */
+    private static final Map<String, String> WHERE = new HashMap<>();
+    private static final int MAX_FOLLOW = 300;
     /** Players who blocked this one (lower case): the relay never reports them online to this phone. */
     private static final Set<String> HIDDEN = new HashSet<>();
     private static final Map<String, Integer> PHONES = new HashMap<>();
@@ -435,6 +439,7 @@ public final class Messenger {
         }
         ONLINE.clear();
         ONLINE_NAMES.clear();
+        WHERE.clear();
         HIDDEN.clear();
         QUIET.clear();
         PHONES.clear();
@@ -461,6 +466,7 @@ public final class Messenger {
                 CHATS.clear();
                 readChats(m.getAsJsonArray("chats"));
                 readOnline(m.getAsJsonArray("online"));
+                readWhere(m.getAsJsonObject("where"));
                 readPhones(m.getAsJsonObject("phones"));
                 readHidden(m.getAsJsonArray("hidden"));
                 Calls.readRooms(m.getAsJsonObject("rooms"));
@@ -488,6 +494,7 @@ public final class Messenger {
             }
             case "online" -> {
                 readOnline(m.getAsJsonArray("nicks"));
+                readWhere(m.getAsJsonObject("where"));
                 readHidden(m.getAsJsonArray("hidden"));
             }
             case "banned" -> Banned.set();
@@ -546,9 +553,48 @@ public final class Messenger {
         }
     }
 
-    /** Everyone with the phone who is online now, as they spell their name; callable people. */
+    private static void readWhere(JsonObject o) {
+        WHERE.clear();
+        if (o == null) return;
+        o.entrySet().forEach(e -> WHERE.put(e.getKey(), e.getValue().getAsString()));
+    }
+
+    /** This phone belongs to the author: the only one that lists everybody who is online with the mod. */
+    public static boolean owner() {
+        return me.equalsIgnoreCase(Shop.SELLER);
+    }
+
+    /** The Minecraft server of that player, known to the author's phone only; empty when not known. */
+    public static String where(String nick) {
+        return WHERE.getOrDefault(key(nick), "");
+    }
+
+    /** Online with the mod and this player is meant to know it: a saved contact, or the author is looking. */
+    public static boolean listed(String nick) {
+        return online(nick) && (owner() || dev.vlads.uphone.PhoneConfig.get().contact(nick) != null);
+    }
+
+    /** People who can be called or invited, as they spell their name: saved contacts; for the author, everyone online. */
     public static List<String> onlineNames() {
-        return List.copyOf(ONLINE_NAMES);
+        if (owner()) return List.copyOf(ONLINE_NAMES);
+        var cfg = dev.vlads.uphone.PhoneConfig.get();
+        return ONLINE_NAMES.stream().filter(n -> cfg.contact(n) != null).toList();
+    }
+
+    /** Names the relay should tell this phone about: contacts first, then chats, then the players around. */
+    static java.util.Collection<String> follow() {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        for (var c : dev.vlads.uphone.PhoneConfig.get().contacts) out.add(key(c.nick));
+        for (Chat c : CHATS.values()) for (String n : c.members) out.add(key(n));
+        if (Calls.busy() && !Calls.peer.isEmpty()) out.add(key(Calls.peer));
+        var net = Minecraft.getInstance().getConnection();
+        if (net != null) net.getListedOnlinePlayers().stream().map(p -> key(p.getProfile().name())).sorted().forEach(out::add);
+        out.remove(key(me));
+        out.removeIf(n -> !n.matches("[a-z0-9_]{1,16}"));
+        List<String> list = new ArrayList<>(out);
+        List<String> cut = new ArrayList<>(list.subList(0, Math.min(MAX_FOLLOW, list.size())));
+        java.util.Collections.sort(cut); // the same people make the same frame, so it is not sent again
+        return cut;
     }
 
     private static void onMsg(JsonObject o) {

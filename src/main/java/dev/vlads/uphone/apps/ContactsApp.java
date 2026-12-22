@@ -39,7 +39,7 @@ public class ContactsApp extends App {
     private static final int RED = 0xFFFF3B30, GREEN = 0xFF29B34A;
     private static final Pattern NICK = Pattern.compile("[A-Za-z0-9_]{1,16}");
 
-    private enum Page {LIST, ADD, CARD, NUMBERS, GIFT, GIFT_BUY}
+    private enum Page {LIST, ADD, CARD, NUMBERS, GIFT, GIFT_BUY, EVERYONE}
 
     /** A nick, or a phone number: room for the longest one with its dashes. */
     private final TextField nick = new TextField(20);
@@ -53,7 +53,7 @@ public class ContactsApp extends App {
     private PhoneConfig.Contact selected;
     private boolean renaming;
     private long askedAt;
-    private float scroll, addScroll, giftScroll;
+    private float scroll, addScroll, giftScroll, allScroll;
     /** The item chosen as a gift for the contact on the card. */
     private String giving = "";
     /** When the price page opened, and when "send again" was first tapped. */
@@ -203,7 +203,40 @@ public class ContactsApp extends App {
             case GIFT -> renderGift(g);
             case GIFT_BUY -> renderGiftBuy(g);
             case NUMBERS -> renderNumbers(g, mx, my);
+            case EVERYONE -> renderEveryone(g, mx, my);
         }
+    }
+
+    private static final float ALL_Y = 66;
+
+    /** Everybody online with the mod, the author's phone apart. */
+    private static List<String> everyone() {
+        if (!Messenger.owner()) return List.of();
+        return Messenger.onlineNames().stream().filter(n -> !n.equalsIgnoreCase(Messenger.me()))
+                .sorted(String.CASE_INSENSITIVE_ORDER).toList();
+    }
+
+    /** The author only: who is online with the mod and on which Minecraft server. */
+    private void renderEveryone(GuiGraphicsExtractor g, double mx, double my) {
+        Draw.text(g, "< " + title(), 12, Phone.STATUS + 8, Ui.BLUE);
+        List<String> all = everyone();
+        Draw.text(g, Draw.fit(tr("uphone.contacts.everyone", all.size()), Phone.W - 32), 16, Phone.STATUS + 26, Ui.LABEL);
+        Draw.clip(g, 0, (int) ALL_Y, Phone.W, H - 14);
+        for (int i = 0; i < all.size(); i++) {
+            float y = ALL_Y + i * ROW - allScroll;
+            if (y < ALL_Y - ROW || y > H) continue;
+            String who = all.get(i);
+            int bg = Draw.inside(mx, my, 0, y, Phone.W, ROW) && my >= ALL_Y ? Ui.TINT : 0xFFFFFFFF;
+            if (bg != 0xFFFFFFFF) Draw.rect(g, 0, y, Phone.W, ROW, bg);
+            Avatar.player(g, who, 16, y + 5, 24, bg);
+            Draw.text(g, Draw.fit(who, Phone.W - 70), 50, y + 7, Ui.LABEL);
+            String where = Messenger.where(who);
+            Draw.text(g, Draw.fit(where.isEmpty() ? tr("uphone.contacts.where_unknown") : where, Phone.W - 70), 50, y + 19, Ui.SECONDARY);
+            Ui.chevron(g, Phone.W - 22, y + 13);
+            Draw.rect(g, 50, y + ROW - 0.5f, Phone.W - 50, 0.5f, Ui.SEPARATOR);
+        }
+        g.disableScissor();
+        if (all.isEmpty()) Draw.centered(g, tr("uphone.msg.nobody"), Phone.W / 2f, 200, Ui.SECONDARY);
     }
 
     private static boolean online() {
@@ -348,6 +381,7 @@ public class ContactsApp extends App {
         List<PhoneConfig.Contact> list = contacts();
         renderMine(g, mx, my);
         Draw.text(g, tr("uphone.contacts.count", list.size()), 16, LIST_Y - 12, Ui.SECONDARY);
+        if (Messenger.owner()) Draw.right(g, tr("uphone.contacts.all", everyone().size()), Phone.W - 14, LIST_Y - 12, Ui.BLUE);
         Draw.clip(g, 0, (int) LIST_Y, Phone.W, H - 14);
         for (int i = 0; i < list.size(); i++) {
             float y = LIST_Y + i * ROW - scroll;
@@ -520,6 +554,12 @@ public class ContactsApp extends App {
                     phone.click();
                     return true;
                 }
+                if (Messenger.owner() && my >= LIST_Y - 18 && my < LIST_Y && mx > Phone.W / 2f) {
+                    allScroll = 0;
+                    show(Page.EVERYONE);
+                    phone.click();
+                    return true;
+                }
                 if (my < LIST_Y) return false;
                 List<PhoneConfig.Contact> list = contacts();
                 int i = (int) ((my - LIST_Y + scroll) / ROW);
@@ -553,6 +593,26 @@ public class ContactsApp extends App {
             }
             case NUMBERS -> {
                 return clickNumbers(mx, my);
+            }
+            case EVERYONE -> {
+                if (my < Phone.STATUS + 24) {
+                    show(Page.LIST);
+                } else {
+                    List<String> all = everyone();
+                    int i = (int) ((my - ALL_Y + allScroll) / ROW);
+                    if (my < ALL_Y || i < 0 || i >= all.size()) return false;
+                    PhoneConfig.Contact saved = PhoneConfig.get().contact(all.get(i));
+                    if (saved != null) {
+                        selected = saved;
+                        show(Page.CARD);
+                    } else { // not added by itself: the author chooses whom to keep
+                        nick.set(all.get(i));
+                        name.set("");
+                        show(Page.ADD);
+                    }
+                }
+                phone.click();
+                return true;
             }
             case GIFT -> {
                 if (my < Phone.STATUS + 24) {
@@ -658,6 +718,9 @@ public class ContactsApp extends App {
         } else if (at == Page.ADD) {
             float max = Math.max(0, others().size() * ROW - (H - 14 - ADD_Y - 32));
             addScroll = Math.max(0, Math.min(max, addScroll - (float) amount * 20));
+        } else if (at == Page.EVERYONE) {
+            float max = Math.max(0, everyone().size() * ROW - (H - 14 - ALL_Y));
+            allScroll = Math.max(0, Math.min(max, allScroll - (float) amount * 20));
         } else if (at == Page.GIFT) {
             float max = Math.max(0, Shop.giftable().size() * 22 - (H - 14 - 62));
             giftScroll = Math.max(0, Math.min(max, giftScroll - (float) amount * 20));

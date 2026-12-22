@@ -92,6 +92,8 @@ public final class Apps {
     public static final App RUNNER = new RunnerApp();
     /** There only on the owner's phone. */
     public static final App BOUTIQUE = new BoutiqueApp();
+    /** The works of a skin artist and an order form: nothing online, the works come with the mod. */
+    public static final App SKINS = new SkinsApp();
 
     // Apps that belong together are one icon with tabs; each is on the phone under the id of its first part.
     private static final TabsApp MONEY = new TabsApp(WALLET, DEBTS);
@@ -115,7 +117,7 @@ public final class Apps {
             SOLITAIRE, NIM, SUDOKU, NONOGRAM, BRACKET);
     private static final List<App> SYSTEM = List.of(STORE, MODS, PHOTOS, CLOCK, SETTINGS, MAPS, WEATHER, NOTES, COMPASS,
             CALCULATOR, IDEAS, MUSIC, WAVE, PLACES, STATUS, CRAFT, YOUTUBE, BROWSER, FEED, LOOPS, MONEY, MARKET, SOS, LIST, PLAN, DICTAPHONE, LUCK, CARGO,
-            RADIO, HEALTH, RENAME, VILLAGERS, PORTAL, ELYTRA, POTIONS, RIDES, MATCH, STASH, DARK, BOUTIQUE, CASINO, GUIDE);
+            RADIO, HEALTH, RENAME, VILLAGERS, PORTAL, ELYTRA, POTIONS, RIDES, MATCH, STASH, DARK, BOUTIQUE, CASINO, SKINS, GUIDE);
     private static final List<App> DOCK = List.of(PHONE, MESSAGES, CAMERA, CONTACTS);
     private static final List<App> ADDONS = new ArrayList<>();
     private static List<App> all;
@@ -196,8 +198,10 @@ public final class Apps {
     /** Runs every tick for every app, open or not: timers, downloads. */
     public static void tickAll() {
         for (App a : all()) {
-            // A removed app is quiet; calls, invites and SOS of friends still have to get through, so only these two.
-            if ((a == PET || a == PLAN) && !Home.has(a)) continue;
+            // A removed app is quiet: it neither works nor asks the relay. Calls, invites and SOS of friends still have
+            // to get through, so only the apps that nobody else's phone waits for are stopped.
+            if ((a == PET || a == PLAN || a == DEBTS || a == HEALTH && !dev.vlads.uphone.PhoneConfig.get().shareHealth)
+                    && !Home.has(a)) continue;
             try {
                 a.backgroundTick();
             } catch (RuntimeException e) {

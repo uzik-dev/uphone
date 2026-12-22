@@ -24,6 +24,7 @@ public class UPhone implements ClientModInitializer {
     public static final Logger LOG = LoggerFactory.getLogger(MOD_ID);
     public static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(id("phone"));
     /** Takes the phone out of the pocket and puts it back. */
+    private static int lookTicks;
     public static KeyMapping openKey;
     /** Frees the mouse as a cursor on the phone (and gives the camera back). */
     public static KeyMapping touchKey;
@@ -98,6 +99,8 @@ public class UPhone implements ClientModInitializer {
         dev.vlads.uphone.net.Attachments.init();
         dev.vlads.uphone.net.Locations.init();
         dev.vlads.uphone.net.Stashes.init();
+        dev.vlads.uphone.net.SkinShop.init();
+        dev.vlads.uphone.ui.SkinTryOn.init();
         dev.vlads.uphone.net.Dark.init();
         dev.vlads.uphone.net.Radio.init();
         dev.vlads.uphone.apps.Stock.init();
@@ -150,9 +153,12 @@ public class UPhone implements ClientModInitializer {
             dev.vlads.uphone.ui.CharmLink.tick(mc);
             dev.vlads.uphone.ui.Torch.tick(mc);
             // On the wall it is not in the hand, even while the owner uses it there.
-            Messenger.setPhoneOut(phone.isOut() && !dev.vlads.uphone.ui.Popsocket.has(), phone.looks() / 10, phone.looks() % 10, dev.vlads.uphone.ui.Selfie.local(),
-                    phone.atEar(), dev.vlads.uphone.ui.PhoneStyle.own(), dev.vlads.uphone.ui.Buds.worn().ordinal(),
-                    phone.folded());
+            // Gathering the look costs a little and others need not see a change within one tick: five times a second.
+            if (++lookTicks % 4 == 0) {
+                Messenger.setPhoneOut(phone.isOut() && !dev.vlads.uphone.ui.Popsocket.has(), phone.looks() / 10, phone.looks() % 10, dev.vlads.uphone.ui.Selfie.local(),
+                        phone.atEar(), dev.vlads.uphone.ui.PhoneStyle.own(), dev.vlads.uphone.ui.Buds.worn().ordinal(),
+                        phone.folded());
+            }
             Apps.tickAll();
             dev.vlads.uphone.ui.Quiet.tick(mc);
             dev.vlads.uphone.ui.BreakWarning.tick(mc);

@@ -1,0 +1,28 @@
+license = "MIT"
+issueTrackerURL = "https://github.com/uzik-dev/uphone/issues"
+
+[[mods]]
+modId = "uphone"
+version = "${version}"
+displayName = "UPhone"
+authors = "UZIK"
+iconFile = "assets/uphone/icon.png"
+description = "A smartphone in your hand: take it out with a key, walk and run while you use it. Messages, camera, notes, clock and more. Client-side only. Take the mod only from the author's GitHub: github.com/uzik-dev/uphone/releases."
+
+[[mixins]]
+config = "uphone.mixins.json"
+
+[[mixins]]
+config = "uphone.neoforge.mixins.json"
+
+[[dependencies.uphone]]
+modId = "neoforge"
+type = "required"
+versionRange = "[26.4.1.0-beta,)"
+side = "CLIENT"
+
+[[dependencies.uphone]]
+modId = "minecraft"
+type = "required"
+versionRange = "[26.4.1,26.5)"
+side = "CLIENT"

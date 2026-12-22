@@ -18,7 +18,8 @@
     "ContainerScreenAccessor",
     "FireworkRocketAccessor",
     "SoundEngineMixin",
-    "PlayerTabOverlayMixin"
+    "PlayerTabOverlayMixin",
+    "SkinTryOnMixin"
   ],
   "injectors": {
     "defaultRequire": 1

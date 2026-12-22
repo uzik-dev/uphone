@@ -228,12 +228,16 @@ public class DictaphoneApp extends App {
         if (on) Draw.roundRect(g, cx - 10, BUTTON_Y - 10, 20, 20, 5, 0xFFFF3B30);
         else Draw.circle(g, cx, BUTTON_Y, 18, 0xFFFF3B30);
         String time = on ? clock(recordingMs()) + " / " + clock(Voice.MAX_MS) : tr("uphone.dictaphone.hint");
-        Draw.centered(g, Draw.fit(time, w - 24), cx, BUTTON_Y + 34, on ? 0xFFFF3B30 : Ui.SECONDARY);
+        float ty = BUTTON_Y + 32;
+        for (String line : time.lines().flatMap(part -> ModsText.lines(part, w - 24).stream()).toList()) {
+            Draw.centered(g, line, cx, ty, on ? 0xFFFF3B30 : Ui.SECONDARY);
+            ty += 11;
+        }
         if (on) {
             Draw.roundRect(g, 24, BUTTON_Y + 48, w - 48, 4, 2, Ui.TINT);
             Draw.roundRect(g, 24, BUTTON_Y + 48, (w - 48) * Math.min(1f, recordingMs() / (float) Voice.MAX_MS), 4, 2, 0xFFFF3B30);
         } else if (!note.isEmpty()) {
-            Draw.centered(g, Draw.fit(tr(note), w - 24), cx, BUTTON_Y + 48, 0xFFD70015);
+            Draw.centered(g, Draw.fit(tr(note), w - 24), cx, BUTTON_Y + 55, 0xFFD70015);
         }
         List<Rec> list = recs();
         if (list.isEmpty()) return;

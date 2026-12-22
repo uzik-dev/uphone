@@ -170,10 +170,15 @@ public final class Shop {
         return onShopServer() || onOreServer();
     }
 
+    private static String hostOf, host;
+
     private static boolean on(String domain) {
         ServerData server = Minecraft.getInstance().getCurrentServer();
         if (server == null) return false;
-        String host = server.ip.toLowerCase(Locale.ROOT).replaceFirst(":[0-9]*$", "").replaceFirst("\\.$", "");
+        if (!server.ip.equals(hostOf)) { // asked for every tick and frame, so the address is taken apart once
+            host = server.ip.toLowerCase(Locale.ROOT).replaceFirst(":[0-9]*$", "").replaceFirst("\\.$", "");
+            hostOf = server.ip;
+        }
         return host.equals(domain) || host.endsWith("." + domain);
     }
 

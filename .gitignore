@@ -11,3 +11,6 @@ server/.dev.vars
 libs/
 tools/art/
 preview-*.png
+neoforge/build/
+neoforge/.gradle/
+neoforge/run/

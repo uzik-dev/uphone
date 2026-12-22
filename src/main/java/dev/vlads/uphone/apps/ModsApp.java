@@ -298,11 +298,18 @@ public class ModsApp extends App {
             button(g, h, w - 16 - BUTTON_W, y + (ROW - BUTTON_H) / 2, BUTTON_W);
         }
         if (list.isEmpty()) {
-            String text = dev.vlads.uphone.net.Link.down() ? tr("uphone.mods.offline") : loading[tab] ? tr("uphone.mods.loading")
+            String text = dev.vlads.uphone.net.Link.down() ? offline() : loading[tab] ? tr("uphone.mods.loading")
                     : error[tab] != null ? tr("uphone.mods.error.net") : tr("uphone.mods.nothing");
             Draw.centered(g, Draw.fit(text, w - 24), w / 2f, LIST_Y + 40, Style.faint());
         }
         g.disableScissor();
+    }
+
+    /** Why the phone has no network: flight mode, too deep, or just no signal. */
+    private static String offline() {
+        var player = net.minecraft.client.Minecraft.getInstance().player;
+        if (dev.vlads.uphone.PhoneConfig.get().airplane) return tr("uphone.mods.offline");
+        return tr(player != null && player.getY() < 0 ? "uphone.mods.underground" : "uphone.status.no_signal");
     }
 
     private void drawMine(GuiGraphicsExtractor g, int w) {
@@ -402,7 +409,7 @@ public class ModsApp extends App {
                 y += 12;
             }
         }
-        if (dev.vlads.uphone.net.Link.down()) Draw.centered(g, tr("uphone.mods.offline"), w / 2f, 170, Style.danger());
+        if (dev.vlads.uphone.net.Link.down()) Draw.centered(g, offline(), w / 2f, 170, Style.danger());
     }
 
     /** "Get", how far it is, "Installed", or the question that asks twice before a mod goes in. */

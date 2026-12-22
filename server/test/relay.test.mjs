@@ -5,6 +5,10 @@ import { readFileSync } from "node:fs";
 const URL_ = process.argv[2] ?? "ws://127.0.0.1:8787/ws";
 const run = Math.random().toString(36).slice(2, 7);
 
+// The relay shows a player only those they follow or are followed by: here each follows everyone before them.
+const met = [];
+const everyone = (nick) => (met.push(nick), met.slice(-300));
+
 function client(nick, token) {
   const ws = new WebSocket(URL_);
   const inbox = [];
@@ -18,7 +22,7 @@ function client(nick, token) {
   const open = new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   return {
     nick,
-    async connect(extra) { await open; this.send({ t: "hello", nick, token, v: 1, ...extra }); return this.wait((m) => m.t === "welcome" || m.t === "error"); },
+    async connect(extra) { await open; this.send({ t: "hello", nick, token, v: 1, follow: everyone(nick), ...extra }); return this.wait((m) => m.t === "welcome" || m.t === "error"); },
     send(obj) { ws.send(JSON.stringify(obj)); },
     sendBytes(bytes) { ws.send(new Uint8Array(bytes)); },
     wait(pred, ms = 4000) {
@@ -331,6 +335,10 @@ d.send({ t: "personal_get", nick: d.nick });
 check((await d.wait((m) => m.t === "personal_data")).data === jpeg, "Dee downloads her own picture");
 e.send({ t: "ping" });
 await e.wait((m) => m.t === "pong");
+// The relay says nothing when nothing changed, so the phone is put away first.
+e.forget();
+d.send({ t: "phone", on: false });
+await e.wait((m) => m.t === "phones" && !m.nicks.includes(d.nick));
 d.send({ t: "phone", on: true, k: 23, h: 0 });
 const seen = await e.wait((m) => m.t === "phones" && m.nicks.includes(d.nick) && m.styles[d.nick.toLowerCase()] === 0);
 check(seen !== undefined, "others see a bare phone, not the personal case");

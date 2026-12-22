@@ -131,9 +131,11 @@ public class StoreApp extends App {
             if (y > TABS_Y || y + ROW < LIST_Y) continue;
             appIcon(g, a, 16, y + 6, 34);
             float room = w - 58 - BUTTON_W - 18;
-            Draw.text(g, Draw.fit(a.title(), room), 58, y + 11, Style.text());
-            String sub = tr(Apps.game(a) ? "uphone.store.game" : "uphone.store.app") + " · " + tr("uphone.store.mb", size(a));
-            Draw.text(g, Draw.fit(sub, room), 58, y + 26, Style.faint());
+            Draw.text(g, Draw.fit(Draw.font().width(a.title()) <= room ? a.title() : a.label(), room), 58, y + 11, Style.text());
+            String mb = tr("uphone.store.mb", size(a));
+            String sub = tr(Apps.game(a) ? "uphone.store.game" : "uphone.store.app") + " · " + mb;
+            // Where the kind and the size do not fit beside the button, the size alone says more than a cut-off word.
+            Draw.text(g, Draw.font().width(sub) <= room ? sub : Draw.fit(mb, room), 58, y + 26, Style.faint());
             button(g, a, w - 16 - BUTTON_W, y + (ROW - BUTTON_H) / 2, BUTTON_W);
         }
         if (list.isEmpty()) {

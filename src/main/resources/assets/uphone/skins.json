@@ -1,0 +1,107 @@
+{
+  "channel": "JuliaJins",
+  "contact": "JuliaJins",
+  "orders": "paused",
+  "works": [
+    {
+      "id": "demo_sakura",
+      "released": "2026-12-08",
+      "name": "Зимняя Сакура",
+      "tags": [
+        "cute"
+      ],
+      "arms": "slim",
+      "days": "2–3",
+      "price": "40 ₴",
+      "featured": true,
+      "demo": true
+    },
+    {
+      "id": "demo_cosmo",
+      "released": "2026-11-21",
+      "name": "Космонавт",
+      "tags": [
+        "pair"
+      ],
+      "arms": "classic",
+      "days": "2–3",
+      "price": "50 ₴",
+      "featured": false,
+      "demo": true
+    },
+    {
+      "id": "demo_elf",
+      "released": "2026-11-02",
+      "name": "Эльф",
+      "tags": [
+        "fantasy"
+      ],
+      "arms": "slim",
+      "days": "2–3",
+      "price": "60 ₴",
+      "featured": false,
+      "demo": true,
+      "before": "demo_elf_old"
+    },
+    {
+      "id": "demo_mage",
+      "released": "2026-12-16",
+      "name": "Лунный маг",
+      "tags": [
+        "fantasy"
+      ],
+      "arms": "slim",
+      "days": "2–3",
+      "price": "60 ₴",
+      "featured": false,
+      "demo": true
+    },
+    {
+      "id": "demo_bow",
+      "released": "2026-10-19",
+      "name": "Красный бант",
+      "tags": [
+        "cute"
+      ],
+      "arms": "slim",
+      "days": "2–3",
+      "price": "40 ₴",
+      "featured": false,
+      "demo": true
+    },
+    {
+      "id": "demo_santa",
+      "name": "Новогодняя шапка",
+      "released": "2026-12-20",
+      "tags": [],
+      "arms": "slim",
+      "days": "",
+      "price": "",
+      "featured": false,
+      "demo": true,
+      "free": true
+    }
+  ],
+  "queue": 2,
+  "prices": {
+    "new": "50 ₴",
+    "redo": "30 ₴",
+    "pair": "90 ₴"
+  },
+  "reviews": [
+    {
+      "work": "demo_sakura",
+      "nick": "Steve_2026",
+      "text": "Ушки и худи вышли как на референсе. Друзья уже спрашивают, где брала.",
+      "photo": "",
+      "demo": true
+    },
+    {
+      "work": "demo_elf",
+      "nick": "Alex_Craft",
+      "text": "Переделала мой старый скин, стало небо и земля.",
+      "photo": "",
+      "demo": true
+    }
+  ]
+}

@@ -1753,7 +1753,9 @@ public final class Phone {
         int tint = hover ? 0xFFDDDDDD : 0xFFFFFFFF;
         if (!ap.drawIcon(g, r[0], r[1], ICON, tint)) icon(g, ap, r[0], r[1], tint);
         badge(g, ap, r);
-        Draw.centered(g, Draw.fit(ap.label(), cellWidth(dock) - 2), r[0] + ICON / 2f, r[1] + ICON + 4, 0xFFFFFFFF);
+        // A name a little too wide for its cell is drawn a little smaller, not cut.
+            float wide = cellWidth(dock) - 1, size = Math.max(0.8f, Draw.shrink(ap.label(), 1, wide));
+            Draw.centered(g, Draw.fit(ap.label(), wide / size), r[0] + ICON / 2f, r[1] + ICON + 4, size, 0xFFFFFFFF);
     }
 
     /** A folder: a pane of glass that grows out of its icon over the home screen. */

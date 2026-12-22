@@ -22,6 +22,8 @@ import dev.vlads.uphone.ui.Stickers;
 import dev.vlads.uphone.ui.Wallpapers;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
+import com.mojang.blaze3d.Blaze3D;
+import java.net.URI;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.KeyEvent;
@@ -30,6 +32,7 @@ import org.joml.Matrix3x2fStack;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.IntConsumer;
 import java.util.Locale;
 
 /**
@@ -57,49 +60,43 @@ public class SettingsApp extends App {
     private static final float WALL_Y = STYLE_Y + STYLE_H + 30, THUMB_Y = WALL_Y + 36, OWN_Y = WALL_Y + 134, WALL_H = 242;
     /** The profile photo picker: three columns of the camera's pictures. */
     private static final float PICK_Y = 62, PICK_H = 80, REMOVE_Y = Phone.H - 46;
-    private static final float TOGGLES_Y = WALL_Y + WALL_H + 18, ROW = 30;
-    /** The switches by their numbers, then the rows of a group that are not switches. */
-    private static final int CRACKS_ROW = 9, LOCK_ROW = 10, TONES_ROW = 11, SOUND_ROW = 12, SHARE_ROW = 13, VIEW_ROW = 14, POWER_ROW = 15, KEYS_ROW = 16, UPDATE_ROW = 17;
-    private static final String[] SWITCHES = {"uphone.settings.silent", "uphone.settings.sounds", "uphone.settings.notifications",
-            "uphone.settings.combat_quiet", "uphone.settings.break_warning", "uphone.settings.clock24",
-            "uphone.settings.battery", "uphone.settings.watch", "uphone.settings.ptt", "uphone.settings.cracks"};
-    /** The groups of the main list, and what each one holds. */
-    private static final String[] GROUPS = {"uphone.settings.group.notify", "uphone.settings.group.sounds",
-            "uphone.settings.group.screen", "uphone.settings.group.power"};
-    private static final int[][] GROUP_ROWS = {{0, 2, 3, 4}, {1, KEYS_ROW, 8, TONES_ROW, SOUND_ROW}, {VIEW_ROW, 5, 6, 7, LOCK_ROW, CRACKS_ROW, SHARE_ROW},
-            {POWER_ROW, UPDATE_ROW, 6}};
-    private static final int[] GROUP_COLORS = {0xFFFF3B30, 0xFFFF2D55, 0xFF007AFF, 0xFF34C759};
-    private static final float GROUP_Y = 76;
+    private static final float ROW = 30;
+    /** The rows of the main list: three pages of looks, five groups of settings, the keys, and the repair. */
+    private static final int PHONE = 0, STYLE = 1, WALL = 2, SCREEN = 3, SOUND = 4, NOTIFY = 5, POWER = 6, HAND = 7, ABOUT = 8, REPAIR = 9;
+    private static final String[] MENU = {"uphone.settings.phone", "uphone.settings.style", "uphone.settings.wallpaper",
+            "uphone.settings.sec.screen", "uphone.settings.sec.sound", "uphone.settings.sec.notify", "uphone.settings.sec.power",
+            "uphone.settings.sec.hand", "uphone.settings.sec.about", "uphone.settings.repair"};
+    private static final int[] COLORS = {0xFF5856D6, 0xFFFF9500, 0xFF32ADE6, 0xFF007AFF, 0xFFFF2D55, 0xFFFF3B30, 0xFF34C759,
+            0xFFAF52DE, 0xFF8E8E93, 0xFFFF9500};
+    private static final float MENU_Y = TOP + PROFILE_H + 14, BLOCK_GAP = 14;
+    /** Where the rows of a group start, and where a page of looks starts under its back label. */
+    private static final float GROUP_Y = 76, SECTION_Y = 66;
+    private static final int[] TEXT_SIZES = {100, 115, 130, 150};
     /** The choices for locking by itself, in seconds. */
     private static final int[] AUTO_LOCK = {0, 30, 60, 300};
     private static final float ABOUT_ROW = 25;
     /** The author's Telegram channel and own account, as names without the @. An empty one has no row. */
     private static final String TG_CHANNEL = "uphoneMod";
     private static final String TG_AUTHOR = "uzik_lp";
-    /** The rows with these in the "about" block: the string key and the name. */
+    /** The buttons with these under the "about" block: the string key, the name and the icon. */
     private static final String[][] LINKS = java.util.stream.Stream.of(
-                    new String[] {"uphone.settings.tg_channel", TG_CHANNEL},
-                    new String[] {"uphone.settings.tg_author", TG_AUTHOR})
+                    new String[] {"uphone.settings.tg_channel", TG_CHANNEL, "link_channel"},
+                    new String[] {"uphone.settings.tg_author", TG_AUTHOR, "link_author"})
             .filter(link -> !link[1].isEmpty()).toArray(String[][]::new);
-    private static final int ABOUT_ROWS = 6 + LINKS.length;
+    private static final int ABOUT_ROWS = 6;
+    /** The link buttons: the gap above them and between them, their height, and what they add to the page. */
+    private static final float LINK_GAP = 7, LINK_H = 28, LINKS_H = LINKS.length == 0 ? 0 : LINK_GAP + LINK_H;
     /** Own pictures shown beside the "add" tile. */
     private static final int OWN_SHOWN = 3;
     private static final float THUMB_W = 34, THUMB_H = 74, SWATCH = 18;
-    /** The open Duo's main list: the rows that open a page on the right, the switches, then the keys and about. */
-    private static final float NAV_Y = TOP + PROFILE_H + 14, SWITCH_Y = NAV_Y + 3 * ROW + 14;
-    private static final String[] PAGES = {"uphone.settings.phone", "uphone.settings.style", "uphone.settings.wallpaper"};
-    /** The pages of the right half are stretches of the long page: where each begins and how tall it is. */
+    /** The pages of looks are stretches of one long layout: where each begins and how tall it is. */
     private static final float[] PAGE_Y = {PHONE_Y, STYLE_Y, WALL_Y}, PAGE_H = {MODEL_ROW + COLOR_ROW + 18, STYLE_H, WALL_H};
-    private static final float PANE_Y = 56;
-    /** The page on the right of the open Duo, an index of {@link #PAGES}. */
-    private int page;
-    /** The group of switches that is open, an index of {@link #GROUPS}, or -1. */
-    private int group = -1;
-    /** The row under the finger (pages of the open Duo count from {@link #NAV_ROWS}), or -1; where and when. */
+    /** The row of {@link #MENU} that is open, or -1 for the main list (the open Duo then shows the phone). */
+    private int section = -1;
+    /** The row under the finger, or -1; where and when. */
     private int pressedRow = -1;
     private double heldX, heldY;
     private long releasedAt;
-    private static final int NAV_ROWS = 100;
     private float pageScroll;
     private float scroll;
     /** The key waiting for a new button to be pressed, or null. */
@@ -145,8 +142,6 @@ public class SettingsApp extends App {
     private boolean toning;
     /** The page for a cracked screen is on screen. */
     private boolean repairing;
-    /** The page of the theme, sizes and comfort is on screen. */
-    private boolean styling;
     /** The page for chargers, the stand, the router and the power bank is on screen. */
     private boolean powering;
     private static final float PAY_Y = 354;
@@ -169,28 +164,24 @@ public class SettingsApp extends App {
         if (Ui.broad()) {
             int half = Phone.W / 2;
             Ui.column(g, 0, half, () -> drawList(g));
-            Ui.column(g, half, half, () -> drawPane(g, mx - half, my));
+            Ui.column(g, half, half, () -> {
+                if (!drawSubPage(g, mx - half, my)) drawSection(g, shown(), false);
+            });
             Draw.rect(g, half - 0.5f, Phone.STATUS, 0.5f, Phone.H - Phone.STATUS, Ui.SEPARATOR);
             return;
         }
         if (drawSubPage(g, mx, my)) return;
-        Matrix3x2fStack pose = g.pose();
-        Draw.clip(g, 0, Phone.STATUS, Phone.W, Phone.H); // scrolled content stays under the status bar
-        pose.pushMatrix();
-        pose.translate(0, -scroll);
-        Ui.largeTitle(g, title(), Ui.LABEL);
-        drawProfile(g);
-        drawPhones(g);
-        drawStyle(g);
-        drawWallpapers(g);
-        drawMenu(g, TOGGLES_Y);
-        drawAbout(g, aboutY());
-        pose.popMatrix();
-        g.disableScissor();
+        if (section >= 0) drawSection(g, section, true);
+        else drawList(g);
     }
 
+    private int shown() {
+        return section < 0 ? PHONE : section;
+    }
+
+    /** A page that covers the settings is open. */
     private boolean onSubPage() {
-        return sounding || toning || repairing || styling || powering || group >= 0 || sticking || placing || picking != null || proposing != null || !viewing.isEmpty();
+        return sounding || toning || repairing || powering || sticking || placing || picking != null || proposing != null || !viewing.isEmpty();
     }
 
     /** The page that stands in place of the settings, if one is open. */
@@ -198,9 +189,7 @@ public class SettingsApp extends App {
         if (sounding) SoundPage.render(g, mx, my);
         else if (toning) TonePage.render(g);
         else if (repairing) RepairPage.render(g);
-        else if (styling) DisplayPage.render(g);
         else if (powering) PowerPage.render(g);
-        else if (group >= 0) renderGroup(g);
         else if (picking != null || proposing != null) renderPick(g);
         else if (!viewing.isEmpty()) renderItem(g);
         else if (placing) renderPlacing(g);
@@ -209,46 +198,45 @@ public class SettingsApp extends App {
         return true;
     }
 
-    /** The left half of the open Duo. */
+    /** The main list: the player, the looks, the groups of settings and the keys. */
     private void drawList(GuiGraphicsExtractor g) {
         scroll = Math.max(0, Math.min(listEnd() - Phone.H, scroll));
         Matrix3x2fStack pose = g.pose();
-        Draw.clip(g, 0, Phone.STATUS, Phone.W, Phone.H);
+        Draw.clip(g, 0, Phone.STATUS, Phone.W, Phone.H); // scrolled content stays under the status bar
         pose.pushMatrix();
         pose.translate(0, -scroll);
         Ui.largeTitle(g, title(), Ui.LABEL);
         drawProfile(g);
-        Ui.group(g, NAV_Y, PAGES.length, ROW);
-        for (int i = 0; i < PAGES.length; i++) {
-            float y = NAV_Y + i * ROW;
-            if (group < 0 && i == page) Draw.roundRect(g, 12, y, Phone.W - 24, ROW, 11, 0xFFD7E9FF);
-            if (pressedRow == NAV_ROWS + i) Draw.roundRect(g, 12, y, Phone.W - 24, ROW, 11, Ui.TINT);
-            Draw.text(g, tr(PAGES[i]), 24, y + 11, Ui.LABEL);
-            Ui.chevron(g, Phone.W - 28, y + 11);
-        }
-        drawMenu(g, SWITCH_Y);
-        drawAbout(g, keysY());
+        drawMenu(g);
         pose.popMatrix();
         g.disableScissor();
     }
 
-    /** The right half of the open Duo. */
-    private void drawPane(GuiGraphicsExtractor g, double mx, double my) {
-        if (drawSubPage(g, mx, my)) return;
-        pageScroll = Math.min(pageScroll, maxPageScroll());
+    /** One row's page, with a way back unless it sits beside the list. */
+    private void drawSection(GuiGraphicsExtractor g, int at, boolean back) {
+        if (back) Draw.text(g, "< " + title(), 12, Phone.STATUS + 8, Ui.BLUE);
+        if (at >= SCREEN) {
+            String name = tr(MENU[at]);
+            Draw.centered(g, name, Phone.W / 2f, Phone.STATUS + 24, Draw.shrink(name, 1, Phone.W - 12), Ui.LABEL);
+            if (at == ABOUT) drawAbout(g, GROUP_Y);
+            else drawGroup(g, at);
+            return;
+        }
+        pageScroll = Math.max(0, Math.min(maxPageScroll(), pageScroll));
         Matrix3x2fStack pose = g.pose();
-        Draw.clip(g, 0, Phone.STATUS, Phone.W, Phone.H);
+        Draw.clip(g, 0, Phone.STATUS + 20, Phone.W, Phone.H);
         pose.pushMatrix();
-        pose.translate(0, PANE_Y - PAGE_Y[page] - pageScroll);
-        if (page == 0) drawPhones(g);
-        else if (page == 1) drawStyle(g);
+        pose.translate(0, SECTION_Y - PAGE_Y[at] - pageScroll);
+        if (at == PHONE) drawPhones(g);
+        else if (at == STYLE) drawStyle(g);
         else drawWallpapers(g);
         pose.popMatrix();
         g.disableScissor();
     }
 
     private float maxPageScroll() {
-        return Math.max(0, PANE_Y + PAGE_H[page] + 16 - Phone.H);
+        int at = shown();
+        return at >= SCREEN ? 0 : Math.max(0, SECTION_Y + PAGE_H[at] + 16 - Phone.H);
     }
 
     private void drawProfile(GuiGraphicsExtractor g) {
@@ -421,80 +409,135 @@ public class SettingsApp extends App {
 
     }
 
-    /** The groups, and under them the repair while the screen is cracked. */
+    /** The repair row is there only while the screen is cracked. */
     private static int menuRows() {
-        return GROUPS.length + (Cracks.level() > 0 ? 1 : 0);
+        return Cracks.level() > 0 ? MENU.length : MENU.length - 1;
     }
 
-    private static float aboutY() {
-        return TOGGLES_Y + menuRows() * ROW + 14;
-    }
-
-    private static float end() {
-        return aboutY() + ABOUT_ROWS * ABOUT_ROW + 16;
-    }
-
-    private static float keysY() {
-        return SWITCH_Y + menuRows() * ROW + 14;
+    private static float rowY(int row) {
+        int gaps = row < SCREEN ? 0 : row < ABOUT ? 1 : 2;
+        return MENU_Y + row * ROW + gaps * BLOCK_GAP;
     }
 
     private static float listEnd() {
-        return keysY() + ABOUT_ROWS * ABOUT_ROW + 16;
+        return rowY(menuRows() - 1) + ROW + 16;
     }
 
-    private void drawMenu(GuiGraphicsExtractor g, float top) {
+    private void drawMenu(GuiGraphicsExtractor g) {
         int w = Phone.W;
-        Ui.group(g, top, menuRows(), ROW);
+        Ui.group(g, rowY(PHONE), SCREEN, ROW);
+        Ui.group(g, rowY(SCREEN), ABOUT - SCREEN, ROW);
+        Ui.group(g, rowY(ABOUT), menuRows() - ABOUT, ROW);
         for (int i = 0; i < menuRows(); i++) {
-            float y = top + i * ROW;
-            boolean repair = i == GROUPS.length;
-            if (Ui.broad() && i == group) Draw.roundRect(g, 12, y, w - 24, ROW, 11, 0xFFD7E9FF);
+            float y = rowY(i);
+            if (Ui.broad() && i == shown()) Draw.roundRect(g, 12, y, w - 24, ROW, 11, 0xFFD7E9FF);
             if (pressedRow == i) Draw.roundRect(g, 12, y, w - 24, ROW, 11, Ui.TINT);
-            Draw.roundRect(g, 20, y + 7, 16, 16, 4.5f, repair ? 0xFFFF9500 : GROUP_COLORS[i]);
+            Draw.roundRect(g, 20, y + 7, 16, 16, 4.5f, COLORS[i]);
             Draw.circle(g, 28, y + 15, 3.5f, 0xFFFFFFFF);
-            Draw.text(g, Draw.fit(tr(repair ? "uphone.settings.repair" : GROUPS[i]), w - 76), 42, y + 11,
-                    repair ? 0xFFFF3B30 : Ui.LABEL);
+            label(g, tr(MENU[i]), 42, y + 11, w - 76, i == REPAIR ? 0xFFFF3B30 : Ui.LABEL);
             Ui.chevron(g, w - 28, y + 11);
         }
     }
 
-    /** A group's page: its switches and the rows that open further pages. */
-    private void renderGroup(GuiGraphicsExtractor g) {
-        PhoneConfig cfg = PhoneConfig.get();
-        int w = Phone.W;
-        Draw.text(g, "< " + title(), 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.centered(g, Draw.fit(tr(GROUPS[group]), w - 16), w / 2f, Phone.STATUS + 22, Ui.LABEL);
-        boolean[] values = {cfg.silent, cfg.sounds, cfg.notifications, cfg.combatQuiet, cfg.breakWarning, cfg.clock24h,
-                cfg.battery, cfg.watch, cfg.pushToTalk, cfg.cracks};
-        int[] rows = GROUP_ROWS[group];
-        Ui.group(g, GROUP_Y, rows.length, ROW);
-        for (int i = 0; i < rows.length; i++) {
-            int row = rows[i];
-            float y = GROUP_Y + i * ROW + 11;
-            if (row == CRACKS_ROW && Cracks.level() > 0) { // the switch gives way to the repair
-                Draw.text(g, Draw.fit(tr("uphone.settings.repair"), w - 60), 24, y, 0xFFFF3B30);
-                Ui.chevron(g, w - 28, y);
-            } else if (row < SWITCHES.length) {
-                Draw.text(g, Draw.fit(tr(SWITCHES[row]), w - 84), 24, y, Ui.LABEL);
-                Ui.toggle(g, w - 58, y - 6, values[row]);
-            } else if (row == POWER_ROW || row == UPDATE_ROW) {
-                Draw.text(g, Draw.fit(tr(row == UPDATE_ROW ? "app.uphone.update" : "uphone.settings.power"), w - 84), 24, y, Ui.LABEL);
-                Ui.chevron(g, w - 28, y);
-            } else if (row == SHARE_ROW) {
-                Draw.text(g, Draw.fit(tr("uphone.settings.share_screen"), w - 84), 24, y, Ui.LABEL);
-                Ui.toggle(g, w - 58, y - 6, cfg.shareScreen);
-            } else if (row == KEYS_ROW) {
-                Draw.text(g, Draw.fit(tr("uphone.settings.key_sounds"), w - 84), 24, y, Ui.LABEL);
-                Ui.toggle(g, w - 58, y - 6, cfg.keySounds);
-            } else if (row == LOCK_ROW) {
-                Draw.text(g, tr("uphone.settings.autolock"), 24, y, Ui.LABEL);
-                Draw.right(g, autoLockName(cfg.autoLock), w - 24, y, Ui.BLUE);
-            } else {
-                Draw.text(g, tr(row == TONES_ROW ? "uphone.settings.tones" : row == VIEW_ROW ? "uphone.settings.view"
-                        : "uphone.settings.sound"), 24, y, Ui.LABEL);
-                Ui.chevron(g, w - 28, y);
-            }
+    /** A row's name: on two lines when one is too short for it, never cut off. */
+    private static void label(GuiGraphicsExtractor g, String text, float x, float y, float room, int color) {
+        if (Draw.font().width(text) <= room) Draw.text(g, text, x, y, color);
+        else Pocket.wrap(g, text, x, y - 5, room, color, false);
+    }
+
+    /** A row of a group: a switch, a value that changes on a tap, a number with - and +, or a way further. */
+    private record Item(String key, Boolean on, String value, Runnable tap, IntConsumer step) {
+        static Item flag(String key, boolean on, Runnable tap) {
+            return new Item(key, on, null, tap, null);
         }
+
+        static Item link(String key, Runnable tap) {
+            return new Item(key, null, null, tap, null);
+        }
+    }
+
+    private List<Item> items(int at) {
+        PhoneConfig c = PhoneConfig.get();
+        return switch (at) {
+            case SCREEN -> List.of(
+                    Item.flag("uphone.view.effects", c.screenEffects, () -> c.screenEffects = !c.screenEffects),
+                    Item.flag("uphone.view.hazards", c.hazards, () -> c.hazards = !c.hazards),
+                    Cracks.level() > 0 ? Item.link("uphone.settings.repair", () -> repairing = true)
+                            : Item.flag("uphone.settings.cracks", c.cracks, () -> c.cracks = !c.cracks),
+                    new Item("uphone.view.theme", null, tr(c.darkTheme ? "uphone.view.dark" : "uphone.view.light"),
+                            () -> c.darkTheme = !c.darkTheme, null),
+                    new Item("uphone.view.size", null, c.uiScale + "%", null,
+                            step -> c.uiScale = Math.max(80, Math.min(150, c.uiScale + step * 10))),
+                    new Item("uphone.view.text", null, c.textScale + "%", () -> c.textScale = nextText(c.textScale), null),
+                    new Item("uphone.settings.autolock", null, autoLockName(c.autoLock),
+                            () -> c.autoLock = nextAutoLock(c.autoLock), null),
+                    Item.flag("uphone.settings.clock24", c.clock24h, () -> c.clock24h = !c.clock24h));
+            case SOUND -> List.of(
+                    Item.flag("uphone.settings.silent", c.silent, () -> c.silent = !c.silent),
+                    Item.flag("uphone.settings.sounds", c.sounds, () -> c.sounds = !c.sounds),
+                    Item.flag("uphone.settings.key_sounds", c.keySounds, () -> c.keySounds = !c.keySounds),
+                    Item.flag("uphone.view.vibration", c.vibration, () -> c.vibration = !c.vibration),
+                    Item.link("uphone.settings.tones", this::openTones),
+                    Item.link("uphone.settings.sound", () -> sounding = true));
+            case NOTIFY -> List.of(
+                    Item.flag("uphone.settings.notifications", c.notifications, () -> c.notifications = !c.notifications),
+                    Item.flag("uphone.settings.combat_quiet", c.combatQuiet, () -> c.combatQuiet = !c.combatQuiet),
+                    Item.flag("uphone.settings.break_warning", c.breakWarning, () -> c.breakWarning = !c.breakWarning),
+                    Item.flag("uphone.view.reply", c.autoReply, () -> c.autoReply = !c.autoReply),
+                    Item.flag("uphone.settings.ptt", c.pushToTalk, () -> c.pushToTalk = !c.pushToTalk));
+            case POWER -> List.of(
+                    Item.flag("uphone.settings.battery", c.battery, () -> c.battery = !c.battery),
+                    Item.link("uphone.settings.power", () -> powering = true),
+                    Item.flag("uphone.view.slow", c.lowFpsSaver, () -> c.lowFpsSaver = !c.lowFpsSaver),
+                    Item.link("app.uphone.update", () -> phone.openApp(Apps.UPDATE, null)));
+            case HAND -> List.of(
+                    Item.flag("uphone.settings.watch", c.watch, () -> c.watch = !c.watch),
+                    Item.flag("uphone.settings.share_screen", c.shareScreen, () -> c.shareScreen = !c.shareScreen),
+                    Item.flag("uphone.view.shaders", c.shaderPhone, () -> c.shaderPhone = !c.shaderPhone),
+                    new Item("uphone.view.torch", null, String.valueOf(c.torchLevel), null,
+                            step -> c.torchLevel = Math.max(1, Math.min(15, c.torchLevel + step))));
+            default -> List.of();
+        };
+    }
+
+    private void drawGroup(GuiGraphicsExtractor g, int at) {
+        int w = Phone.W;
+        List<Item> items = items(at);
+        Ui.group(g, GROUP_Y, items.size(), ROW);
+        for (int i = 0; i < items.size(); i++) {
+            Item item = items.get(i);
+            float y = GROUP_Y + i * ROW + 11;
+            int right = item.step() != null ? 108 : item.value() != null ? Draw.font().width(item.value()) + 34
+                    : item.on() != null ? 62 : 30;
+            label(g, tr(item.key()), 22, y, w - 22 - right,
+                    item.key().equals("uphone.settings.repair") ? 0xFFFF3B30 : Ui.LABEL);
+            if (item.step() != null) stepper(g, item.value(), y);
+            else if (item.value() != null) Draw.right(g, item.value(), w - 22, y, Ui.BLUE);
+            else if (item.on() != null) Ui.toggle(g, w - 58, y - 6, item.on());
+            else Ui.chevron(g, w - 28, y);
+        }
+        if (at != POWER) return;
+        float y = GROUP_Y + items.size() * ROW + 10;
+        for (String line : new String[]{"uphone.view.hint1", "uphone.view.hint2"}) {
+            String s = tr(line);
+            Draw.centered(g, s, w / 2f, y, Draw.shrink(s, 1, w - 16), Ui.SECONDARY);
+            y += 12;
+        }
+    }
+
+    private static void stepper(GuiGraphicsExtractor g, String value, float y) {
+        int w = Phone.W;
+        for (int side = 0; side < 2; side++) {
+            float x = side == 0 ? w - 96 : w - 42;
+            Draw.roundRect(g, x, y - 6, 20, 20, 6, Ui.TINT);
+            Draw.centered(g, side == 0 ? "-" : "+", x + 10, y, Ui.BLUE);
+        }
+        Draw.centered(g, value, w - 59, y, Ui.SECONDARY);
+    }
+
+    private static int nextText(int size) {
+        for (int s : TEXT_SIZES) if (s > size) return s;
+        return TEXT_SIZES[0];
     }
 
     private void drawAbout(GuiGraphicsExtractor g, float top) {
@@ -508,13 +551,37 @@ public class SettingsApp extends App {
         drawKey(g, "uphone.settings.touch_key", UPhone.touchKey, top, 2);
         drawKey(g, "uphone.settings.buds_key", UPhone.budsKey, top, 3);
         drawKey(g, "uphone.settings.watch_key", UPhone.watchKey, top, 4);
-        Draw.text(g, tr("uphone.settings.report"), 24, top + 5 * ABOUT_ROW + 9, Ui.LABEL);
+        float room = w - 54 - Draw.font().width(tr("uphone.settings.report_copy"));
+        Draw.text(g, Draw.fit(tr("uphone.settings.report"), room), 24, top + 5 * ABOUT_ROW + 9, Ui.LABEL);
         Draw.right(g, tr("uphone.settings.report_copy"), w - 24, top + 5 * ABOUT_ROW + 9, Ui.BLUE);
-        for (int i = 0; i < LINKS.length; i++) {
-            float y = top + (6 + i) * ABOUT_ROW + 9;
-            Draw.text(g, tr(LINKS[i][0]), 24, y, Ui.LABEL);
-            Draw.right(g, "@" + LINKS[i][1], w - 24, y, Ui.BLUE);
-        }
+        for (int i = 0; i < LINKS.length; i++) drawLink(g, i, top);
+    }
+
+    /** A button as under a channel's post: the icon and the word in the middle, an arrow out in the corner. */
+    private void drawLink(GuiGraphicsExtractor g, int i, float top) {
+        float x = linkX(i), y = linkY(top), bw = linkWidth();
+        Draw.roundRect(g, x, y, bw, LINK_H, 7, Ui.CELL);
+        String label = Draw.fit(tr(LINKS[i][0]), bw - 28);
+        float start = Math.round(x + (bw - 16 - Draw.font().width(label)) / 2f);
+        Draw.image(g, Identifier.fromNamespaceAndPath(UPhone.MOD_ID, "textures/gui/" + LINKS[i][2] + ".png"),
+                start, y + 8, 12, 12, 64, 64);
+        Draw.text(g, label, start + 16, y + 10, Ui.LABEL);
+        float right = x + bw - 4;
+        Draw.rect(g, right - 5, y + 4, 5, 1, Ui.SECONDARY);
+        Draw.rect(g, right - 1, y + 4, 1, 5, Ui.SECONDARY);
+        for (int step = 1; step <= 4; step++) Draw.rect(g, right - 1 - step, y + 4 + step, 1, 1, Ui.SECONDARY);
+    }
+
+    private static float linkWidth() {
+        return (Phone.W - 24 - LINK_GAP * (LINKS.length - 1)) / Math.max(1, LINKS.length);
+    }
+
+    private static float linkX(int i) {
+        return 12 + i * (linkWidth() + LINK_GAP);
+    }
+
+    private static float linkY(float top) {
+        return top + ABOUT_ROWS * ABOUT_ROW + LINK_GAP;
     }
 
     private void drawKey(GuiGraphicsExtractor g, String label, KeyMapping key, float top, int row) {
@@ -1427,16 +1494,16 @@ public class SettingsApp extends App {
             proposing = null;
             return true;
         }
-        if (group >= 0 && !sounding && !toning && !repairing) {
-            group = -1;
+        if (!onSubPage()) {
+            if (section < 0 || Ui.broad()) return false;
+            section = -1;
             return true;
         }
-        if (viewing.isEmpty() && !sounding && !toning && !repairing && !sticking && !placing) return false;
         if (!viewing.isEmpty() && sticking) { // back to the sticker page
             viewing = "";
             return true;
         }
-        sticking = placing = false;
+        sticking = placing = powering = false;
         if (sounding) SoundPage.release();
         if (toning) Ringtones.stopPreview();
         sounding = toning = repairing = false;
@@ -1493,8 +1560,8 @@ public class SettingsApp extends App {
     public boolean scroll(double mx, double my, double amount) {
         boolean broad = Ui.broad(), right = broad && mx >= Phone.W / 2f;
         if ((!broad || right) && scrollSubPage(amount)) return true;
-        if (right) pageScroll = Math.max(0, Math.min(maxPageScroll(), pageScroll - (float) amount * 24));
-        else scroll = Math.max(0, Math.min((broad ? listEnd() : end()) - Phone.H, scroll - (float) amount * 24));
+        if (right || !broad && section >= 0) pageScroll = Math.max(0, Math.min(maxPageScroll(), pageScroll - (float) amount * 24));
+        else scroll = Math.max(0, Math.min(listEnd() - Phone.H, scroll - (float) amount * 24));
         return true;
     }
 
@@ -1503,7 +1570,7 @@ public class SettingsApp extends App {
             SoundPage.scroll(amount);
         } else if (toning) {
             TonePage.scroll(amount);
-        } else if (repairing || group >= 0) {
+        } else if (repairing || powering) {
             return true;
         } else if (crop != null) {
             crop.wheel(amount);
@@ -1529,12 +1596,11 @@ public class SettingsApp extends App {
         crop = null;
         Ringtones.stopPreview();
         proposing = null;
-        sounding = toning = repairing = styling = powering = sticking = placing = ringHeld = false;
-        group = -1;
+        sounding = toning = repairing = powering = sticking = placing = ringHeld = false;
+        section = -1;
         moving = picked = 0;
         turning = sizing = false;
         viewing = removing = "";
-        page = 0;
         pageScroll = 0;
         PhoneConfig.editingLock = false;
     }
@@ -1582,10 +1648,11 @@ public class SettingsApp extends App {
             int half = Phone.W / 2;
             binding = null;
             boolean[] hit = new boolean[1];
-            Ui.column(half, () -> hit[0] = mx < half ? clickList(mx, my) : clickPane(mx - half, my));
+            Ui.column(half, () -> hit[0] = mx < half ? clickList(mx, my)
+                    : onSubPage() ? clickSubPage(mx - half, my) : clickSection(mx - half, my));
             return hit[0];
         }
-        return onSubPage() ? clickSubPage(mx, my) : clickPage(mx, my, my + scroll);
+        return onSubPage() ? clickSubPage(mx, my) : section >= 0 ? clickSection(mx, my) : clickList(mx, my);
     }
 
     private boolean clickSubPage(double mx, double my) {
@@ -1601,15 +1668,10 @@ public class SettingsApp extends App {
             if (!RepairPage.click(phone, mx, my)) repairing = false;
             return true;
         }
-        if (styling) {
-            if (!DisplayPage.click(phone, mx, my)) styling = false;
-            return true;
-        }
         if (powering) {
             if (!PowerPage.click(phone, mx, my)) powering = false;
             return true;
         }
-        if (group >= 0) return clickGroup(mx, my);
         if (picking != null || proposing != null) return clickPick(mx, my);
         if (!viewing.isEmpty()) return clickItem(mx, my);
         if (placing) return clickPlacing(mx, my);
@@ -1623,18 +1685,38 @@ public class SettingsApp extends App {
             closeSubPage();
             return pickProfile();
         }
-        for (int i = 0; i < PAGES.length; i++) {
-            if (!Draw.inside(mx, my, 12, NAV_Y + i * ROW, Phone.W - 24, ROW)) continue;
-            return hold(NAV_ROWS + i);
+        for (int i = 0; i < menuRows(); i++) {
+            if (Draw.inside(mx, my, 12, rowY(i), Phone.W - 24, ROW)) return hold(i);
         }
-        return clickMenu(mx, my, SWITCH_Y) || clickKeys(mx, my, keysY());
+        return false;
     }
 
-    private boolean clickPane(double mx, double my) {
-        if (onSubPage()) return clickSubPage(mx, my);
-        double at = my - PANE_Y + pageScroll + PAGE_Y[page];
-        if (my < Phone.STATUS || at < PAGE_Y[page] - 18 || at >= PAGE_Y[page] + PAGE_H[page]) return false;
-        return clickPage(mx, my, at);
+    private boolean clickSection(double mx, double my) {
+        if (!Ui.broad() && my < 48) {
+            if (mx >= 100) return false;
+            section = -1;
+            phone.click();
+            return true;
+        }
+        int at = shown();
+        if (at == ABOUT) return clickKeys(mx, my, GROUP_Y);
+        if (at < SCREEN) {
+            double page = my - SECTION_Y + pageScroll + PAGE_Y[at];
+            if (my < Phone.STATUS + 20 || page < PAGE_Y[at] - 18 || page >= PAGE_Y[at] + PAGE_H[at]) return false;
+            return clickPage(mx, page);
+        }
+        List<Item> items = items(at);
+        int i = (int) Math.floor((my - GROUP_Y) / ROW);
+        if (i < 0 || i >= items.size() || mx < 12 || mx >= Phone.W - 12) return false;
+        Item item = items.get(i);
+        if (item.step() == null) {
+            item.tap().run();
+        } else {
+            int step = mx >= Phone.W - 48 ? 1 : mx >= Phone.W - 102 && mx < Phone.W - 72 ? -1 : 0;
+            if (step == 0) return true;
+            item.step().accept(step);
+        }
+        return changed(PhoneConfig.get());
     }
 
     /** Takes the typed partner's nick and leaves the field. */
@@ -1650,8 +1732,8 @@ public class SettingsApp extends App {
         endPair();
         if (sounding) SoundPage.release();
         Ringtones.stopPreview();
-        sounding = toning = repairing = styling = powering = sticking = placing = ringHeld = false;
-        group = -1;
+        sounding = toning = repairing = powering = sticking = placing = ringHeld = false;
+        section = -1;
         proposing = null;
         moving = 0;
         picking = null;
@@ -1668,8 +1750,8 @@ public class SettingsApp extends App {
         return true;
     }
 
-    /** A tap on the long page: {@code my0} on the screen, {@code my} on the page. */
-    private boolean clickPage(double mx, double my0, double my) {
+    /** A tap on a page of looks, {@code my} on the long layout they are stretches of. */
+    private boolean clickPage(double mx, double my) {
         PhoneConfig cfg = PhoneConfig.get();
         binding = null;
         float pairRow = STYLE_Y + CASES_H + CHARMS_H - PAIR_ROW;
@@ -1686,7 +1768,6 @@ public class SettingsApp extends App {
             phone.click();
             return true;
         }
-        if (Draw.inside(mx, my, 12, TOP, Phone.W - 24, PROFILE_H) && my0 >= Phone.STATUS) return pickProfile();
         if (my >= WALL_Y + 8 && my < WALL_Y + 28) {
             PhoneConfig.editingLock = mx < Phone.W / 2f;
             phone.click();
@@ -1709,7 +1790,6 @@ public class SettingsApp extends App {
                 return changed(cfg);
             }
         }
-        if (clickKeys(mx, my, aboutY())) return true;
         for (int i = 0; i < PhoneModel.COLORS.length; i++) {
             if (Math.hypot(mx - swatchX(i), my - (PHONE_Y + MODEL_ROW + COLOR_ROW / 2)) < SWATCH / 2 + 3) {
                 cfg.color = i;
@@ -1761,7 +1841,7 @@ public class SettingsApp extends App {
             cfg.setOwnWallpaper(lock, files.get(i).getFileName().toString());
             return changed(cfg);
         }
-        return clickMenu(mx, my, TOGGLES_Y);
+        return false;
     }
 
     /** Five taps on the version line within a few seconds: the darknet, on or off. Nothing on screen says so. */
@@ -1791,8 +1871,8 @@ public class SettingsApp extends App {
             return true;
         }
         for (int i = 0; i < LINKS.length; i++) {
-            if (!Draw.inside(mx, my, 12, top + (6 + i) * ABOUT_ROW, Phone.W - 24, ABOUT_ROW)) continue;
-            Minecraft.getInstance().keyboardHandler.setClipboard("https://t.me/" + LINKS[i][1]);
+            if (!Draw.inside(mx, my, linkX(i), linkY(top), linkWidth(), LINK_H)) continue;
+            Blaze3D.openUri(URI.create("https://t.me/" + LINKS[i][1]));
             phone.click();
             dev.vlads.uphone.ui.Banner.notify(this, "UPhone", tr("uphone.settings.link_done"));
             return true;
@@ -1807,14 +1887,6 @@ public class SettingsApp extends App {
         return false;
     }
 
-    private boolean clickMenu(double mx, double my, float top) {
-        for (int i = 0; i < menuRows(); i++) {
-            if (!Draw.inside(mx, my, 12, top + i * ROW, Phone.W - 24, ROW)) continue;
-            return hold(i);
-        }
-        return false;
-    }
-
     /** A row that leads somewhere lights up while it is held and opens when it is let go. */
     private boolean hold(int row) {
         pressedRow = row;
@@ -1825,14 +1897,9 @@ public class SettingsApp extends App {
 
     private void follow(int row) {
         closeSubPage();
-        if (row >= NAV_ROWS) {
-            page = row - NAV_ROWS;
-            pageScroll = 0;
-        } else if (row == GROUPS.length) {
-            repairing = true;
-        } else {
-            group = row;
-        }
+        pageScroll = 0;
+        if (row == REPAIR) repairing = true;
+        else section = row;
     }
 
     @Override
@@ -1844,68 +1911,6 @@ public class SettingsApp extends App {
             releasedAt = 0;
             follow(row);
         }
-    }
-
-    private boolean clickGroup(double mx, double my) {
-        if (my < 62) {
-            if (mx >= 100) return false;
-            group = -1;
-            phone.click();
-            return true;
-        }
-        PhoneConfig cfg = PhoneConfig.get();
-        int i = (int) Math.floor((my - GROUP_Y) / ROW);
-        if (i < 0 || i >= GROUP_ROWS[group].length || mx < 12 || mx >= Phone.W - 12) return false;
-        switch (GROUP_ROWS[group][i]) {
-            case 0 -> cfg.silent = !cfg.silent;
-            case 1 -> cfg.sounds = !cfg.sounds;
-            case 2 -> cfg.notifications = !cfg.notifications;
-            case 3 -> cfg.combatQuiet = !cfg.combatQuiet;
-            case 4 -> cfg.breakWarning = !cfg.breakWarning;
-            case 5 -> cfg.clock24h = !cfg.clock24h;
-            case 6 -> cfg.battery = !cfg.battery;
-            case 7 -> cfg.watch = !cfg.watch;
-            case 8 -> cfg.pushToTalk = !cfg.pushToTalk;
-            case CRACKS_ROW -> {
-                if (Cracks.level() > 0) {
-                    repairing = true;
-                    phone.click();
-                    return true;
-                }
-                cfg.cracks = !cfg.cracks;
-            }
-            case LOCK_ROW -> cfg.autoLock = nextAutoLock(cfg.autoLock);
-            case SHARE_ROW -> cfg.shareScreen = !cfg.shareScreen;
-            case KEYS_ROW -> cfg.keySounds = !cfg.keySounds;
-            case UPDATE_ROW -> {
-                phone.openApp(Apps.UPDATE, null);
-                phone.click();
-                return true;
-            }
-            case POWER_ROW -> {
-                powering = true;
-                group = -1;
-                phone.click();
-                return true;
-            }
-            case VIEW_ROW -> {
-                styling = true;
-                group = -1;
-                phone.click();
-                return true;
-            }
-            case TONES_ROW -> {
-                openTones();
-                phone.click();
-                return true;
-            }
-            default -> {
-                sounding = true;
-                phone.click();
-                return true;
-            }
-        }
-        return changed(cfg);
     }
 
     private void openTones() {

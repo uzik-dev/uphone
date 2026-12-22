@@ -138,8 +138,12 @@ public final class NimApp extends App {
 
     private void lobby(GuiGraphicsExtractor g) {
         int w = Phone.W;
-        Draw.centered(g, Draw.fit(tr("uphone.nim.rules"), w - 12), w / 2f, 58, Ui.SECONDARY);
-        if (!note.isEmpty()) Draw.centered(g, Draw.fit(note, w - 12), w / 2f, 72, Ui.SECONDARY);
+        float ry = 56;
+        for (String line : ModsText.lines(tr("uphone.nim.rules"), w - 16)) {
+            Draw.centered(g, line, w / 2f, ry, Ui.SECONDARY);
+            ry += 11;
+        }
+        if (!note.isEmpty()) Draw.centered(g, Draw.fit(note, w - 12), w / 2f, 80, Ui.SECONDARY);
         List<String> names = names();
         Ui.group(g, LIST_Y, names.size(), ROW);
         for (int i = 0; i < names.size(); i++) {

@@ -5,6 +5,7 @@
 // Those that start with 4 are the music of a phone, passed to the players it said are nearby.
 import { DurableObject } from "cloudflare:workers";
 import { Dark, DARK_SCHEMA, TOPUP } from "./dark.js";
+import { Skins, SKINS_SCHEMA } from "./skins.js";
 
 const PROTOCOL = 1;
 const NICK = /^[A-Za-z0-9_]{1,16}$/;
@@ -32,6 +33,7 @@ const MAX_IDEA = 500;
 const MAX_SHARE = 50; // friends one position goes to
 const IDEA_STATUSES = ["new", "accepted", "done", "declined"];
 const MAX_FRAME = 8_000; // characters of a JSON frame, except an upload
+const MAX_FOLLOW = 300; // names one phone asks to see online; 300 of 16 characters fit in one frame
 const MAX_UPLOAD_FRAME = 500_000;
 const MAX_MEDIA = 330_000; // bytes of one photo or voice message (30 s of voice is 240 KB)
 const MEDIA_PER_DAY = 100;
@@ -414,6 +416,11 @@ function pokerRank(hand) {
   return 0;
 }
 
+/** A server address as the phone says it, cut to something that can be kept with a connection. */
+function placeName(v) {
+  return typeof v === "string" ? v.replace(/[^\x21-\x7e]/g, "").slice(0, 64) : "";
+}
+
 export class Hub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -431,9 +438,17 @@ export class Hub extends DurableObject {
     this.radioRate = new Map();
     this.bazaarRate = new Map();
     this.blockCache = new Map(); // owner -> Set of the nicks they blocked
+    this.followCache = new Map(); // nick -> Set of the nicks that phone asks to see online
+    this.sentOnline = new WeakMap(); // ws -> the last "online" frame it got, so that nothing is told twice
+    this.sentPhones = new WeakMap(); // the same for "phones"
+    this.skins = new Skins(this, {
+      isArtist: (nick) => nick.toLowerCase() === SELLER || (!!env.SKIN_ARTIST && nick.toLowerCase() === env.SKIN_ARTIST.toLowerCase()),
+      written,
+    });
     this.dark = new Dark(this, { SELLER, isNick, written, inWorld, stashDays: STASH_DAYS });
     ctx.blockConcurrencyWhile(async () => {
       this.sql.exec(DARK_SCHEMA);
+      this.sql.exec(SKINS_SCHEMA);
       this.sql.exec(`
         CREATE TABLE IF NOT EXISTS users (nick TEXT PRIMARY KEY COLLATE NOCASE, token_hash TEXT NOT NULL, created INTEGER, last_seen INTEGER);
         CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT, owner TEXT, created INTEGER, last_ts INTEGER);
@@ -472,6 +487,7 @@ export class Hub extends DurableObject {
         CREATE INDEX IF NOT EXISTS feed_log_nick ON feed_log (nick);
         CREATE TABLE IF NOT EXISTS market (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT NOT NULL COLLATE NOCASE, title TEXT NOT NULL, text TEXT NOT NULL, price INTEGER NOT NULL, item TEXT NOT NULL, ends INTEGER NOT NULL DEFAULT 0, bid INTEGER NOT NULL DEFAULT 0, bidder TEXT COLLATE NOCASE, bids INTEGER NOT NULL DEFAULT 0, buyer TEXT COLLATE NOCASE, done INTEGER NOT NULL DEFAULT 0, told INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS market_open ON market (done, ends);
+        CREATE TABLE IF NOT EXISTS follows (nick TEXT PRIMARY KEY, list TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS market_reviews (listing INTEGER PRIMARY KEY, seller TEXT NOT NULL COLLATE NOCASE, buyer TEXT NOT NULL COLLATE NOCASE, stars INTEGER NOT NULL, text TEXT NOT NULL, gone INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS market_reviews_seller ON market_reviews (seller, listing);
         CREATE TABLE IF NOT EXISTS market_log (nick TEXT NOT NULL COLLATE NOCASE, kind TEXT NOT NULL, ts INTEGER NOT NULL);
@@ -750,9 +766,111 @@ export class Hub extends DurableObject {
     return { nicks: [...out.values()], looks, styles, ears, shuts, kits };
   }
 
+  /** Each phone is told only of the players it sees, and only when that changed. */
   pushPhones() {
-    const msg = { t: "phones", ...this.phoneList() };
-    for (const s of this.ctx.getWebSockets()) if (this.nickOf(s)) this.send(s, msg);
+    const all = this.phoneList();
+    for (const s of this.ctx.getWebSockets()) {
+      const nick = this.nickOf(s);
+      if (!nick) continue;
+      this.sendChanged(s, this.sentPhones, { t: "phones", ...this.phonesFor(nick, all) });
+    }
+  }
+
+  sendChanged(ws, sent, obj) {
+    const text = JSON.stringify(obj);
+    if (sent.get(ws) === text) return;
+    try {
+      ws.send(text);
+      sent.set(ws, text);
+    } catch {
+      // closed socket; the close handler cleans up
+    }
+  }
+
+  /** The part of the phone list about the players this one sees. */
+  phonesFor(nick, all = this.phoneList()) {
+    const sees = this.sees(nick);
+    const pick = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => sees(k)));
+    return {
+      nicks: all.nicks.filter(sees), looks: pick(all.looks), styles: pick(all.styles),
+      ears: all.ears.filter(sees), shuts: all.shuts.filter(sees), kits: pick(all.kits),
+    };
+  }
+
+  // ---- who sees whom ----
+
+  /** The nicks (lower case) this phone asked for. A phone too old to ask sees the people it has chats with. */
+  followOf(nick) {
+    const key = nick.toLowerCase();
+    let set = this.followCache.get(key);
+    if (set) return set;
+    const row = this.sql.exec("SELECT list FROM follows WHERE nick = ?", key).toArray()[0];
+    set = new Set(row ? JSON.parse(row.list)
+      : this.sql.exec("SELECT DISTINCT o.nick AS nick FROM members m JOIN members o ON o.chat = m.chat WHERE m.nick = ?", nick)
+        .toArray().map((r) => r.nick.toLowerCase()));
+    this.followCache.set(key, set);
+    return set;
+  }
+
+  /** Written only when it changed. */
+  setFollow(nick, names) {
+    const key = nick.toLowerCase();
+    if (!Array.isArray(names)) { // an older phone: whatever a newer one left here no longer holds
+      this.sql.exec("DELETE FROM follows WHERE nick = ?", key);
+      this.followCache.delete(key);
+      return;
+    }
+    const list = [...new Set(names.filter((n) => typeof n === "string" && isNick(n)).map((n) => n.toLowerCase()))]
+      .slice(0, MAX_FOLLOW).sort();
+    const text = JSON.stringify(list);
+    const row = this.sql.exec("SELECT list FROM follows WHERE nick = ?", key).toArray()[0];
+    if (row?.list !== text) this.sql.exec("INSERT OR REPLACE INTO follows (nick, list) VALUES (?, ?)", key, text);
+    this.followCache.set(key, new Set(list));
+  }
+
+  /**
+   * Whom this player sees: the seller everyone, others those they follow and those who follow them (so that a call or a
+   * game from somebody who added them still works).
+   */
+  sees(nick) {
+    const me = nick.toLowerCase();
+    if (me === SELLER) return () => true;
+    const mine = this.followOf(nick);
+    return (other) => {
+      const them = other.toLowerCase();
+      return them === me || mine.has(them) || this.followOf(other).has(me);
+    };
+  }
+
+  /** The Minecraft server each phone is on; told to the seller alone. */
+  whereAll() {
+    const out = {};
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (a?.nick && a.at) out[a.nick.toLowerCase()] = a.at;
+    }
+    return out;
+  }
+
+  onlineFrame(nick, all = this.onlineNicks()) {
+    const seller = nick.toLowerCase() === SELLER;
+    return {
+      t: "online", nicks: this.onlineFor(nick, all.filter(this.sees(nick))), hidden: this.hiddenFrom(nick),
+      ...(seller ? { where: this.whereAll() } : {}),
+    };
+  }
+
+  welcomeOnline(nick) {
+    const { t, nicks, ...rest } = this.onlineFrame(nick);
+    return { online: nicks, ...rest };
+  }
+
+  /** The phone changed its contacts, came to another server, or other players are around it. */
+  view(ws, nick, m) {
+    this.setFollow(nick, m.follow);
+    this.keep(ws, { at: placeName(m.where), deaf: m.deaf === true });
+    this.pushPhones();
+    this.broadcastOnline();
   }
 
   setPhone(ws, nick, m) {
@@ -2249,7 +2367,8 @@ export class Hub extends DurableObject {
     }
   }
 
-  /** A block of the music, passed to the listeners with the player's name in front. */
+  /** A block of the music, passed to the listeners with the player's name in front. A phone that does not want
+   *  others' music is not sent it at all: no traffic for what nobody hears. */
   musicFrame(ws, data) {
     const a = ws.deserializeAttachment();
     if (!a?.nick || !a.music || data.byteLength < 2 || data.byteLength > MAX_MUSIC_FRAME) return;
@@ -2263,7 +2382,7 @@ export class Hub extends DurableObject {
     const to = new Set(a.music.to);
     for (const s of this.ctx.getWebSockets()) {
       const them = this.nickOf(s)?.toLowerCase();
-      if (!them || !to.has(them) || this.hides(a.nick, them) || this.hides(them, a.nick)) continue;
+      if (!them || !to.has(them) || s.deserializeAttachment()?.deaf || this.hides(a.nick, them) || this.hides(them, a.nick)) continue;
       try {
         s.send(out);
       } catch {
@@ -2313,6 +2432,7 @@ export class Hub extends DurableObject {
       this.radioCut(x, nick);
       this.sql.exec("UPDATE market SET offer = NULL WHERE done = 0 AND ((nick = ? AND offer = ?) OR (nick = ? AND offer = ?))", nick, x, x, nick);
     }
+    this.sentOnline.delete(ws); // the one who asked is always answered
     this.broadcastOnline();
   }
 
@@ -2394,7 +2514,7 @@ export class Hub extends DurableObject {
     const all = this.onlineNicks();
     for (const ws of this.ctx.getWebSockets()) {
       const nick = this.nickOf(ws);
-      if (nick) this.send(ws, { t: "online", nicks: this.onlineFor(nick, all), hidden: this.hiddenFrom(nick) });
+      if (nick) this.sendChanged(ws, this.sentOnline, this.onlineFrame(nick, all));
     }
   }
 
@@ -2487,6 +2607,7 @@ export class Hub extends DurableObject {
         case "read": return this.markRead(nick, m);
         case "ping": return this.send(ws, { t: "pong" });
         case "phone": return this.setPhone(ws, nick, m);
+        case "view": return this.view(ws, nick, m);
         case "call": return this.call(ws, nick, m);
         case "game": return this.game(ws, nick, m);
         case "table": return this.table(ws, nick, m);
@@ -2542,6 +2663,12 @@ export class Hub extends DurableObject {
         case "dial": return this.dial(ws, m);
         case "music_to": return this.music(ws, nick, m);
         case "idea": return this.idea(ws, nick, m);
+        case "skins_get":
+        case "skin_like":
+        case "skin_code":
+        case "skin_review":
+        case "skin_review_delete":
+        case "skin_state": return this.skins.handle(ws, nick, m);
         case "stash_list": return this.stashList(ws, nick, m);
         case "stash_add": return this.stashAdd(ws, nick, m);
         case "stash_take": return this.stashTake(ws, nick, m);
@@ -2683,7 +2810,8 @@ export class Hub extends DurableObject {
     // "plain": this phone shows posts without a photo; an older one is not sent them.
     // The right of the cashier belongs to this connection: a phone that says hello again on it keeps the right under the same nick.
     const kept = before?.cashier && before.nick?.toLowerCase() === nick.toLowerCase() ? { cashier: before.cashier } : {};
-    ws.serializeAttachment({ nick, ip: before?.ip ?? null, plain: m.plain === true, ...kept });
+    ws.serializeAttachment({ nick, ip: before?.ip ?? null, plain: m.plain === true, at: placeName(m.where), deaf: m.deaf === true, ...kept });
+    this.setFollow(nick, m.follow);
     // A dropped connection that has not closed yet must not stay in a call, nor go on playing or listening.
     for (const s of this.sockets(nick)) {
       if (s === ws) continue;
@@ -2708,8 +2836,8 @@ export class Hub extends DurableObject {
     } catch (e) {
       console.error(e); // a phone without a number still logs in
     }
-    this.send(ws, { t: "welcome", protocol: PROTOCOL, more: true, games: true, feed: true, plain: true, loops: true, gifts: true, table: true, market: true, services: true, dark: true, nick, chats, online: this.onlineFor(nick), hidden: this.hiddenFrom(nick),
-      rooms, avatars: versions("avatars"), cases: versions("cases"), ...this.shopFor(nick), owned: this.owned(nick), orders: this.ordersFor(nick), requests: this.takesRequests(), phones: this.phoneList(), numbers });
+    this.send(ws, { t: "welcome", protocol: PROTOCOL, more: true, games: true, feed: true, plain: true, loops: true, gifts: true, table: true, market: true, services: true, dark: true, nick, chats, ...this.welcomeOnline(nick),
+      rooms, avatars: versions("avatars"), cases: versions("cases"), ...this.shopFor(nick), owned: this.owned(nick), orders: this.ordersFor(nick), requests: this.takesRequests(), phones: this.phonesFor(nick), numbers });
     if (this.cashier().nick?.toLowerCase() === nick.toLowerCase()) this.cashierState(ws, nick);
     if (nick.toLowerCase() === SELLER) this.sendTopups(ws, nick);
     if (nick.toLowerCase() !== SELLER && seen) this.missedAnnounce(ws, seen);
@@ -2718,6 +2846,7 @@ export class Hub extends DurableObject {
       if (waiting > 0) this.send(ws, { t: "ideas_waiting", n: waiting });
     }
     this.broadcastOnline();
+    this.pushPhones();
   }
 
   /** The seller tells every phone something: those online now at once, the others when they come back. */

@@ -10,3 +10,8 @@ class_name = "Hub"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Hub"]
+
+# The nick (on the phone) of the artist of the skins app: sets orders and the queue, gives review codes.
+# Turned on only after she has taken that nick on the phone: until then anyone could take it, and her rights with it.
+# [vars]
+# SKIN_ARTIST = "JuliaLiver"

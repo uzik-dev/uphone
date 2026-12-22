@@ -40,6 +40,7 @@ public final class BreakWarning {
         if (player.containerMenu != player.inventoryMenu || !player.containerMenu.getCarried().isEmpty()) return;
         // Forgotten once it is gone or no longer that worn; the margin keeps Mending from asking over and over.
         Inventory inventory = player.getInventory(); // what is worn on the body too
+        if (told.isEmpty() && !anyLow(inventory)) return; // nearly every tick: nothing to make lists for
         List<Worn<ItemStack>> worn = new ArrayList<>();
         for (int i = 0; i < inventory.getContainerSize(); i++) {
             ItemStack item = inventory.getItem(i);
@@ -59,6 +60,13 @@ public final class BreakWarning {
         if (names.isEmpty()) return;
         Banner.urgent(Apps.SETTINGS, I18n.get("uphone.break.title"), String.join(", ", names));
         Phone.sound(SoundEvents.NOTE_BLOCK_BIT.value(), 1.19f, 0.8f * cfg.ringVolume / 100f);
+    }
+
+    private static boolean anyLow(Inventory inventory) {
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            if (low(inventory.getItem(i), 1.5f)) return true;
+        }
+        return false;
     }
 
     /** A tenth of its durability or five uses left, whichever is more. */

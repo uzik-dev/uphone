@@ -10,6 +10,10 @@ const JPEG = b64([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
 /** A video as the phone makes it: "UPV1", then whatever; the relay only looks at the start. */
 const clip = (size) => new Uint8Array(size).map((_, i) => (i < 4 ? [0x55, 0x50, 0x56, 0x31][i] : i % 251));
 
+// The relay shows a player only those they follow or are followed by: here each follows everyone before them.
+const met = [];
+const everyone = (nick) => (met.push(nick), met.slice(-300));
+
 function client(nick, token, { ip, ...extra } = {}) {
   const ws = new WebSocket(URL_, ip ? { headers: { "CF-Connecting-IP": ip } } : undefined);
   const inbox = [];
@@ -27,7 +31,7 @@ function client(nick, token, { ip, ...extra } = {}) {
   return {
     nick,
     get closed() { return closed; },
-    async connect() { await open; await this.send({ t: "hello", nick, token, v: 1, requests: true, dark: true, wear: true, plain: true, ...extra }); return this.wait((m) => m.t === "welcome" || m.t === "error"); },
+    async connect() { await open; await this.send({ t: "hello", nick, token, v: 1, requests: true, dark: true, wear: true, plain: true, follow: everyone(nick), ...extra }); return this.wait((m) => m.t === "welcome" || m.t === "error"); },
     async send(obj) {
       while (sent.filter((t) => Date.now() - t < 10_500).length >= 25) await sleep(500);
       sent.push(Date.now());

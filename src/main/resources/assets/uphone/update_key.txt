@@ -1,3 +1,2 @@
 # The public key that updates of UPhone must be signed by (Ed25519, the raw 32 bytes in base64, one line).
-# Empty on purpose: the author fills it in with the line that tools/make_update_key.py prints.
-# While there is no key line below, the Software Update screen keeps its buttons off and says so.
+B5lEByfHzFTmaaHu3Dx/KZBttuMMbKmtsK7yPQ0QqGk=

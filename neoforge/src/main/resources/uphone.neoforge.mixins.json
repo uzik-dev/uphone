@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "package": "dev.vlads.uphone.neo.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "minVersion": "0.8",
+  "client": [
+    "BlockBreakMixin",
+    "CommandMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

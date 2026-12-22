@@ -1,0 +1,43 @@
+// What Minecraft 26.4 changed in places too special for a filter over every file. Each line must still find its text:
+// when the shared source changes, the build says so here instead of quietly building the old way.
+def root = file('build/shared-src/dev/vlads/uphone')
+def change = { String name, String from, String to ->
+    def f = new File(root, name)
+    def text = f.getText('UTF-8')
+    if (!text.contains(from)) throw new GradleException("shared-changes.gradle: '${from}' is no longer in ${name}")
+    f.setText(text.replace(from, to), 'UTF-8')
+}
+
+['apps/CallApp.java', 'apps/MatchApp.java'].each {
+    change it, 'InventoryScreen.extractEntityInInventoryFollowsMouse(', 'dev.vlads.uphone.compat.mc.Portrait.follow('
+}
+change 'video/Soundtrack.java', 'file == SoundManager.EMPTY_SOUND', 'file.getLocation().getPath().contains("empty")'
+change 'ui/PopFilm.java', 'mc.mouseHandler.isLeftPressed()', 'mc.options.keyAttack.isDown()'
+change 'ui/PhoneArm.java', 'renderer.renderRightHand(', 'renderer.submitRightHand('
+change 'ui/PhoneArm.java', 'renderer.renderLeftHand(', 'renderer.submitLeftHand('
+change 'ui/PhoneInputScreen.java', 'extractBackground(GuiGraphicsExtractor g, int mx, int my, float delta)', 'extractBackground(GuiGraphicsExtractor g)'
+change 'ui/PhoneInputScreen.java', 'extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {',
+        'extractRenderState(GuiGraphicsExtractor g) {\n        int mouseX = g.mouseX(), mouseY = g.mouseY();'
+change 'UPhone.java', 'SpecialModelRenderers.ID_MAPPER.put(id("phone"), PhoneItemRenderer.Unbaked.MAP_CODEC);', '// registered by neo.UPhoneNeo'
+change 'apps/SolitaireApp.java', 'SoundEvents.BOOK_PAGE_TURN,', 'SoundEvents.BOOK_PAGE_TURN.value(),'
+
+// Block sounds became one record per material.
+['apps/CardApp.java', 'apps/DiceApp.java', 'apps/DuelApp.java', 'apps/NimApp.java', 'apps/SlingApp.java', 'apps/StackApp.java',
+ 'ui/Popsocket.java', 'ui/Devices.java', 'ui/Cracks.java'].each { name ->
+    def f = new File(root, name)
+    def text = f.getText('UTF-8')
+    def now = text.replaceAll(/SoundEvents\.(WOOD|STONE|GLASS|COPPER|SLIME_BLOCK)_(PLACE|BREAK)\b/) { all, what, how ->
+        "SoundEvents.${what}.${how.toLowerCase()}Sound().orElseThrow().value()"
+    }
+    if (now == text) throw new GradleException("shared-changes.gradle: no block sound left in ${name}")
+    f.setText(now, 'UTF-8')
+}
+
+['apps/SkinFigure.java', 'ui/Beads.java', 'ui/Draw.java'].each {
+    change it, 'RenderPipelines.GUI_TEXTURED', 'net.minecraft.client.gui.GuiPipeline.TEXTURED'
+}
+
+change 'video/Soundtrack.java', 'WeighedSoundEvents events, float range) {', 'WeighedSoundEvents events, float range, boolean loaded) {'
+
+// NeoForge splits the game's play() and the volume is worked out in the second half.
+change 'mixin/SoundEngineMixin.java', '@Redirect(method = "play",', '@Redirect(method = "playWithoutEvent",'

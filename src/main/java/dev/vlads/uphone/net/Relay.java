@@ -29,6 +29,10 @@ public final class Relay {
     private static long retryAt;
     private static int failures;
     private static long lastPing;
+    /** What the relay was last told about whom to show this phone, and when that was last looked at. */
+    private static String viewSent = "";
+    private static long viewAt;
+    private static final long VIEW_EVERY_MS = 10_000;
     private static volatile long pingAt;
     private static volatile int pingMs = -1;
     private static boolean games;
@@ -68,6 +72,23 @@ public final class Relay {
             // A protocol ping keeps the line open; the relay answers it without waking up, so it costs nothing.
             if (ws != null) ws.sendPing(java.nio.ByteBuffer.allocate(0));
         }
+        if (status == Status.ONLINE && now - viewAt > VIEW_EVERY_MS) {
+            viewAt = now;
+            JsonObject view = json("view");
+            addView(view, mc);
+            String text = view.toString();
+            if (!text.equals(viewSent) && send(view)) viewSent = text; // nothing is sent while nothing changes
+        }
+    }
+
+    /** Whom this phone wants to hear about, and the Minecraft server it is on (the relay tells that to the seller only). */
+    private static void addView(JsonObject to, Minecraft mc) {
+        com.google.gson.JsonArray follow = new com.google.gson.JsonArray();
+        Messenger.follow().forEach(follow::add);
+        to.add("follow", follow);
+        to.addProperty("deaf", !dev.vlads.uphone.PhoneConfig.get().hearOthers); // then others' music is not sent here
+        var server = mc.getCurrentServer();
+        to.addProperty("where", server != null ? server.ip : mc.hasSingleplayerServer() ? "singleplayer" : "");
     }
 
     /**
@@ -115,6 +136,9 @@ public final class Relay {
                     hello.addProperty("requests", true); // shows the seller which orders came without money
                     hello.addProperty("plain", true); // shows posts without a photo
                     hello.addProperty("dark", true); // shows a chat whose sender goes by another name
+                    addView(hello, mc);
+                    viewSent = ""; // chats are not here yet: what they add goes in the first "view"
+                    viewAt = System.currentTimeMillis() - VIEW_EVERY_MS + 2000;
                     send(hello);
                 }));
     }
