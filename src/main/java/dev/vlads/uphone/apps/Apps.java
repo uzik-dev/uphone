@@ -19,6 +19,7 @@ public final class Apps {
     public static final App NOTES = new NotesApp();
     public static final App CLOCK = new ClockApp();
     public static final App IDEAS = new IdeasApp();
+    public static final App BUGS = new BugsApp();
     public static final App MUSIC = new MusicApp();
     /** Music from the internet, played by {@link #MUSIC}'s player. */
     public static final App WAVE = new WaveApp();
@@ -116,7 +117,7 @@ public final class Apps {
             CHESS, TICTACTOE, DURAK, UNO, PET, RUNNER,
             SOLITAIRE, NIM, SUDOKU, NONOGRAM, BRACKET);
     private static final List<App> SYSTEM = List.of(STORE, MODS, PHOTOS, CLOCK, SETTINGS, MAPS, WEATHER, NOTES, COMPASS,
-            CALCULATOR, IDEAS, MUSIC, WAVE, PLACES, STATUS, CRAFT, YOUTUBE, BROWSER, FEED, LOOPS, MONEY, MARKET, SOS, LIST, PLAN, DICTAPHONE, LUCK, CARGO,
+            CALCULATOR, IDEAS, BUGS, MUSIC, WAVE, PLACES, STATUS, CRAFT, YOUTUBE, BROWSER, FEED, LOOPS, MONEY, MARKET, SOS, LIST, PLAN, DICTAPHONE, LUCK, CARGO,
             RADIO, HEALTH, RENAME, VILLAGERS, PORTAL, ELYTRA, POTIONS, RIDES, MATCH, STASH, DARK, BOUTIQUE, CASINO, GUIDE); // SKINS (JuliaJins) is hidden until the artist is in
     private static final List<App> DOCK = List.of(PHONE, MESSAGES, CAMERA, CONTACTS);
     private static final List<App> ADDONS = new ArrayList<>();

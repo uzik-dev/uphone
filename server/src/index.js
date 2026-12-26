@@ -7,6 +7,7 @@ import { DurableObject } from "cloudflare:workers";
 import { Dark, DARK_SCHEMA, TOPUP } from "./dark.js";
 import { Skins, SKINS_SCHEMA } from "./skins.js";
 import { Models, MODELS_SCHEMA, MODEL_TYPES } from "./models.js";
+import { Bugs } from "./bugs.js";
 import { Loops, LOOP_SCHEMA, LOOP_TYPES } from "./loops.js";
 
 const PROTOCOL = 1;
@@ -445,6 +446,7 @@ export class Hub extends DurableObject {
       written,
     });
     this.loops = new Loops(this, { seller: SELLER, oneLine, isNick });
+    this.bugs = new Bugs(this, { author: SELLER, written, decode: fromBase64, encode: toBase64 });
     this.dark = new Dark(this, { SELLER, isNick, written, inWorld, stashDays: STASH_DAYS });
     ctx.blockConcurrencyWhile(async () => {
       this.sql.exec(DARK_SCHEMA);
@@ -2675,7 +2677,7 @@ export class Hub extends DurableObject {
     } catch {
       return this.send(ws, { t: "error", code: "bad_json" });
     }
-    const big = m?.t === "upload" || m?.t === "feed_post" || m?.t === "feed_part" || m?.t === "story_post" || m?.t === "model_put";
+    const big = m?.t === "upload" || m?.t === "feed_post" || m?.t === "feed_part" || m?.t === "story_post" || m?.t === "model_put" || m?.t === "bug";
     const max = big ? MAX_UPLOAD_FRAME :m?.t === "avatar" || m?.t === "case" || m?.t === "personal" || m?.t === "group_avatar" ? MAX_AVATAR_FRAME : MAX_FRAME;
     if (!m || typeof m !== "object" || typeof m.t !== "string" || data.length > max) {
       return this.send(ws, { t: "error", code: "bad_frame" });
@@ -2781,6 +2783,7 @@ export class Hub extends DurableObject {
         case "stash_take": return this.stashTake(ws, nick, m);
         case "dark": return this.dark.handle(ws, nick, m);
         case "scores": return this.scores(ws, nick, m);
+        case "bug": case "my_bugs": case "bug_get": case "bug_reply": case "bug_delete": return this.bugs.handle(ws, nick, m);
         case "my_ideas": return this.send(ws, this.ideasFor(nick));
         case "idea_reply": return this.replyIdea(ws, nick, m);
         case "idea_delete": return this.deleteIdea(ws, nick, m);
@@ -2978,7 +2981,7 @@ export class Hub extends DurableObject {
     } catch (e) {
       console.error(e); // a phone without a number still logs in
     }
-    this.send(ws, { t: "welcome", protocol: PROTOCOL, more: true, games: true, feed: true, plain: true, loops: true, loops2: true, loops3: true, batch: true, gifts: true, table: true, market: true, services: true, dark: true, seen: true, nick, chats, ...this.welcomeOnline(nick), ...(m.news === true ? this.loops.news(nick) : {}),
+    this.send(ws, { t: "welcome", protocol: PROTOCOL, more: true, games: true, feed: true, plain: true, loops: true, loops2: true, loops3: true, batch: true, bugs: true, gifts: true, table: true, market: true, services: true, dark: true, seen: true, nick, chats, ...this.welcomeOnline(nick), ...(m.news === true ? this.loops.news(nick) : {}),
       rooms, avatars: versions("avatars"), cases: versions("cases"), ...this.shopFor(nick), owned: this.owned(nick), orders: this.ordersFor(nick), requests: this.takesRequests(), phones: this.phonesFor(nick), numbers });
     if (this.cashier().nick?.toLowerCase() === nick.toLowerCase()) this.cashierState(ws, nick);
     if (nick.toLowerCase() === SELLER) this.sendTopups(ws, nick);
@@ -2986,6 +2989,8 @@ export class Hub extends DurableObject {
     if (nick.toLowerCase() === SELLER) { // ideas that came while the author was away
       const waiting = this.sql.exec("SELECT COUNT(*) AS n FROM ideas WHERE status = 'new' AND nick <> ?", nick).one().n;
       if (waiting > 0) this.send(ws, { t: "ideas_waiting", n: waiting });
+      const broken = this.bugs.waiting(nick);
+      if (broken > 0) this.send(ws, { t: "bugs_waiting", n: broken });
     }
     this.broadcastOnline();
     this.pushPhones();

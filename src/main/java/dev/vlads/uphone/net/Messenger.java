@@ -518,6 +518,7 @@ public final class Messenger {
                 Relay.onTable(m.has("table"));
                 Relay.onMore(m.has("more"));
                 Relay.onExtras(m.has("plain"), m.has("gifts"), m.has("loops"), m.has("loops2"), m.has("loops3"), m.has("batch"));
+                Relay.onBugs(m.has("bugs"));
                 if (m.has("loopNews") && HANDLERS.containsKey("loop_news")) HANDLERS.get("loop_news").accept(m.getAsJsonObject("loopNews"));
                 CHATS.clear();
                 readChats(m.getAsJsonArray("chats"));

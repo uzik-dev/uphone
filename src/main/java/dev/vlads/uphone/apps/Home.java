@@ -21,7 +21,7 @@ public final class Home {
     public static final int FOLDER_ROOM = 45;
     /** These are on every phone and cannot be removed. */
     private static final Set<String> BASIC = Set.of("phone", "messages", "contacts", "camera", "photos",
-            "settings", "clock", "store", "stash", "boutique");
+            "settings", "clock", "store", "stash", "boutique", "bugs");
 
     private static final Map<PhoneConfig.Slot, FolderApp> FOLDERS = new IdentityHashMap<>();
     private static List<App> grid;

@@ -148,7 +148,7 @@ public final class Relay {
             bound = toGame ? mc.getConnection() : null;
             incoming.reset();
         }
-        games = feed = more = market = services = plain = gifts = loops = loops2 = loops3 = table = false;
+        games = feed = more = market = services = plain = gifts = loops = loops2 = loops3 = table = bugs = false;
         pingAt = 0;
         pingMs = -1;
         viewSent = "";
@@ -376,6 +376,17 @@ public final class Relay {
         loops2 = hasLoops2;
         loops3 = hasLoops3;
         batched = hasBatch;
+    }
+
+    private static boolean bugs;
+
+    /** The relay takes bug reports; one not yet updated does not, and a game server's own never does. */
+    public static boolean bugs() {
+        return status == Status.ONLINE && bugs && !game;
+    }
+
+    static void onBugs(boolean has) {
+        bugs = has;
     }
 
     private static boolean table;

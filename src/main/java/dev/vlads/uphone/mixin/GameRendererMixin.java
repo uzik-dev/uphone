@@ -27,6 +27,7 @@ public class GameRendererMixin {
         dev.vlads.uphone.net.CallMedia.frameDrawn();
         dev.vlads.uphone.apps.PhoneShot.frameDrawn();
         dev.vlads.uphone.apps.PopShare.frameDrawn();
+        dev.vlads.uphone.apps.BugRecorder.frameDrawn();
     }
 
     @Inject(method = "renderLevel", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GameRenderer;render3dHud(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lnet/minecraft/client/renderer/state/OptionsRenderState;Z)V"))
