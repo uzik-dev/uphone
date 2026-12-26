@@ -1,0 +1,26 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.19.3' apply false
+    id 'xyz.jpenilla.run-paper' version '3.2.0' apply false
+}
+
+// One version for the mod and its server side.
+def shared = new Properties()
+file('../gradle.properties').withInputStream { shared.load(it) }
+
+allprojects {
+    version = shared.getProperty('mod_version')
+    group = shared.getProperty('maven_group')
+}
+
+subprojects {
+    apply plugin: 'java-library'
+
+    java {
+        toolchain.languageVersion = JavaLanguageVersion.of(26)
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.release = 25
+        options.encoding = 'UTF-8'
+    }
+}

@@ -1,0 +1,48 @@
+// What Minecraft 26.2 does differently in places too special for a filter over every file. Each line must still find
+// its text: when the shared source changes, the build says so here instead of quietly building the wrong way.
+def root = file('build/shared-src/dev/vlads/uphone')
+def change = { String name, String from, String to ->
+    def f = new File(root, name)
+    def text = f.getText('UTF-8')
+    if (!text.contains(from)) throw new GradleException("shared-changes.gradle: '${from}' is no longer in ${name}")
+    f.setText(text.replace(from, to), 'UTF-8')
+}
+
+// The files src/main/java here replaces whole: say so when the shared one has moved on.
+def replacedStill = { String name, String text ->
+    if (!file("../src/main/java/dev/vlads/uphone/${name}").getText('UTF-8').contains(text)) {
+        throw new GradleException("shared-changes.gradle: ${name} changed ('${text}' is gone), look at the 26.2 copy of it")
+    }
+}
+replacedStill 'mixin/PhoneArmMixin.java', 'PhoneArm.submit(collector, player, hands);'
+replacedStill 'mixin/FirstPersonHandsMixin.java', 'state.offHandHeight *= keep;'
+
+// The game's arm: on 26.2 there are no render states for the first person, so the 26.2 mixin fills small ones.
+['PlayerRenderState', 'FirstPersonHandsAndItemsRenderState'].each {
+    change 'ui/PhoneArm.java', "import net.minecraft.client.renderer.state.level.${it};", "import dev.vlads.uphone.compat.mc.${it};"
+}
+change 'ui/PhoneArm.java', 'mc.getEntityRenderDispatcher().getRenderer(player);', 'mc.getEntityRenderDispatcher().getPlayerRenderer(mc.player);'
+
+// PoseStack still calls its turning mulPose. (The GUI's own pose() keeps rotate on both, so no filter over all files.)
+change 'ui/PhoneArm.java', 'pose.rotate(turn.', 'pose.mulPose(turn.'
+change 'ui/PhoneArm.java', 'pose.rotate(new Quaternionf()', 'pose.mulPose(new Quaternionf()'
+change 'ui/HeldPhone.java', 'pose.rotate(new Quaternionf()', 'pose.mulPose(new Quaternionf()'
+change 'ui/PhoneEarLayer.java', 'pose.rotate(new Matrix3f(', 'pose.mulPose(new Matrix3f('
+change 'ui/PhoneItemRenderer.java', 'pose.rotate(new Quaternionf()', 'pose.mulPose(new Quaternionf()'
+change 'ui/PhoneMesh.java', 'pose.rotate(new Quaternionf()', 'pose.mulPose(new Quaternionf()'
+change 'ui/Devices.java', 'pose.rotateDegrees(Axis.YP, d.yaw);', 'pose.mulPose(Axis.YP.rotationDegrees(d.yaw));'
+change 'ui/Devices.java', 'pose.rotateDegrees(Axis.XP, -(90 - tilt));', 'pose.mulPose(Axis.XP.rotationDegrees(-(90 - tilt)));'
+change 'ui/Devices.java', 'pose.rotateDegrees(Axis.YP, 180 - holder.yBodyRot);', 'pose.mulPose(Axis.YP.rotationDegrees(180 - holder.yBodyRot));'
+change 'ui/Popsocket.java', 'pose.rotateDegrees(Axis.YP, -face.toYRot());', 'pose.mulPose(Axis.YP.rotationDegrees(-face.toYRot()));'
+
+change 'ui/Scenery.java', 'import net.minecraft.world.entity.monster.Enderman;', 'import net.minecraft.world.entity.monster.EnderMan;'
+change 'ui/Scenery.java', 'for (Enderman e : world.getEntitiesOfClass(Enderman.class, box))', 'for (EnderMan e : world.getEntitiesOfClass(EnderMan.class, box))'
+change 'apps/EnderApp.java', 'bundle.itemCopies()', 'bundle.itemCopyStream()'
+change 'apps/PortalApp.java', 'BlockPos.withinBoxByManhattanDistance(', 'BlockPos.withinManhattan('
+change 'apps/RenameApp.java', 'resource.readAllAsString()', 'dev.vlads.uphone.compat.mc.Resources.readAllAsString(resource)'
+
+// The frame on 26.2: render takes the delta tracker, and there is no render3dHud — the world is done when the level
+// renderer returns, before the hands are drawn.
+change 'mixin/GameRendererMixin.java', 'method = "render()V"', 'method = "render(Lnet/minecraft/client/DeltaTracker;Z)V"'
+change 'mixin/GameRendererMixin.java', '@Inject(method = "renderLevel", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GameRenderer;render3dHud(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lnet/minecraft/client/renderer/state/OptionsRenderState;Z)V"))',
+        '@Inject(method = "renderLevel", at = @At(value = "INVOKE", shift = At.Shift.AFTER, target = "Lnet/minecraft/client/renderer/LevelRenderer;render(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;Lnet/minecraft/client/DeltaTracker;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lorg/joml/Matrix4fc;Lcom/mojang/blaze3d/buffers/GpuBufferSlice;Lorg/joml/Vector4f;Z)V"))'

@@ -31,7 +31,7 @@ public final class Report {
         s.append("UPhone ").append(version(UPhone.MOD_ID)).append('\n');
         s.append("Minecraft ").append(version("minecraft")).append(", Java ").append(System.getProperty("java.version"))
                 .append(", ").append(System.getProperty("os.name")).append('\n');
-        s.append("Relay: ").append(Relay.status()).append('\n');
+        s.append("Relay: ").append(Relay.status()).append(Relay.game() ? " (game server)" : "").append('\n');
         s.append("Mods:\n");
         FabricLoader.getInstance().getAllMods().stream()
                 .map(ModContainer::getMetadata)

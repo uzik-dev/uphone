@@ -172,6 +172,23 @@ public class PlacesApp extends App {
                 .map(r -> new Pin(r.name, r.x, r.z, r.death != null)).toList();
     }
 
+    /** Saves a place in the player's dimension, from this list or from the map, and returns the name given to it. */
+    String add(int x, int y, int z) {
+        String called = tr("uphone.places.name", rows().stream().filter(r -> r.death == null).count() + 1);
+        // The minimap may be looking at another dimension: a waypoint added then would land there.
+        if (Xaero.ready() && Xaero.dimension(dimension()).equals(dimension()) && Xaero.add(called, x, y, z)) return called;
+        Place p = new Place();
+        p.name = called;
+        p.x = x;
+        p.y = y;
+        p.z = z;
+        p.dim = dimension();
+        p.server = server();
+        places().add(p);
+        save();
+        return called;
+    }
+
     /** The phone's own places that Xaero does not have yet and can take: same server, same dimension. */
     private List<Place> movable() {
         String server = server();
@@ -385,20 +402,7 @@ public class PlacesApp extends App {
     private boolean clickList(double mx, double my) {
         Minecraft mc = Minecraft.getInstance();
         if (Draw.inside(mx, my, 12, 70, Phone.W - 24, 28) && mc.player != null) {
-            String called = tr("uphone.places.name", rows().stream().filter(r -> r.death == null).count() + 1);
-            int x = mc.player.getBlockX(), y = mc.player.getBlockY(), z = mc.player.getBlockZ();
-            // The minimap may be looking at another dimension: a waypoint added then would land there.
-            if (!(Xaero.ready() && Xaero.dimension(dimension()).equals(dimension()) && Xaero.add(called, x, y, z))) {
-                Place p = new Place();
-                p.name = called;
-                p.x = x;
-                p.y = y;
-                p.z = z;
-                p.dim = dimension();
-                p.server = server();
-                places().add(p);
-                save();
-            }
+            add(mc.player.getBlockX(), mc.player.getBlockY(), mc.player.getBlockZ());
             phone.click();
             return true;
         }

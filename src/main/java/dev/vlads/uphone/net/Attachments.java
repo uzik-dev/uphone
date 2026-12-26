@@ -45,6 +45,13 @@ public final class Attachments {
         ASKED.remove(id);
     }
 
+    /** Another line: an id there may name something else. */
+    static void forget() {
+        DATA.clear();
+        ASKED.clear();
+        GONE.clear();
+    }
+
     static void put(String id, byte[] data) {
         DATA.put(id, data);
     }

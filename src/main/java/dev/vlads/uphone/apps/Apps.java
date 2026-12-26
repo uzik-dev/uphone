@@ -88,7 +88,7 @@ public final class Apps {
     /** There only in the darknet. */
     public static final App STASH = new StashApp();
     public static final App DARK = new DarkApp();
-    /** Hidden from players until it is finished: on no list, so it is not in the store and not on any phone. */
+    /** The endless runner along the rails. */
     public static final App RUNNER = new RunnerApp();
     /** There only on the owner's phone. */
     public static final App BOUTIQUE = new BoutiqueApp();
@@ -113,7 +113,7 @@ public final class Apps {
     public static final App UPDATE = new UpdateApp();
 
     private static final List<App> GAME_LIST = List.of(BLOCKS, MERGE, SNAKE, MINES, BIRD, BRICKS, STACK, SEABATTLE, SLING,
-            CHESS, TICTACTOE, DURAK, UNO, PET,
+            CHESS, TICTACTOE, DURAK, UNO, PET, RUNNER,
             SOLITAIRE, NIM, SUDOKU, NONOGRAM, BRACKET);
     private static final List<App> SYSTEM = List.of(STORE, MODS, PHOTOS, CLOCK, SETTINGS, MAPS, WEATHER, NOTES, COMPASS,
             CALCULATOR, IDEAS, MUSIC, WAVE, PLACES, STATUS, CRAFT, YOUTUBE, BROWSER, FEED, LOOPS, MONEY, MARKET, SOS, LIST, PLAN, DICTAPHONE, LUCK, CARGO,
@@ -193,6 +193,24 @@ public final class Apps {
     /** The phone lets go of an app that is being removed. */
     static void forget(App app) {
         dev.vlads.uphone.ui.Phone.INSTANCE.forget(app);
+    }
+
+    /** The phone went over to another line: nothing of the old one shows or goes out on the new one. */
+    public static void lineChanged() {
+        ChatSync.forget();
+        ChatPictures.forget();
+        ColorOffers.forget();
+        DeviceShare.forget();
+        Heard.forget();
+        HomeShare.forget();
+        PopShare.reset();
+        for (App a : all()) {
+            try {
+                a.lineChanged();
+            } catch (RuntimeException e) {
+                dev.vlads.uphone.UPhone.LOG.error("App {} failed to change lines", a.id, e);
+            }
+        }
     }
 
     /** Runs every tick for every app, open or not: timers, downloads. */

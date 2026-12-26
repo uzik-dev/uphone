@@ -21,15 +21,18 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.ObjIntConsumer;
 
-/** The comments under one post of the feed: read, add, and delete one's own (or any under one's own post). */
+/**
+ * The comments under one post of the feed or one loop: read, add, and delete one's own (or any under one's own thing).
+ * Under a loop they are a sheet over the video, and another's comment can be complained about.
+ */
 final class Comments {
-    private static final float TOP = Phone.STATUS + 34, LINE = 10, HEAD = 22;
+    private static final float LINE = 10, HEAD = 22;
     private static final int MAX = 140;
 
     private record Comment(long id, String from, String text) {
     }
 
-    private record Cross(float y, long id) {
+    private record Cross(float y, long id, boolean remove) {
     }
 
     private final List<Comment> list = new ArrayList<>();
@@ -39,16 +42,31 @@ final class Comments {
     private boolean ownPost, loaded;
     private long askedAt;
     private float scroll, scrollMax;
+    /** "feed" or "loop": the messages are named alike. */
+    private final String kind;
+    /** Where the sheet begins; the whole screen for the feed. */
+    private final float top;
+    private final boolean reports;
     /** Jump to the newest once the list comes. */
     private boolean toEnd;
+    /** What was sent and has not been answered, to be put back if the relay refuses it. */
+    private String sent;
 
     /** @param counted told the number of comments of a post whenever its list arrives */
     Comments(ObjIntConsumer<Long> counted) {
-        Messenger.HANDLERS.put("feed_comments", m -> {
+        this("feed", Phone.STATUS, false, counted);
+    }
+
+    Comments(String kind, float top, boolean reports, ObjIntConsumer<Long> counted) {
+        this.kind = kind;
+        this.top = top;
+        this.reports = reports;
+        Messenger.HANDLERS.put(kind + "_comments", m -> {
             long id = m.get("id").getAsLong();
             var all = m.getAsJsonArray("list");
             counted.accept(id, all.size());
             if (id != post) return;
+            sent = null;
             int before = list.size();
             list.clear();
             for (JsonElement e : all) {
@@ -67,6 +85,7 @@ final class Comments {
         loaded = false;
         scroll = 0;
         askedAt = 0;
+        sent = null;
         field.set("");
     }
 
@@ -74,8 +93,13 @@ final class Comments {
         return post;
     }
 
+    /** A comment this player complained about goes at once. */
+    void drop(long id) {
+        list.removeIf(c -> c.id == id);
+    }
+
     private void ask() {
-        JsonObject o = Relay.json("feed_comments");
+        JsonObject o = Relay.json(kind + "_comments");
         o.addProperty("id", post);
         if (Relay.send(o)) askedAt = System.currentTimeMillis();
     }
@@ -87,23 +111,25 @@ final class Comments {
     void render(GuiGraphicsExtractor g) {
         if (!loaded && System.currentTimeMillis() - askedAt > 5000) ask();
         int w = Phone.W;
-        Draw.text(g, "<", 12, Phone.STATUS + 8, Ui.BLUE);
-        Draw.centered(g, I18n.get("uphone.feed.comments"), w / 2f, Phone.STATUS + 8, Ui.LABEL);
-        float bottom = fieldY() - 6, y = TOP - scroll;
+        if (top > Phone.STATUS) Draw.roundRect(g, 0, top, w, Phone.H - top + 12, 12, Ui.GROUP_BG);
+        Draw.text(g, "<", 12, top + 8, Ui.BLUE);
+        Draw.centered(g, I18n.get("uphone.feed.comments"), w / 2f, top + 8, Ui.LABEL);
+        float first = top + 34, bottom = fieldY() - 6, y = first - scroll;
         crosses.clear();
-        if (list.isEmpty()) Draw.centered(g, I18n.get(loaded ? "uphone.feed.no_comments" : "uphone.feed.loading"), w / 2f, 180, Ui.SECONDARY);
-        Draw.clip(g, 0, (int) TOP, w, (int) bottom);
+        if (list.isEmpty()) Draw.centered(g, I18n.get(loaded ? "uphone.feed.no_comments" : "uphone.feed.loading"), w / 2f, Math.max(180, first + 40), Ui.SECONDARY);
+        Draw.clip(g, 0, (int) first, w, (int) bottom);
         for (Comment c : list) {
             if (Messenger.blocked(c.from)) continue;
             List<FormattedCharSequence> lines = Draw.font().split(Emoji.styled(c.text), w - 44);
             float h = HEAD + lines.size() * LINE + 6;
-            if (y + h >= TOP && y <= bottom) {
+            if (y + h >= first && y <= bottom) {
                 Draw.roundRect(g, 10, y, w - 20, h - 4, Ui.RADIUS, Ui.CELL);
                 Avatar.player(g, c.from, 17, y + 4, 14, Ui.CELL);
                 Draw.text(g, Draw.fit(PhoneConfig.nameOf(c.from), w - 80), 36, y + 6, Ui.SECONDARY);
-                if (ownPost || Shop.seller() || c.from.equalsIgnoreCase(Messenger.me())) {
-                    Draw.right(g, "✕", w - 18, y + 6, Ui.SECONDARY);
-                    crosses.add(new Cross(y, c.id));
+                boolean remove = ownPost || Shop.seller() || c.from.equalsIgnoreCase(Messenger.me());
+                if (remove || reports) {
+                    Draw.right(g, remove ? "✕" : "!", w - 18, y + 6, Ui.SECONDARY);
+                    crosses.add(new Cross(y, c.id, remove));
                 }
                 float ly = y + HEAD - 2;
                 for (FormattedCharSequence line : lines) {
@@ -131,14 +157,14 @@ final class Comments {
     boolean click(double mx, double my) {
         float fy = fieldY();
         field.focus(Draw.inside(mx, my, 10, fy, Phone.W - 52, 24));
-        if (my < TOP) return false;
+        if (my < top + 34) return false;
         if (Draw.inside(mx, my, Phone.W - 36, fy, 26, 24)) {
             send();
         } else if (mx > Phone.W - 36 && my < fy) {
             for (Cross c : crosses) {
                 if (my < c.y || my > c.y + HEAD) continue;
-                JsonObject o = Relay.json("feed_comment_delete");
-                o.addProperty("id", c.id);
+                JsonObject o = Relay.json(c.remove ? kind + "_comment_delete" : kind + "_report");
+                o.addProperty(c.remove ? "id" : "comment", c.id);
                 Relay.send(o);
                 break;
             }
@@ -149,10 +175,18 @@ final class Comments {
     private void send() {
         String text = field.value().strip();
         if (text.isEmpty()) return;
-        JsonObject o = Relay.json("feed_comment");
+        JsonObject o = Relay.json(kind + "_comment");
         o.addProperty("id", post);
         o.addProperty("text", text);
-        if (Relay.send(o)) field.set("");
+        if (!Relay.send(o)) return;
+        sent = text;
+        field.set("");
+    }
+
+    /** The relay has answered with an error: the words come back, unless new ones are being typed. */
+    void restore() {
+        if (sent != null && field.value().isEmpty()) field.set(sent);
+        sent = null;
     }
 
     void scroll(double amount) {

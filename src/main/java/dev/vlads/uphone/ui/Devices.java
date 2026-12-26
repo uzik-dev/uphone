@@ -407,6 +407,9 @@ public final class Devices {
         }
     }
 
+    /** Routers of others that are kept: names cost a server nothing, and each is written to the settings. */
+    private static final int MAX_FRIEND_ROUTERS = 64;
+
     /** A friend's frame: their charger and stand and the router in it. */
     public static void heard(String nick, List<Placed> devs, int percent, boolean docked, boolean plugged) {
         long now = System.currentTimeMillis();
@@ -421,8 +424,12 @@ public final class Devices {
         String key = nick.toLowerCase(Locale.ROOT);
         if (others.isEmpty()) FRIENDS.remove(key);
         else FRIENDS.put(key, new Remote(others, percent, docked, plugged, now));
-        boolean had = cfg.friendRouters.removeIf(d -> d.owner.equalsIgnoreCase(nick));
+        // A game server that carries the phone speaks of its own world only: routers kept for others stay.
+        String here = dev.vlads.uphone.net.Relay.game() ? server(Minecraft.getInstance()) : null;
+        if (here != null) routers.removeIf(d -> !d.server.equals(here));
+        boolean had = cfg.friendRouters.removeIf(d -> d.owner.equalsIgnoreCase(nick) && (here == null || d.server.equals(here)));
         cfg.friendRouters.addAll(routers);
+        while (cfg.friendRouters.size() > MAX_FRIEND_ROUTERS) cfg.friendRouters.removeFirst(); // the one heard of longest ago
         if (had || !routers.isEmpty()) cfg.save();
     }
 

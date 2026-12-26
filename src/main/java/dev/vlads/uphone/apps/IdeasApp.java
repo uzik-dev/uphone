@@ -1,6 +1,5 @@
 package dev.vlads.uphone.apps;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -231,6 +230,14 @@ public class IdeasApp extends App {
     }
 
     /** Takes up an idea to answer, with the answer it has; null lets go of it. */
+    @Override
+    public void lineChanged() {
+        ideas.clear();
+        author = false;
+        choose(null); // an answer begun for an idea must not go to another of the same number
+        asked = 0;
+    }
+
     private void choose(Idea i) {
         if (i == null && chosen == 0) return;
         chosen = i == null ? 0 : i.id;

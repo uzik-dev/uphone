@@ -135,6 +135,11 @@ public final class TabsApp extends App {
     }
 
     @Override
+    public void lineChanged() {
+        for (App part : parts) part.lineChanged();
+    }
+
+    @Override
     public boolean typing() {
         return current().typing();
     }

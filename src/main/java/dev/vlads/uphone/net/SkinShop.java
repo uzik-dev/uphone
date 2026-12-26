@@ -31,12 +31,24 @@ public final class SkinShop {
     }
 
     public static void init() {
+        Models.init();
         Messenger.HANDLERS.put("skins", SkinShop::read);
         Messenger.HANDLERS.put("skins_error", m -> error = m.get("code").getAsString());
         Messenger.HANDLERS.put("skin_code", m -> {
             codeFor = m.get("work").getAsString();
             code = m.get("code").getAsString();
         });
+    }
+
+    /** Another server: its hearts, reviews and rights are not this one's. */
+    static void forget() {
+        likes = new HashMap<>();
+        mine = new HashSet<>();
+        reviews = List.of();
+        artist = false;
+        orders = error = code = codeFor = reviewed = "";
+        queue = -1;
+        answeredAt = 0;
     }
 
     private static void read(JsonObject m) {

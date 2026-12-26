@@ -65,6 +65,21 @@ public final class Personal {
         Messenger.HANDLERS.put("personal_data", m -> of(m).data(m));
     }
 
+    void forget() {
+        waiting = declined = kept = false;
+        version = mineVersion = askedAt = 0;
+        Avatars.release(mine);
+        mine = null;
+        asks.clear();
+        previews.values().forEach(Avatars::release);
+        previews.clear();
+        previewAsked.clear();
+        others.values().forEach(Avatars::release);
+        others.clear();
+        otherVersion.clear();
+        otherAsked.clear();
+    }
+
     public boolean waiting() {
         return waiting;
     }

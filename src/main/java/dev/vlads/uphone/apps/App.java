@@ -33,13 +33,17 @@ public abstract class App {
 
     public Identifier icon() {
         if (Phone.INSTANCE.model().android()) {
-            Identifier round = UPhone.id("textures/gui/icons/android/" + id + ".png");
+            if (round == null) round = UPhone.id("textures/gui/icons/android/" + id + ".png");
             // an app another mod brought has only the one icon
             if (hasRound == null) hasRound = Minecraft.getInstance().getResourceManager().getResource(round).isPresent();
             if (hasRound) return round;
         }
-        return UPhone.id("textures/gui/icons/" + id + ".png");
+        if (flat == null) flat = UPhone.id("textures/gui/icons/" + id + ".png");
+        return flat;
     }
+
+    /** The two icons' names, made once: every icon on screen asks every frame. */
+    private Identifier flat, round;
 
     private Boolean hasRound;
 
@@ -89,6 +93,13 @@ public abstract class App {
 
     /** The player removed the app from the phone: whatever it keeps running stops. */
     public void removed() {
+    }
+
+    /**
+     * The phone went over to another line, the relay or a game server: what was heard over the old one, and what was
+     * about to go out on it, is dropped.
+     */
+    public void lineChanged() {
     }
 
     /** True while a text field has the keyboard, so movement keys must not move the player. */

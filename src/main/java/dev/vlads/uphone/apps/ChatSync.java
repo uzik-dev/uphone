@@ -49,6 +49,13 @@ public final class ChatSync {
         Polls.init();
     }
 
+    /** The phone went over to another line: who was writing is not known there. */
+    public static void forget() {
+        TYPING.clear();
+        saidTypingIn = "";
+        saidTypingAt = askedChatAt = 0;
+    }
+
     // ---- what a message looks like now ----
 
     static String key(Chat c, Msg m) {

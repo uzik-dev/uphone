@@ -2,7 +2,6 @@ package dev.vlads.uphone.apps;
 
 import dev.vlads.uphone.UPhone;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.Minecraft;
 
 import java.util.ArrayList;
 import java.util.List;

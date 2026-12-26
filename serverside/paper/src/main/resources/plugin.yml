@@ -1,0 +1,7 @@
+name: UPhoneServer
+version: '${version}'
+main: dev.vlads.uphone.server.paper.UPhonePlugin
+api-version: '26.2'
+description: UPhone without the relay - players' phones talk through this server.
+author: UZIK
+website: https://github.com/uzik-dev/uphone

@@ -280,7 +280,6 @@ public class CalendarApp extends App {
 
     /** Milliseconds to the nearest own or accepted event if it is within a quarter of an hour, else -1: for the island. */
     public long soonIn() {
-        if (events == null && !Files.exists(FILE)) return -1;
         long now = System.currentTimeMillis(), best = -1;
         for (Event e : events()) {
             long left = e.at - now;

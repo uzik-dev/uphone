@@ -1,7 +1,6 @@
 package dev.vlads.uphone.apps;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.net.Relay;
 import dev.vlads.uphone.ui.Banner;
 import dev.vlads.uphone.ui.Draw;

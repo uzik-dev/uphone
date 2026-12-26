@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "uphone_server",
+  "version": "${version}",
+  "name": "UPhone Server",
+  "description": "UPhone without the relay: players' phones talk through this server. For dedicated servers only.",
+  "authors": [
+    "UZIK"
+  ],
+  "license": "MIT",
+  "contact": {
+    "sources": "https://github.com/uzik-dev/uphone",
+    "issues": "https://github.com/uzik-dev/uphone/issues"
+  },
+  "environment": "server",
+  "entrypoints": {
+    "server": [
+      "dev.vlads.uphone.server.fabric.UPhoneFabric"
+    ]
+  },
+  "depends": {
+    "fabricloader": "*",
+    "fabric-api": "*",
+    "minecraft": "${minecraft}",
+    "java": ">=25"
+  }
+}

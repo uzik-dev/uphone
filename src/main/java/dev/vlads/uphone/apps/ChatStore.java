@@ -2,6 +2,7 @@ package dev.vlads.uphone.apps;
 
 import com.google.gson.Gson;
 import dev.vlads.uphone.UPhone;
+import dev.vlads.uphone.net.Relay;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
@@ -16,7 +17,8 @@ import java.util.Objects;
 
 /**
  * What this phone keeps about chats beside what the relay keeps: pins and the archive, reactions, changed and
- * deleted messages, the rules of groups and what waits to go out. Saved to config/uphone/chat.json.
+ * deleted messages, the rules of groups and what waits to go out. Saved to config/uphone/chat.json; for a game server
+ * that carries the phone itself ({@link Relay#scope}), apart, so that nothing kept or waiting for one reaches another.
  */
 final class ChatStore {
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("uphone").resolve("chat.json");
@@ -62,18 +64,27 @@ final class ChatStore {
     }
 
     private static Data data;
+    /** Whose {@link #data} is. */
+    private static String scope = "";
+
+    private static Path file() {
+        return scope.isEmpty() ? FILE : FILE.resolveSibling("chat-" + scope + ".json");
+    }
 
     private ChatStore() {
     }
 
     static Data get() {
-        if (data != null) return data;
+        String now = Relay.scope();
+        if (data != null && now.equals(scope)) return data;
+        scope = now;
+        Path file = file();
         Data d = null;
         try {
-            if (Files.exists(FILE)) d = new Gson().fromJson(Files.readString(FILE), Data.class);
+            if (Files.exists(file)) d = new Gson().fromJson(Files.readString(file), Data.class);
         } catch (IOException | RuntimeException e) {
-            UPhone.LOG.warn("Could not read {}", FILE, e);
-            UPhone.keepBroken(FILE);
+            UPhone.LOG.warn("Could not read {}", file, e);
+            UPhone.keepBroken(file);
         }
         if (d == null) d = new Data();
         if (d.pinned == null) d.pinned = new LinkedHashSet<>();
@@ -118,9 +129,9 @@ final class ChatStore {
         Data d = get();
         trim(d);
         try {
-            UPhone.write(FILE, new Gson().toJson(d));
+            UPhone.write(file(), new Gson().toJson(d));
         } catch (IOException e) {
-            UPhone.LOG.warn("Could not save {}", FILE, e);
+            UPhone.LOG.warn("Could not save {}", file(), e);
         }
     }
 

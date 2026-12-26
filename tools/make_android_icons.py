@@ -515,16 +515,6 @@ def dark(d):
     d.polygon([(N * .44, N * .66), (N * .56, N * .66), (N * .50, N * .57)], fill=(48, 24, 84, 255))
 
 
-def runner(d):
-    """Three rails running into the distance with an emerald over them: Mine Rush."""
-    for x, far in ((.18, .42), (.50, .50), (.82, .58)):
-        d.line((N * x, N * .86, N * far, N * .46), fill=(200, 204, 212, 255), width=int(N * .045))
-    for y, half in ((.80, .34), (.68, .24), (.58, .16)):
-        d.line((N * (.5 - half), N * y, N * (.5 + half), N * y), fill=(120, 82, 46, 255), width=int(N * .04))
-    d.polygon([(N * .50, N * .13), (N * .66, N * .25), (N * .50, N * .45), (N * .34, N * .25)], fill=(46, 214, 120, 255))
-    d.polygon([(N * .50, N * .13), (N * .57, N * .25), (N * .50, N * .45), (N * .43, N * .25)], fill=(150, 245, 190, 255))
-
-
 def wheel(d):
     for i, c in enumerate((RED, YELLOW, GREEN, BLUE, "#a142f4", "#fb8c00")):
         d.pieslice((p(20), p(24), p(80), p(84)), i * 60, i * 60 + 60, fill=c)
@@ -591,7 +581,7 @@ ART = {
     "ender": ("#37474f", ender), "rename": ("#546e7a", rename),
     "villagers": ("#e6f4ea", villagers), "portal": ("#4527a0", portal), "elytra": ("#4fa3f7", elytra),
     "courier": ("#a1662f", courier), "potions": ("#ece6f6", potions), "taxi": (YELLOW, taxi), "wheel": ("#f1f3f4", wheel), "match": ("#ff4f7b", match),
-    "dark": ("#301854", dark), "runner": ("#2b2018", runner),
+    "dark": ("#301854", dark),
     "list": (WHITE, todo), "dice": ("#7b1fa2", dice), "seabattle": ("#0b57a4", seabattle), "sling": ("#b3e5fc", sling),
 }
 
@@ -605,7 +595,7 @@ def main():
         ImageDraw.Draw(mask).ellipse((0, 0, N - 1, N - 1), fill=255)
         img.putalpha(mask)
         img.resize((ICON, ICON), Image.LANCZOS).save(os.path.join(OUT, name + ".png"))
-    missing = [f for f in os.listdir(ICONS) if f.endswith(".png") and f[:-4] not in ART]
+    missing = [f for f in os.listdir(ICONS) if f.endswith(".png") and f[:-4] not in ART and f != "runner.png"]
     print(len(ART), "icons; missing:", missing)
 
 

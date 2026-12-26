@@ -14,8 +14,6 @@ import net.minecraft.client.resources.language.I18n;
 import net.minecraft.util.FormattedCharSequence;
 import org.joml.Matrix3x2fStack;
 
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -225,7 +223,7 @@ final class FlipCover {
             first = caller();
             below = callStatus();
         } else {
-            first = DateTimeFormatter.ofPattern("EEE, d MMMM", Phone.locale()).format(LocalDateTime.now());
+            first = Phone.today("EEE, d MMMM");
             below = unread > 0 ? I18n.get("uphone.lock.unread", unread) : "";
         }
         float room = NARROW - LEFT - 4;

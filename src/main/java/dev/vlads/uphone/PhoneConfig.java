@@ -71,6 +71,9 @@ public final class PhoneConfig {
     public java.util.Set<String> hushed = new java.util.HashSet<>();
     /** Players and chats that are blocked: nothing from them is shown, and their calls are declined. */
     public java.util.Set<String> blocked = new java.util.HashSet<>();
+    /** "Hide my status": others are told "last seen recently", all but those in {@link #seenBy} (nicks in small letters). */
+    public boolean hideOnline;
+    public java.util.Set<String> seenBy = new java.util.HashSet<>();
     /** A player saved in Contacts: the nick they are reached by and the name this phone shows for them. */
     public static final class Contact {
         public String nick = "", name = "";
@@ -81,6 +84,18 @@ public final class PhoneConfig {
     }
 
     public java.util.List<Contact> contacts = new java.util.ArrayList<>();
+    /** A track kept in a playlist of the Wave app: what the catalog told about it, never the sound. */
+    public static final class Song {
+        public String id = "", title = "", artist = "";
+        public int seconds;
+    }
+
+    public static final class Playlist {
+        public String name = "";
+        public java.util.List<Song> tracks = new java.util.ArrayList<>();
+    }
+
+    public java.util.List<Playlist> playlists = new java.util.ArrayList<>();
     /** An alarm of the Clock app: minutes from midnight, and the moment it is next due, 0 while it is off. */
     public static final class Alarm {
         public int minute;
@@ -166,6 +181,12 @@ public final class PhoneConfig {
     public java.util.Map<String, Integer> best = new java.util.HashMap<>(); // the games' records, by app id
     /** Emeralds picked up in Mine Rush, to pay for going on after a crash. Worth nothing anywhere else. */
     public int runnerEmeralds;
+    /** Hoverboards in the runner's pocket: each saves from one crash. */
+    public int runnerBoards = 3;
+    /** The runner drawn with sunlight, shadows and glow; off is the plain picture, lighter for a weak computer. */
+    public boolean runnerShaders = true;
+    /** The map seen at a slant, with buildings standing up. */
+    public boolean mapTilt = true;
     /** Sound devices by the name Java gives them; empty is the system's own. */
     public String micDevice = "", speakerDevice = "";
     /** Whether music other players play from their phones is heard. */
@@ -225,6 +246,11 @@ public final class PhoneConfig {
     public boolean banned;
     /** The spot the arrow over the game leads to, or null. */
     public dev.vlads.uphone.ui.Waypoint.Target waypoint;
+    /** Streamer mode: banned words are shown as stars on this screen (see {@code ui.Censor}). */
+    public boolean streamer;
+    /** Whether the mod's starting list counts, or only the streamer's own words. */
+    public boolean censorBuiltin = true;
+    public java.util.List<String> censorWords = new java.util.ArrayList<>();
     /** Address of the UPhone relay. Empty means messages are off. */
     public String server = DEFAULT_SERVER;
     /**
@@ -315,11 +341,17 @@ public final class PhoneConfig {
                     if (c.muted == null) c.muted = new java.util.HashSet<>();
                     if (c.hushed == null) c.hushed = new java.util.HashSet<>();
                     if (c.blocked == null) c.blocked = new java.util.HashSet<>();
+                    if (c.seenBy == null) c.seenBy = new java.util.HashSet<>();
                     if (c.contacts == null) c.contacts = new java.util.ArrayList<>();
                     c.contacts.removeIf(p -> p == null || p.nick == null || p.nick.isBlank());
+                    if (c.playlists == null) c.playlists = new java.util.ArrayList<>();
+                    c.playlists.removeIf(p -> p == null || p.name == null || p.tracks == null);
+                    for (Playlist p : c.playlists) p.tracks.removeIf(s -> s == null || s.id == null || s.title == null || s.artist == null);
                     if (c.alarms == null) c.alarms = new java.util.ArrayList<>();
                     if (c.deaths == null) c.deaths = new java.util.ArrayList<>();
                     c.deaths.removeIf(d -> d == null || d.server == null || d.dim == null);
+                    if (c.censorWords == null) c.censorWords = new java.util.ArrayList<>();
+                    c.censorWords.removeIf(w -> w == null || w.isBlank());
                     if (c.best == null) c.best = new java.util.HashMap<>();
                     c.best.values().removeIf(java.util.Objects::isNull);
                     c.alarms.removeIf(a -> a == null || a.minute < 0 || a.minute >= 24 * 60);

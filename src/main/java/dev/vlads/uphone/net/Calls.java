@@ -130,6 +130,12 @@ public final class Calls {
         return ROOMS.getOrDefault(chat, List.of());
     }
 
+    /** Ends a call here without a word: the line it was on is gone. */
+    static void reset() {
+        if (busy()) finish(I18n.get("uphone.call.lost"));
+        unannounced = null;
+    }
+
     static void forgetRooms() {
         ROOMS.clear();
     }

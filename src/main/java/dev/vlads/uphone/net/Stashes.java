@@ -35,6 +35,12 @@ public final class Stashes {
         });
     }
 
+    static void forget() {
+        list = List.of();
+        askedAt = answeredAt = 0;
+        full = false;
+    }
+
     private static void read(JsonObject m) {
         List<Stash> got = new ArrayList<>();
         for (JsonElement e : m.getAsJsonArray("list")) {

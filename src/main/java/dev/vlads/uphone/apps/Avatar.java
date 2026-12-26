@@ -51,6 +51,39 @@ final class Avatar {
         Draw.centered(g, initial, x + size / 2 + 0.5f, y + size / 2 - 4 * s, s, 0xFFFFFFFF);
     }
 
+    /**
+     * The same face as a true circle, for over a video or a picture: there the square mask of {@link #player} would
+     * show as coloured corners. Drawn row by row, so only for the few faces that lie on a picture.
+     */
+    static void over(GuiGraphicsExtractor g, String nick, float x, float y, float size) {
+        Avatars.Picture own = Avatars.CHAT.get(nick);
+        PlayerInfo p = own == null ? info(nick) : null;
+        if (own == null && p == null) {
+            player(g, nick, x, y, size, 0); // the letter on a disc is round as it is
+            return;
+        }
+        int n = Math.round(size * Draw.k), x0 = Math.round(x * Draw.k), y0 = Math.round(y * Draw.k);
+        float r = n / 2f;
+        g.pose().pushMatrix();
+        g.pose().scale(1 / Draw.k, 1 / Draw.k);
+        for (int i = 0; i < n; i++) {
+            float dy = r - (i + 0.5f);
+            int in = Math.round(r - (float) Math.sqrt(Math.max(0, r * r - dy * dy))), wide = n - 2 * in;
+            if (wide <= 0) continue;
+            // Texture places are whole numbers, so the texture is counted in n-ths of a texel.
+            if (own != null) {
+                Draw.region(g, own.tex(), x0 + in, y0 + i, wide, 1, own.w() * in, own.h() * i, own.w() * wide, own.h(),
+                        own.w() * n, own.h() * n, 0xFFFFFFFF);
+            } else {
+                for (int u : new int[]{8, 40}) { // the face, then the hat over it, both 8 by 8 in a 64 by 64 skin
+                    Draw.region(g, p.getSkin().body().texturePath(), x0 + in, y0 + i, wide, 1, u * n + 8 * in, 8 * n + 8 * i,
+                            8 * wide, 8, 64 * n, 64 * n, 0xFFFFFFFF);
+                }
+            }
+        }
+        g.pose().popMatrix();
+    }
+
     /** The group's own picture, or two heads on grey. bg is the colour behind it. */
     static void group(GuiGraphicsExtractor g, String chatId, float x, float y, float size, int bg) {
         Avatars.Picture own = Avatars.GROUP.get(chatId);

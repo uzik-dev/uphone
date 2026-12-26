@@ -7,6 +7,9 @@ import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /** The phone's own emoji: ordinary emoji characters, drawn with the mod's colour pictures instead of the game font. */
 public final class Emoji {
     public static final String[] ALL = {"😀", "😂", "😉", "😎", "😢", "😡", "😍", "😱", "🤔",
@@ -42,12 +45,26 @@ public final class Emoji {
         return out;
     }
 
+    /** The last texts drawn or measured, ready made: lists ask for the same ones every frame. Never handed out. */
+    private static final Map<String, Component> MADE = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Component> eldest) {
+            return size() > 256;
+        }
+    };
+
+    private static Component made(String s) {
+        Component c = MADE.get(s);
+        if (c == null) MADE.put(s, c = styled(s));
+        return c;
+    }
+
     public static int width(String s) {
-        return Draw.font().width(styled(s));
+        return Draw.font().width(made(s));
     }
 
     public static void draw(GuiGraphicsExtractor g, String s, float x, float y, int argb) {
-        g.text(Draw.font(), styled(s), Math.round(x), Math.round(y), Draw.ink(argb), false);
+        g.text(Draw.font(), made(s), Math.round(x), Math.round(y), Draw.ink(argb), false);
     }
 
     /** Like {@link Draw#fit}, for text that may hold emoji. */

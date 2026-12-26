@@ -1,5 +1,6 @@
 package dev.vlads.uphone.ui;
 
+import dev.vlads.uphone.PhoneConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.resources.language.I18n;
@@ -40,9 +41,10 @@ public final class Wet {
     /** Every client tick. */
     public static void tick(Minecraft mc) {
         var p = mc.player;
-        inWater = p != null && p.isInWater();
+        boolean hazards = PhoneConfig.get().hazards;
+        inWater = hazards && p != null && p.isInWater();
         perTick = p == null || inWater ? 0 : 1 / (DRY_SECONDS * 20) / (p.isInWaterOrRain() ? 2 : 1);
-        if (p == null) {
+        if (p == null || !hazards) {
             wet = 0;
         } else if (inWater) {
             wet = 1;

@@ -3,10 +3,8 @@ package dev.vlads.uphone.audio;
 import dev.vlads.uphone.Library;
 import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.ui.Phone;
-import net.minecraft.client.Minecraft;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 
 import java.io.IOException;
 import java.nio.file.Files;

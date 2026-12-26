@@ -74,6 +74,16 @@ public final class Loud {
         });
     }
 
+    static void forget() {
+        synchronized (LOUD_NEAR) {
+            LOUD_NEAR.clear();
+        }
+        synchronized (TALKING) {
+            TALKING.clear();
+        }
+        allowed = Set.of();
+    }
+
     // ---- the switch ----
 
     public static boolean on() {

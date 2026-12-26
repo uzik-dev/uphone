@@ -1,6 +1,5 @@
 package dev.vlads.uphone.apps;
 
-import com.google.gson.JsonObject;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.vlads.uphone.UPhone;
@@ -154,6 +153,23 @@ public class MessagesApp extends App {
         Messenger.viewing = null;
         sheet = null;
         onTap = onHold = null;
+    }
+
+    /** The open chat is one of the old line, and what was typed for it stays off the new one. */
+    @Override
+    public void lineChanged() {
+        hidden();
+        page = Page.LIST;
+        chat = null;
+        viewed = null;
+        editing = replying = null;
+        draftFor = null;
+        editHead = typedBefore = "";
+        input.set("");
+        picked.clear();
+        hits.clear();
+        emojiOpen = pickingGroup = archiveView = false;
+        jumpTo = lit = 0;
     }
 
     @Override
@@ -350,6 +366,9 @@ public class MessagesApp extends App {
         }
         String status = statusText();
         if (status != null) Draw.text(g, Draw.fit(status, Phone.W - 32), 16, LIST_Y - 14, 0xFFFF9500);
+        else if (!Relay.server().isEmpty()) {
+            Draw.text(g, Draw.fit(net.minecraft.client.resources.language.I18n.get("uphone.msg.status.server", Relay.server()), Phone.W - 32), 16, LIST_Y - 14, Ui.SECONDARY);
+        }
         ChatStore.Data d = ChatStore.get();
         if (!archiveView) {
             chip(g, 12, 38, tr("uphone.msg.all"), !d.unreadOnly);
@@ -652,6 +671,12 @@ public class MessagesApp extends App {
         float photoScale = Math.min(1.4f, Phone.W / 200f);
         boolean blocked = Messenger.blocked(chat);
         msgs.removeIf(m -> !m.from.equalsIgnoreCase(Messenger.me()) && (blocked || Messenger.blocked(m.from)));
+        int lastOwn = -1;
+        if (Messenger.presence() && !chat.anon() && !Messenger.blocked(chat)) {
+            for (int i = msgs.size() - 1; i >= 0 && lastOwn < 0; i--) {
+                if (msgs.get(i).from.equalsIgnoreCase(Messenger.me()) && !msgs.get(i).pending) lastOwn = i;
+            }
+        }
         for (int i = 0; i < msgs.size(); i++) {
             Msg m = msgs.get(i);
             Msg prev = i > 0 ? msgs.get(i - 1) : null;
@@ -697,6 +722,10 @@ public class MessagesApp extends App {
             boolean tail = next == null || !next.from.equalsIgnoreCase(m.from) || next.ts - m.ts > 10 * 60_000;
             String reactions = deleted ? null : reactionLine(ChatSync.reactions(chat, m));
             String note = ChatSync.edited(chat, m) ? tr("uphone.msg.edited") : null;
+            if (i == lastOwn) {
+                String mark = readMark(m.id);
+                note = note == null ? mark : note + " · " + mark;
+            }
             boolean named = !mine && chat.group() && media == null && !deleted && Messenger.mentions(text, Messenger.me());
             float total = bubble + (sameAsPrev ? 2 : 7) + (showName ? 11 : 0) + (sep != null ? 18 : 0)
                     + (reactions != null || note != null ? 12 : 0);
@@ -712,6 +741,13 @@ public class MessagesApp extends App {
             rows.add(new Row(null, q, lines, w, bubble, bubble + 19, true, false, null, true, null, note, false, false, point, null, null));
         }
         return rows;
+    }
+
+    /** Under one's own last message: whether it has been read, in a group by how many. */
+    private String readMark(long id) {
+        long read = chat.members.stream().filter(n -> !n.equalsIgnoreCase(Messenger.me()) && chat.readBy(n) >= id).count();
+        if (read == 0) return tr("uphone.msg.delivered");
+        return chat.group() ? tr("uphone.msg.read_by", read) : tr("uphone.msg.read");
     }
 
     /** The strip over the input bar: the message being changed, or names to mention. */
@@ -842,10 +878,16 @@ public class MessagesApp extends App {
         else Avatar.player(g, chat.title(), Phone.W / 2f - 13, Phone.STATUS + 4, 26, 0xFFF7F7F9);
         int calling = chat.group() ? Calls.inRoom(chat.id).size() : 0;
         boolean here = !chat.group() && Messenger.online(chat.title());
+        String away = null;
+        if (!here && chat.direct() && !Messenger.blocked(chat)) {
+            Messenger.Seen seen = Messenger.lastSeen(chat.title());
+            if (seen != null && seen.recent()) away = tr("uphone.msg.recently");
+            else if (seen != null && seen.at() > 0) away = tr("uphone.msg.last_seen", dayTime(seen.at()));
+        }
         String sub = calling > 0 ? tr("uphone.call.ongoing", calling)
                 : chat.group() ? tr("uphone.msg.members", chat.members.size())
                 : Messenger.hidFromMe(chat.title()) ? tr("uphone.msg.long_ago")
-                : here ? tr("uphone.msg.online") : null;
+                : here ? tr("uphone.msg.online") : away;
         List<String> writing = Messenger.blocked(chat) ? List.of() : ChatSync.typists(chat);
         if (!writing.isEmpty()) {
             sub = chat.group() ? tr("uphone.msg.typing_name", PhoneConfig.nameOf(writing.getFirst())) : tr("uphone.msg.typing");
@@ -1899,6 +1941,14 @@ public class MessagesApp extends App {
             }
             return;
         }
+        long loop = h.row.msg == null || h.row.deleted || media != null || !Relay.loops3() ? -1 : ChatText.loop(ChatSync.text(chat, h.row.msg));
+        if (loop >= 0) { // a video of Tik-Tak sent into the chat
+            unfocus();
+            ((LoopsApp) Apps.LOOPS).showLoop(loop);
+            phone.click();
+            phone.openApp(Apps.LOOPS, null);
+            return;
+        }
         URI link = media == null && point == null ? linkAt(h, mx, my) : null;
         if (link != null) {
             unfocus();
@@ -2199,7 +2249,7 @@ public class MessagesApp extends App {
     }
 
     private static DateTimeFormatter clockFormat() {
-        return DateTimeFormatter.ofPattern(dev.vlads.uphone.PhoneConfig.get().clock24h ? "H:mm" : "h:mm");
+        return Phone.timeFormat();
     }
 
     // For tests.

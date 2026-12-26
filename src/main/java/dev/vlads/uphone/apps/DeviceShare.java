@@ -43,6 +43,14 @@ public final class DeviceShare {
         dirty = true;
     }
 
+    /** Another line: nobody there has been shown anything yet. */
+    static void forget() {
+        SENT_TO.clear();
+        sentKey = "";
+        shown = false;
+        dirty = true;
+    }
+
     /** Every client tick. */
     public static void tick(Minecraft mc) {
         long now = System.currentTimeMillis();

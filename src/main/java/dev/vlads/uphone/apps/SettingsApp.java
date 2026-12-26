@@ -11,6 +11,8 @@ import dev.vlads.uphone.net.Personal;
 import dev.vlads.uphone.net.Shop;
 import net.minecraft.client.input.CharacterEvent;
 import dev.vlads.uphone.ui.TextField;
+import dev.vlads.uphone.ui.Censor;
+import dev.vlads.uphone.ui.CensorPage;
 import dev.vlads.uphone.ui.Buds;
 import dev.vlads.uphone.ui.Dangle;
 import dev.vlads.uphone.ui.Cracks;
@@ -62,12 +64,13 @@ public class SettingsApp extends App {
     private static final float PICK_Y = 62, PICK_H = 80, REMOVE_Y = Phone.H - 46;
     private static final float ROW = 30;
     /** The rows of the main list: three pages of looks, five groups of settings, the keys, and the repair. */
-    private static final int PHONE = 0, STYLE = 1, WALL = 2, SCREEN = 3, SOUND = 4, NOTIFY = 5, POWER = 6, HAND = 7, ABOUT = 8, REPAIR = 9;
+    private static final int PHONE = 0, STYLE = 1, WALL = 2, SCREEN = 3, SOUND = 4, NOTIFY = 5, POWER = 6, HAND = 7, STREAM = 8, ABOUT = 9, REPAIR = 10;
     private static final String[] MENU = {"uphone.settings.phone", "uphone.settings.style", "uphone.settings.wallpaper",
             "uphone.settings.sec.screen", "uphone.settings.sec.sound", "uphone.settings.sec.notify", "uphone.settings.sec.power",
-            "uphone.settings.sec.hand", "uphone.settings.sec.about", "uphone.settings.repair"};
+            "uphone.settings.sec.hand", "uphone.censor.title",
+            "uphone.settings.sec.about", "uphone.settings.repair"};
     private static final int[] COLORS = {0xFF5856D6, 0xFFFF9500, 0xFF32ADE6, 0xFF007AFF, 0xFFFF2D55, 0xFFFF3B30, 0xFF34C759,
-            0xFFAF52DE, 0xFF8E8E93, 0xFFFF9500};
+            0xFFAF52DE, 0xFF9146FF, 0xFF8E8E93, 0xFFFF9500};
     private static final float MENU_Y = TOP + PROFILE_H + 14, BLOCK_GAP = 14;
     /** Where the rows of a group start, and where a page of looks starts under its back label. */
     private static final float GROUP_Y = 76, SECTION_Y = 66;
@@ -145,6 +148,8 @@ public class SettingsApp extends App {
     /** The page for chargers, the stand, the router and the power bank is on screen. */
     private boolean powering;
     private static final float PAY_Y = 354;
+    /** The page of the streamer's own banned words is on screen. */
+    private boolean wording;
 
     public SettingsApp() {
         super("settings");
@@ -181,7 +186,7 @@ public class SettingsApp extends App {
 
     /** A page that covers the settings is open. */
     private boolean onSubPage() {
-        return sounding || toning || repairing || powering || sticking || placing || picking != null || proposing != null || !viewing.isEmpty();
+        return sounding || toning || repairing || powering || wording || sticking || placing || picking != null || proposing != null || !viewing.isEmpty();
     }
 
     /** The page that stands in place of the settings, if one is open. */
@@ -190,6 +195,7 @@ public class SettingsApp extends App {
         else if (toning) TonePage.render(g);
         else if (repairing) RepairPage.render(g);
         else if (powering) PowerPage.render(g);
+        else if (wording) CensorPage.render(g);
         else if (picking != null || proposing != null) renderPick(g);
         else if (!viewing.isEmpty()) renderItem(g);
         else if (placing) renderPlacing(g);
@@ -484,6 +490,10 @@ public class SettingsApp extends App {
                     Item.flag("uphone.settings.combat_quiet", c.combatQuiet, () -> c.combatQuiet = !c.combatQuiet),
                     Item.flag("uphone.settings.break_warning", c.breakWarning, () -> c.breakWarning = !c.breakWarning),
                     Item.flag("uphone.view.reply", c.autoReply, () -> c.autoReply = !c.autoReply),
+                    Item.flag("uphone.settings.hide_online", c.hideOnline, () -> {
+                        c.hideOnline = !c.hideOnline;
+                        dev.vlads.uphone.net.Messenger.sendPresence();
+                    }),
                     Item.flag("uphone.settings.ptt", c.pushToTalk, () -> c.pushToTalk = !c.pushToTalk));
             case POWER -> List.of(
                     Item.flag("uphone.settings.battery", c.battery, () -> c.battery = !c.battery),
@@ -496,6 +506,23 @@ public class SettingsApp extends App {
                     Item.flag("uphone.view.shaders", c.shaderPhone, () -> c.shaderPhone = !c.shaderPhone),
                     new Item("uphone.view.torch", null, String.valueOf(c.torchLevel), null,
                             step -> c.torchLevel = Math.max(1, Math.min(15, c.torchLevel + step))));
+            case STREAM -> List.of(
+                    Item.flag("uphone.censor.on", c.streamer, () -> {
+                        c.streamer = !c.streamer;
+                        Censor.changed();
+                    }),
+                    Item.flag("uphone.censor.builtin", c.censorBuiltin, () -> {
+                        c.censorBuiltin = !c.censorBuiltin;
+                        Censor.changed();
+                    }),
+                    Item.link("uphone.censor.list", () -> {
+                        wording = true;
+                        CensorPage.open(true);
+                    }),
+                    Item.link("uphone.censor.words", () -> {
+                        wording = true;
+                        CensorPage.open(false);
+                    }));
             default -> List.of();
         };
     }
@@ -516,12 +543,16 @@ public class SettingsApp extends App {
             else if (item.on() != null) Ui.toggle(g, w - 58, y - 6, item.on());
             else Ui.chevron(g, w - 28, y);
         }
-        if (at != POWER) return;
+        if (at != POWER && at != STREAM) return;
         float y = GROUP_Y + items.size() * ROW + 10;
-        for (String line : new String[]{"uphone.view.hint1", "uphone.view.hint2"}) {
-            String s = tr(line);
-            Draw.centered(g, s, w / 2f, y, Draw.shrink(s, 1, w - 16), Ui.SECONDARY);
-            y += 12;
+        for (String key : at == POWER ? new String[]{"uphone.view.hint1", "uphone.view.hint2"}
+                : new String[]{"uphone.censor.hint1", "uphone.censor.hint2", "uphone.censor.hint3"}) {
+            // All in one size: a long line goes on to the next one and is not made smaller.
+            for (var line : Draw.font().split(net.minecraft.network.chat.FormattedText.of(tr(key)), w - 24)) {
+                g.text(Draw.font(), line, (w - Draw.font().width(line)) / 2, (int) y, Draw.ink(Ui.SECONDARY), false);
+                y += 11;
+            }
+            y += 3;
         }
     }
 
@@ -1504,6 +1535,8 @@ public class SettingsApp extends App {
             return true;
         }
         sticking = placing = powering = false;
+        if (wording) CensorPage.close();
+        wording = false;
         if (sounding) SoundPage.release();
         if (toning) Ringtones.stopPreview();
         sounding = toning = repairing = false;
@@ -1572,6 +1605,8 @@ public class SettingsApp extends App {
             TonePage.scroll(amount);
         } else if (repairing || powering) {
             return true;
+        } else if (wording) {
+            CensorPage.scroll(amount);
         } else if (crop != null) {
             crop.wheel(amount);
         } else if (picking != null || proposing != null) {
@@ -1596,7 +1631,8 @@ public class SettingsApp extends App {
         crop = null;
         Ringtones.stopPreview();
         proposing = null;
-        sounding = toning = repairing = powering = sticking = placing = ringHeld = false;
+        CensorPage.close();
+        sounding = toning = repairing = powering = wording = sticking = placing = ringHeld = false;
         section = -1;
         moving = picked = 0;
         turning = sizing = false;
@@ -1608,22 +1644,24 @@ public class SettingsApp extends App {
     @Override
     public void unfocus() {
         endPair();
+        CensorPage.close();
         binding = null;
     }
 
     /** While waiting for a new key the movement keys must not move the player. */
     @Override
     public boolean typing() {
-        return binding != null || pair.focused();
+        return binding != null || pair.focused() || CensorPage.typing();
     }
 
     @Override
     public boolean chr(CharacterEvent event) {
-        return pair.chr(event);
+        return wording ? CensorPage.chr(event) : pair.chr(event);
     }
 
     @Override
     public boolean key(KeyEvent event) {
+        if (CensorPage.typing()) return CensorPage.key(event);
         if (pair.focused()) {
             if (event.key() == InputConstants.KEY_RETURN) endPair();
             else pair.key(event);
@@ -1670,6 +1708,10 @@ public class SettingsApp extends App {
         }
         if (powering) {
             if (!PowerPage.click(phone, mx, my)) powering = false;
+            return true;
+        }
+        if (wording) {
+            if (!CensorPage.click(phone, mx, my)) wording = false;
             return true;
         }
         if (picking != null || proposing != null) return clickPick(mx, my);
@@ -1732,7 +1774,8 @@ public class SettingsApp extends App {
         endPair();
         if (sounding) SoundPage.release();
         Ringtones.stopPreview();
-        sounding = toning = repairing = powering = sticking = placing = ringHeld = false;
+        CensorPage.close();
+        sounding = toning = repairing = powering = wording = sticking = placing = ringHeld = false;
         section = -1;
         proposing = null;
         moving = 0;

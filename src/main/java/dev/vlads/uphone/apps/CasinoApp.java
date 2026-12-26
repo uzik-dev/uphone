@@ -27,7 +27,7 @@ public final class CasinoApp extends App {
     private enum Page {LOBBY, SLOTS, BJ, ROULETTE, POKER, CASH}
 
     private static final int BG = 0xFF1A0B12, PANEL = 0xFF2B1220, GOLD = 0xFFE9C46A, GOLD_DARK = 0xFF9A7A22, FELT = 0xFF14603A;
-    private static final int GREEN = 0xFF34C759, RED = 0xFFFF453A, MUTED = 0xFFB9A3AE, INK = 0xFF2A1A06;
+    private static final int MUTED = 0xFFB9A3AE, INK = 0xFF2A1A06;
     private static final float TOP = Phone.STATUS + 24;
 
     private Page page = Page.LOBBY;

@@ -73,6 +73,14 @@ final class ChatPictures {
         return p;
     }
 
+    /** Another line: its attachments go by the same ids. */
+    static void forget() {
+        for (Picture p : CACHE.values()) {
+            if (p.tex != null) Minecraft.getInstance().getTextureManager().release(p.tex);
+        }
+        CACHE.clear();
+    }
+
     private static void trim() {
         var it = CACHE.values().iterator();
         while (CACHE.size() > KEEP && it.hasNext()) {

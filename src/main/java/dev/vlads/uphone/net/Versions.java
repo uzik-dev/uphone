@@ -46,6 +46,11 @@ public final class Versions {
         Peer.on(KIND, Versions::hear);
     }
 
+    static void forget() {
+        KNOWN.clear();
+        REPLIED.clear();
+    }
+
     /** This copy's version, as it goes into a frame. */
     private static String mine() {
         return Updater.current();

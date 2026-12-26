@@ -124,10 +124,10 @@ public class WalletApp extends App {
     private void renderHistory(GuiGraphicsExtractor g, double mx, double my, boolean broad) {
         int w = Phone.W;
         Ui.largeTitle(g, title(), Ui.LABEL);
-        Draw.roundRect(g, 12, 62, w - 24, 48, Ui.RADIUS, Ui.CELL);
-        sums(g, 69, tr("uphone.wallet.today"), Wallet.today());
-        Draw.rect(g, 22, 86, w - 34, 0.5f, Ui.SEPARATOR);
-        sums(g, 93, tr("uphone.wallet.all"), Wallet.allTime());
+        Draw.roundRect(g, 12, 65, w - 24, 45, Ui.RADIUS, Ui.CELL);
+        sums(g, 71, tr("uphone.wallet.today"), Wallet.today());
+        Draw.rect(g, 22, 87, w - 34, 0.5f, Ui.SEPARATOR);
+        sums(g, 92, tr("uphone.wallet.all"), Wallet.allTime());
         wrapped(g, tr("uphone.wallet.note"), 16, 117, w - 32, Ui.SECONDARY);
         if (!broad) button(g, SEND_Y, tr("uphone.wallet.send"), true, mx, my);
         float top = listTop(broad);

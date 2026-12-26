@@ -53,6 +53,55 @@ final class SkinFigure {
         }
     }
 
+    /** A face of a model ready to draw: where it goes on the screen and how far off it is. */
+    private record Flat(ModelData.Quad quad, float[] o, float[] a, float[] b, float depth) {
+    }
+
+    /** A model's picture coordinates may be fractions of a pixel: they are counted in 64ths. */
+    private static final int FINE = 64;
+
+    /**
+     * Draws a 3D model with its middle at {@code cx}, {@code cy}, so sized that turned any way it stays within
+     * {@code reach} of there. {@code textures} and {@code sizes} go by the numbers the faces name.
+     */
+    static void draw(GuiGraphicsExtractor g, ModelData.Mesh mesh, Identifier[] textures, java.util.List<ModelData.Texture> sizes,
+                     float yaw, float pitch, float cx, float cy, float reach) {
+        float[] view = {(float) Math.cos(yaw), (float) Math.sin(yaw), (float) Math.cos(pitch), (float) Math.sin(pitch)};
+        float s = reach / mesh.radius();
+        java.util.List<Flat> flats = new java.util.ArrayList<>();
+        for (ModelData.Quad q : mesh.quads()) {
+            float[] o = turn(view, q.o()[0], q.o()[1], q.o()[2]);
+            float[] a = turn(view, q.a()[0], q.a()[1], q.a()[2]), b = turn(view, q.b()[0], q.b()[1], q.b()[2]);
+            if ((a[1] * b[0] - a[0] * b[1]) * s * s <= 0.01f) continue; // turned away, or seen edge on
+            flats.add(new Flat(q, o, a, b, o[2] + (a[2] + b[2]) / 2));
+        }
+        flats.sort(Comparator.comparingDouble(Flat::depth));
+        Matrix3x2fStack pose = g.pose();
+        for (Flat f : flats) {
+            ModelData.Face face = f.quad.face();
+            ModelData.Texture size = sizes.get(face.t());
+            int tw = size.w() * FINE, th = size.h() * FINE;
+            int u = Math.round(face.u1() * FINE), v = Math.round(face.v1() * FINE);
+            int du = Math.round(face.u2() * FINE) - u, dv = Math.round(face.v2() * FINE) - v;
+            // A face that takes a line of the picture still gets a colour.
+            if (du == 0) du = u < tw ? 1 : -1;
+            if (dv == 0) dv = v < th ? 1 : -1;
+            int w = Math.abs(du), h = Math.abs(dv);
+            pose.pushMatrix();
+            pose.mul(new Matrix3x2f(f.a[0] * s / w, -f.a[1] * s / w, f.b[0] * s / h, -f.b[1] * s / h,
+                    cx + f.o[0] * s, cy - f.o[1] * s));
+            g.blit(RenderPipelines.GUI_TEXTURED, textures[face.t()], 0, 0, u, v, w, h, du, dv, tw, th, shade(f.a, f.b));
+            pose.popMatrix();
+        }
+    }
+
+    /** The light stands in front, above and to the left: the normal is the down edge crossed with the width edge. */
+    private static int shade(float[] a, float[] b) {
+        float nx = b[1] * a[2] - b[2] * a[1], ny = b[2] * a[0] - b[0] * a[2], nz = b[0] * a[1] - b[1] * a[0];
+        float lit = (-0.25f * nx + 0.45f * ny + 0.86f * nz) / (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+        return 0xFF000000 | Math.round(255 * Math.min(1, 0.64f + 0.4f * Math.max(0, lit))) * 0x010101;
+    }
+
     /** The point turned by the yaw and then the pitch: x to the right, y up, z towards the viewer. */
     private static float[] turn(float[] view, float x, float y, float z) {
         float tx = x * view[0] + z * view[1], tz = -x * view[1] + z * view[0];
@@ -80,14 +129,10 @@ final class SkinFigure {
         int down = Math.abs(th); // below 0: the picture is read upwards from v
         float m00 = a[0] * s / tw, m01 = -a[1] * s / tw, m10 = b[0] * s / down, m11 = -b[1] * s / down;
         if (m00 * m11 - m01 * m10 <= 0.001f) return; // turned away, or seen edge on
-        // The light stands in front, above and to the left: the normal is the down edge crossed with the width edge.
-        float nx = b[1] * a[2] - b[2] * a[1], ny = b[2] * a[0] - b[0] * a[2], nz = b[0] * a[1] - b[1] * a[0];
-        float lit = (-0.25f * nx + 0.45f * ny + 0.86f * nz) / (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-        int shade = Math.round(255 * Math.min(1, 0.64f + 0.4f * Math.max(0, lit)));
         Matrix3x2fStack pose = g.pose();
         pose.pushMatrix();
         pose.mul(new Matrix3x2f(m00, m01, m10, m11, cx + o[0] * s, cy - o[1] * s));
-        g.blit(RenderPipelines.GUI_TEXTURED, skin, 0, 0, u, v, tw, down, tw, th, 64, 64, 0xFF000000 | shade * 0x010101);
+        g.blit(RenderPipelines.GUI_TEXTURED, skin, 0, 0, u, v, tw, down, tw, th, 64, 64, shade(a, b));
         pose.popMatrix();
     }
 }

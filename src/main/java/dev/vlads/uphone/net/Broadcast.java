@@ -40,6 +40,8 @@ public final class Broadcast {
     private static final float FULL = 4, REACH = 24;
     private static final int MAX_SOURCES = 16, MAX_PLAYING = 4;
     private static final long TELL_EVERY_MS = 2000, IDLE_MS = 3000, SONG_EVERY_MS = 20_000;
+    /** The same listeners and the same sound are said again this seldom: the relay passes on only what changed. */
+    private static final long AGAIN_MS = 10_000;
 
     /** What one other player is playing: a disc through the game, or sound through a speaker. */
     private static final class Source {
@@ -72,6 +74,7 @@ public final class Broadcast {
     private static boolean told;
     private static int toldDisc;
     private static long toldAt;
+    private static java.util.Set<String> toldNear = java.util.Set.of();
     /** Who was last sent the title of the own file, what was sent and when: the title goes once, and again from time to time. */
     private static String songTo = "", songTitle = "";
     private static long songAt;
@@ -104,15 +107,15 @@ public final class Broadcast {
     public static void audio(short[] block) {
         Radio.music(block);
         if (Loud.active() || Loud.talkTarget() != null) return; // the voice of a call goes out in its place
-        send(block);
+        send(block, SoundBatch.together(OWN_SOUND));
     }
 
     /** A block of the voice of a call on speaker, or of a player speaking into one, 16 kHz mono. From a microphone thread. */
     public static void voice(short[] block) {
-        send(block);
+        send(block, 3); // a voice: held back less than music
     }
 
-    private static void send(short[] block) {
+    private static void send(short[] block, int together) {
         if (!listened) return;
         byte[] out;
         synchronized (step) {
@@ -121,7 +124,7 @@ public final class Broadcast {
             System.arraycopy(sound, 0, out, 1, sound.length);
         }
         out[0] = OWN_SOUND;
-        Relay.sendMedia(out);
+        Relay.sendMedia(out, together);
     }
 
     /** Every client tick. */
@@ -160,8 +163,10 @@ public final class Broadcast {
         }
         long now = System.currentTimeMillis();
         if (speakingInto == null && !loud) sing(near, now);
-        if (!told || what != toldDisc || now - toldAt >= TELL_EVERY_MS) {
+        if (!told || what != toldDisc || now - toldAt >= AGAIN_MS
+                || now - toldAt >= TELL_EVERY_MS && !toldNear.equals(java.util.Set.copyOf(near))) {
             send(near, what);
+            toldNear = java.util.Set.copyOf(near);
             told = true;
             toldDisc = what;
             toldAt = now;

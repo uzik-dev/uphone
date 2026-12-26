@@ -84,7 +84,7 @@ public class SkinsApp extends App {
     }
 
     private enum Page {
-        SHOWCASE, VIEW, ORDER
+        SHOWCASE, VIEW, ORDER, MODEL
     }
 
     /** Something drawn that can be tapped, as it was drawn last. */
@@ -134,6 +134,8 @@ public class SkinsApp extends App {
     private final TextField reviewCode = new TextField(10);
     private final TextArea reviewText = new TextArea(200);
 
+    private final ModelShelf shelf = new ModelShelf(this);
+
     public SkinsApp() {
         super("skins");
     }
@@ -152,6 +154,18 @@ public class SkinsApp extends App {
     public void open(Phone phone) {
         super.open(phone);
         SkinShop.refresh();
+        if (tag.equals(MODELS)) shelf.refresh();
+    }
+
+    @Override
+    public void backgroundTick() {
+        shelf.idle();
+    }
+
+    @Override
+    public void removed() {
+        if (page == Page.MODEL) page = Page.SHOWCASE; // its model is let go, there is nothing to show
+        shelf.close();
     }
 
     private static boolean idOk(String id) {
@@ -281,11 +295,16 @@ public class SkinsApp extends App {
             case SHOWCASE -> showcase(g);
             case VIEW -> look(g);
             case ORDER -> order(g);
+            case MODEL -> {
+                header(g, shelf.title(), shelf.under());
+                shelf.render(g);
+            }
         }
     }
 
     /** What the relay answered since the last frame. */
     private void listen() {
+        shelf.listen();
         String error = SkinShop.takeError();
         if (!error.isEmpty()) {
             waitingCode = false;
@@ -311,12 +330,12 @@ public class SkinsApp extends App {
         }
     }
 
-    private void hit(float x, float y, float w, float h, Runnable run) {
+    void hit(float x, float y, float w, float h, Runnable run) {
         hits.add(new Hit(x, y, w, h, run));
     }
 
     /** A tap target inside a scrolled page: only the part in sight counts. */
-    private void hitScrolled(float x, float y, float w, float h, float bottom, Runnable run) {
+    void hitScrolled(float x, float y, float w, float h, float bottom, Runnable run) {
         float top = Math.max(y, TOP - 4), end = Math.min(y + h, bottom);
         if (end > top) hit(x, top, w, end - top, run);
     }
@@ -325,7 +344,7 @@ public class SkinsApp extends App {
         return UPhone.id("textures/gui/skins/" + name + ".png");
     }
 
-    private static void picture(GuiGraphicsExtractor g, String name, float x, float y, float w, float h, int texW, int texH) {
+    static void picture(GuiGraphicsExtractor g, String name, float x, float y, float w, float h, int texW, int texH) {
         Draw.image(g, art(name), x, y, w, h, texW, texH);
     }
 
@@ -358,6 +377,9 @@ public class SkinsApp extends App {
         List<Chip> chips = chips();
         float chipsY = week == null ? 0 : HERO_H + 8;
         float tilesY = chipsY + chipsHeight(chips);
+        // Under the "3D models" filter the published models come first, then the pictures of models that ship with the mod.
+        float modelsY = tilesY;
+        if (tag.equals(MODELS)) tilesY += shelf.height();
         float end = tilesY + (list.size() + 1) / 2 * (TILE_H + GAP);
         float max = Math.max(0, TOP + end - BAR_Y);
         scroll = Math.max(0, Math.min(max, scroll));
@@ -391,12 +413,14 @@ public class SkinsApp extends App {
             hitScrolled(c.x, cy, c.w, 18, BAR_Y, () -> {
                 tag = c.tag;
                 scroll = 0;
+                if (tag.equals(MODELS)) shelf.refresh();
                 phone.click();
             });
         }
 
-        if (list.isEmpty()) {
-            String none = tr(tag.equals(MODELS) ? "uphone.skins.models_soon" : "uphone.skins.empty");
+        if (tag.equals(MODELS)) shelf.section(g, y0 + modelsY, BAR_Y);
+        else if (list.isEmpty()) {
+            String none = tr("uphone.skins.empty");
             Draw.centered(g, Draw.fit(none, w - 24), w / 2f, y0 + tilesY + 30, FAINT);
         }
         float tw = (w - 24 - GAP) / 2f;
@@ -913,19 +937,25 @@ public class SkinsApp extends App {
         Banner.notify(this, title(), tr("uphone.skins.sent"));
     }
 
+    /** A model's page was opened from the list. */
+    void showModel() {
+        page = Page.MODEL;
+    }
+
     // ---- input ----
 
     @Override
     public boolean click(double mx, double my) {
         pressed = true;
         dragged = false;
-        turning = page == Page.VIEW && my >= TOP - 4 && Draw.inside(mx, my, 12, artTop, Phone.W - 24, ART_H);
+        turning = page == Page.VIEW && my >= TOP - 4 && Draw.inside(mx, my, 12, artTop, Phone.W - 24, ART_H)
+                || page == Page.MODEL && ModelShelf.onArt(mx, my);
         sliding = page == Page.VIEW && my >= TOP - 4 && Draw.inside(mx, my, 12, sliderTop, Phone.W - 24, 16);
         pressX = mx;
         pressY = my;
         fromScroll = page == Page.VIEW ? viewScroll : scroll;
-        fromYaw = yaw;
-        fromPitch = pitch;
+        fromYaw = page == Page.MODEL ? shelf.yaw : yaw;
+        fromPitch = page == Page.MODEL ? shelf.pitch : pitch;
         if (sliding) slide(mx);
         return true;
     }
@@ -943,7 +973,11 @@ public class SkinsApp extends App {
         }
         if (Math.abs(mx - pressX) > 3 || Math.abs(my - pressY) > 3) dragged = true;
         if (!dragged) return;
-        if (turning) {
+        if (turning && page == Page.MODEL) {
+            // A model may be looked at from any side, from above and from below too.
+            shelf.yaw = fromYaw + (float) (mx - pressX) * 0.035f;
+            shelf.pitch = Math.max(-1.4f, Math.min(1.4f, fromPitch + (float) (my - pressY) * 0.02f));
+        } else if (turning) {
             yaw = fromYaw + (float) (mx - pressX) * 0.035f;
             pitch = Math.max(-0.3f, Math.min(0.6f, fromPitch + (float) (my - pressY) * 0.012f));
         } else if (page == Page.SHOWCASE) {
@@ -958,7 +992,7 @@ public class SkinsApp extends App {
         if (!pressed) return;
         pressed = false;
         if (dragged || sliding) return;
-        if (page == Page.ORDER) unfocus();
+        if (page == Page.ORDER || page == Page.MODEL) unfocus();
         // What was drawn last lies on top.
         for (int i = hits.size() - 1; i >= 0; i--) {
             Hit h = hits.get(i);
@@ -972,7 +1006,8 @@ public class SkinsApp extends App {
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
-        if (page == Page.SHOWCASE) scroll -= (float) amount * 30;
+        if (page == Page.MODEL) shelf.wheel(amount);
+        else if (page == Page.SHOWCASE) scroll -= (float) amount * 30;
         else if (page == Page.VIEW) viewScroll = Math.max(0, viewScroll - (float) amount * 30);
         else if (Draw.inside(mx, my, 12, formTop() + 156, Phone.W - 24, DESC_H)) description.scroll(amount);
         return true;
@@ -980,6 +1015,7 @@ public class SkinsApp extends App {
 
     @Override
     public boolean key(KeyEvent event) {
+        if (page == Page.MODEL) return shelf.key(event);
         for (TextField f : new TextField[]{nick, when, reviewCode}) {
             if (!f.focused()) continue;
             if (event.key() == InputConstants.KEY_RETURN) f.focus(false);
@@ -992,6 +1028,7 @@ public class SkinsApp extends App {
 
     @Override
     public boolean chr(CharacterEvent event) {
+        if (shelf.name.focused()) return shelf.name.chr(event);
         if (nick.focused()) return nick.chr(event);
         if (when.focused()) return when.chr(event);
         if (reviewCode.focused()) return reviewCode.chr(event);
@@ -1001,7 +1038,8 @@ public class SkinsApp extends App {
 
     @Override
     public boolean typing() {
-        return nick.focused() || when.focused() || description.focused() || reviewCode.focused() || reviewText.focused();
+        return nick.focused() || when.focused() || description.focused() || reviewCode.focused() || reviewText.focused()
+                || shelf.name.focused();
     }
 
     @Override
@@ -1011,6 +1049,7 @@ public class SkinsApp extends App {
         description.focus(false);
         reviewCode.focus(false);
         reviewText.focus(false);
+        shelf.name.focus(false);
     }
 
     @Override
@@ -1023,6 +1062,7 @@ public class SkinsApp extends App {
     public boolean back() {
         if (page == Page.SHOWCASE) return false;
         unfocus();
+        if (page == Page.MODEL) shelf.close();
         page = Page.SHOWCASE;
         return true;
     }

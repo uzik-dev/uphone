@@ -107,6 +107,7 @@ public final class Stickers {
 
     /** Only stickers there can be pictures of, and no more than fit. */
     public static List<Integer> known(List<Integer> stickers) {
+        if (stickers.isEmpty()) return List.of(); // most phones have none, and this runs every frame
         return stickers.stream().filter(s -> s != null && exists(s)).limit(MAX).toList();
     }
 
@@ -127,6 +128,7 @@ public final class Stickers {
 
     /** The own ones, as far as they were bought. */
     public static List<Integer> own() {
-        return known(PhoneConfig.get().stickers).stream().filter(s -> Shop.wearable(item(picture(s)))).toList();
+        List<Integer> known = known(PhoneConfig.get().stickers);
+        return known.isEmpty() ? known : known.stream().filter(s -> Shop.wearable(item(picture(s)))).toList();
     }
 }

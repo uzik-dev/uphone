@@ -35,18 +35,18 @@ final class Gallery {
         /** A video: an AVI beside the picture. Clips made by older versions are GIF files. */
         final boolean video, gif;
 
-        Photo(Path file, long time) {
+        Photo(Path file, long time, boolean video, boolean gif) {
             this.file = file;
             this.time = time;
-            this.video = Files.exists(aviOf(file));
-            this.gif = Files.exists(gifOf(file));
+            this.video = video;
+            this.gif = gif;
         }
     }
 
     private static final Map<Path, Photo> CACHE = new HashMap<>();
     private static List<Photo> photos = List.of();
     private static List<Photo> videos = List.of();
-    private static int counter;
+    private static int counter, scans;
 
     private Gallery() {
     }
@@ -61,7 +61,7 @@ final class Gallery {
 
     /** Pictures from outside the camera, such as those in the stickers folder. */
     static List<Photo> of(List<Path> files) {
-        return files.stream().map(f -> CACHE.computeIfAbsent(f, k -> new Photo(k, 0))).toList();
+        return files.stream().map(f -> CACHE.computeIfAbsent(f, k -> new Photo(k, 0, Files.exists(aviOf(k)), Files.exists(gifOf(k))))).toList();
     }
 
     /** Recorded videos and clips only, however many photos were taken since. */
@@ -79,6 +79,7 @@ final class Gallery {
 
     /** Several at once: the folder is read again only when all are gone. */
     static void delete(List<Photo> gone) {
+        scans++; // a listing already on its way would bring them back
         Frames.WORKER.execute(() -> {
             Path bin = folder().resolve("deleted");
             for (Photo p : gone) {
@@ -94,7 +95,10 @@ final class Gallery {
             Minecraft.getInstance().execute(() -> {
                 for (Photo p : gone) {
                     CACHE.remove(p.file);
-                    if (p.tex != null) Minecraft.getInstance().getTextureManager().release(p.tex);
+                    if (p.tex != null) {
+                        dev.vlads.uphone.ui.PhoneModel.forget(p.tex); // the rounded cuts made of it for the widget
+                        Minecraft.getInstance().getTextureManager().release(p.tex);
+                    }
                     p.tex = null;
                     p.failed = true;
                 }
@@ -103,26 +107,39 @@ final class Gallery {
         });
     }
 
-    /** Reads the folder again: newest first, at most {@link #MAX}. */
+    /**
+     * Reads the folder again, newest first and at most {@link #MAX}: off the game's thread, as a folder of thousands of
+     * screenshots takes many frames to list. The lists change when it is done; a later call overtakes an earlier one.
+     */
     static void refresh() {
-        List<Photo> list = new ArrayList<>();
         Path dir = folder();
-        if (Files.isDirectory(dir)) {
-            try (Stream<Path> files = Files.list(dir)) {
-                files.filter(f -> f.getFileName().toString().toLowerCase().endsWith(".png")).forEach(f -> {
-                    try {
-                        long t = Files.getLastModifiedTime(f).toMillis();
-                        list.add(CACHE.computeIfAbsent(f, k -> new Photo(k, t)));
-                    } catch (IOException ignored) {
-                    }
-                });
-            } catch (IOException e) {
-                UPhone.LOG.warn("Could not list {}", dir, e);
+        int mine = ++scans;
+        Util.ioPool().execute(() -> {
+            List<Found> found = new ArrayList<>();
+            if (Files.isDirectory(dir)) {
+                try (Stream<Path> files = Files.list(dir)) {
+                    files.filter(f -> f.getFileName().toString().toLowerCase().endsWith(".png")).forEach(f -> {
+                        try {
+                            long t = Files.getLastModifiedTime(f).toMillis();
+                            found.add(new Found(f, t, Files.exists(aviOf(f)), Files.exists(gifOf(f))));
+                        } catch (IOException ignored) {
+                        }
+                    });
+                } catch (IOException e) {
+                    UPhone.LOG.warn("Could not list {}", dir, e);
+                }
             }
-        }
-        list.sort(Comparator.comparingLong((Photo p) -> p.time).reversed());
-        photos = list.size() > MAX ? List.copyOf(list.subList(0, MAX)) : List.copyOf(list);
-        videos = list.stream().filter(p -> p.video || p.gif).limit(MAX).toList();
+            found.sort(Comparator.comparingLong(Found::time).reversed());
+            Minecraft.getInstance().execute(() -> {
+                if (mine != scans) return;
+                List<Photo> list = found.stream().map(f -> CACHE.computeIfAbsent(f.file, k -> new Photo(k, f.time, f.video, f.gif))).toList();
+                photos = list.size() > MAX ? List.copyOf(list.subList(0, MAX)) : list;
+                videos = list.stream().filter(p -> p.video || p.gif).limit(MAX).toList();
+            });
+        });
+    }
+
+    private record Found(Path file, long time, boolean video, boolean gif) {
     }
 
     /** Starts loading the small copy if it is not there yet. */
@@ -207,7 +224,7 @@ final class Gallery {
                     done.accept(null);
                     return;
                 }
-                Photo p = new Photo(saved, System.currentTimeMillis());
+                Photo p = new Photo(saved, System.currentTimeMillis(), Files.exists(aviOf(saved)), Files.exists(gifOf(saved)));
                 CACHE.put(saved, p);
                 upload(p, thumb);
                 List<Photo> list = new ArrayList<>(photos);
@@ -215,6 +232,7 @@ final class Gallery {
                 photos = List.copyOf(list.size() > MAX ? list.subList(0, MAX) : list);
                 if (p.video) videos = java.util.stream.Stream.concat(Stream.of(p), videos.stream()).limit(MAX).toList();
                 done.accept(p);
+                refresh(); // a scan started before the file was there must not take it off the list
             });
         });
     }

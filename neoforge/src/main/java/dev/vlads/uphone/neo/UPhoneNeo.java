@@ -5,6 +5,7 @@ import dev.vlads.uphone.compat.fabric.api.client.event.lifecycle.v1.ClientLifecy
 import dev.vlads.uphone.compat.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import dev.vlads.uphone.compat.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import dev.vlads.uphone.compat.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import dev.vlads.uphone.compat.fabric.api.client.networking.v1.ClientPlayNetworking;
 import dev.vlads.uphone.compat.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback;
 import dev.vlads.uphone.compat.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import dev.vlads.uphone.compat.fabric.api.client.rendering.v1.level.LevelRenderContext;
@@ -29,9 +30,11 @@ import net.neoforged.neoforge.client.event.RegisterHudLayersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
+import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.registries.RegisterEvent;
 
 /**
@@ -53,6 +56,9 @@ public final class UPhoneNeo {
                 layers(e.getMannequinRenderer(skin), e.getContext());
             }
         });
+
+        mod.addListener(RegisterPayloadHandlersEvent.class, ClientPlayNetworking::channels);
+        mod.addListener(RegisterClientPayloadHandlersEvent.class, ClientPlayNetworking::receivers);
 
         var game = NeoForge.EVENT_BUS;
         game.addListener(ClientTickEvent.Post.class, e -> ClientTickEvents.END_CLIENT_TICK.each(l -> l.accept(Minecraft.getInstance())));

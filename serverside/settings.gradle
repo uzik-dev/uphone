@@ -1,0 +1,12 @@
+// UPhone without the relay: a Paper plugin and a Fabric dedicated-server mod around one core.
+// Built with the wrapper of the folder above: ../gradlew -p serverside build
+pluginManagement {
+    repositories {
+        maven { url = 'https://maven.fabricmc.net/' }
+        gradlePluginPortal()
+    }
+}
+
+rootProject.name = 'uphone-server'
+
+include 'core', 'paper', 'fabric'

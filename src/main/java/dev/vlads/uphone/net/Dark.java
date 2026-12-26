@@ -91,6 +91,12 @@ public final class Dark {
         }
     }
 
+    static void forget() {
+        welcome(new JsonObject());
+        joinedAt = 0;
+        mask = "";
+    }
+
     static void welcome(JsonObject m) {
         supported = m.has("dark");
         state = scan = null;

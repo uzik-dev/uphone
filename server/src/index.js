@@ -6,6 +6,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { Dark, DARK_SCHEMA, TOPUP } from "./dark.js";
 import { Skins, SKINS_SCHEMA } from "./skins.js";
+import { Models, MODELS_SCHEMA, MODEL_TYPES } from "./models.js";
+import { Loops, LOOP_SCHEMA, LOOP_TYPES } from "./loops.js";
 
 const PROTOCOL = 1;
 const NICK = /^[A-Za-z0-9_]{1,16}$/;
@@ -35,6 +37,7 @@ const IDEA_STATUSES = ["new", "accepted", "done", "declined"];
 const MAX_FRAME = 8_000; // characters of a JSON frame, except an upload
 const MAX_FOLLOW = 300; // names one phone asks to see online; 300 of 16 characters fit in one frame
 const MAX_UPLOAD_FRAME = 500_000;
+const MODEL_PER_10S = 30; // 3D models listed, fetched and uploaded, counted apart from messages
 const MAX_MEDIA = 330_000; // bytes of one photo or voice message (30 s of voice is 240 KB)
 const MEDIA_PER_DAY = 100;
 const MEDIA_KEEP_MS = 60 * 86_400_000; // photos and voice messages are deleted after two months
@@ -42,6 +45,7 @@ const MEDIA_KEEP_MS = 60 * 86_400_000; // photos and voice messages are deleted 
 const MEDIA_BYTES_PER_NICK = 30_000_000;
 const MEDIA_BYTES_IN_ALL = 500_000_000;
 const MAX_CALL_FRAME = 65_536;
+const BATCH = 8, MAX_BATCH = 16; // the first byte of a message that carries several blocks of sound
 const CALL_FRAMES_PER_10S = 600; // voice is 250, pictures 80
 const CALL_BYTES_PER_10S = 5_000_000;
 // Cases ("c" + number) and charms ("h" + number) sold for the game money of NeftGames; the rest are free.
@@ -175,18 +179,6 @@ const FEED_TEXT = 140;
 const FEED_PER_10S = 60; // its pages, likes and photos, counted apart so that scrolling holds up no message
 const FEED_TYPES = ["feed", "feed_post", "feed_like", "feed_delete", "feed_comments", "feed_comment", "feed_comment_delete", "feed_part"];
 const LIKES_PER_HOUR = 200; // likes and takings back of one player, in the feed and among the loops together
-// Loops: short videos one swipes through, one after the other. They are made like the feed's videos (a clip in up to four
-// parts, each no bigger than a photo), so one is at most 4 * MAX_MEDIA, about 1.3 MB; the newest 200 are kept, and no more
-// than LOOP_BYTES whatever they weigh, so that the free database is not filled.
-const LOOP_TYPES = ["loop_list", "loop_post", "loop_like", "loop_delete"];
-const LOOP_PAGE = 6;
-const LOOP_KEEP = 200;
-const LOOP_BYTES = 250_000_000;
-const LOOP_PER_HOUR = 3; // loops of one player
-const LOOP_ALL_PER_HOUR = 40; // loops of all players together
-const LOOP_PER_DAY = 10;
-const LOOP_TEXT = 100;
-const LOOP_MAGIC = [0x55, 0x50, 0x56, 0x31]; // "UPV1": what the phone's clips start with
 // Gifts: a thing bought for another player. The order stays the payer's; it names who gets the thing once it is paid for.
 const GIFTS_WAITING = 5; // gifts one player may have waiting for money
 // Connections and new names, counted by the address Cloudflare saw (a hash of it is kept, never the address itself). The
@@ -437,22 +429,32 @@ export class Hub extends DurableObject {
     this.ipRate = new Map(); // address hash -> {minute, perMinute}: only to answer a burst quickly; the hour's count is in "hits"
     this.radioRate = new Map();
     this.bazaarRate = new Map();
+    this.modelRate = new Map();
     this.blockCache = new Map(); // owner -> Set of the nicks they blocked
     this.followCache = new Map(); // nick -> Set of the nicks that phone asks to see online
+    this.quietCache = new Map(); // nick -> null, or the Set of those who may still see a hidden status
     this.sentOnline = new WeakMap(); // ws -> the last "online" frame it got, so that nothing is told twice
     this.sentPhones = new WeakMap(); // the same for "phones"
     this.skins = new Skins(this, {
       isArtist: (nick) => nick.toLowerCase() === SELLER || (!!env.SKIN_ARTIST && nick.toLowerCase() === env.SKIN_ARTIST.toLowerCase()),
       written,
     });
+    // Who may upload and delete 3D models: the artist and the seller.
+    this.models = new Models(this, {
+      canManage: (nick) => nick.toLowerCase() === SELLER || (!!env.SKIN_ARTIST && nick.toLowerCase() === env.SKIN_ARTIST.toLowerCase()),
+      written,
+    });
+    this.loops = new Loops(this, { seller: SELLER, oneLine, isNick });
     this.dark = new Dark(this, { SELLER, isNick, written, inWorld, stashDays: STASH_DAYS });
     ctx.blockConcurrencyWhile(async () => {
       this.sql.exec(DARK_SCHEMA);
       this.sql.exec(SKINS_SCHEMA);
+      this.sql.exec(MODELS_SCHEMA);
       this.sql.exec(`
         CREATE TABLE IF NOT EXISTS users (nick TEXT PRIMARY KEY COLLATE NOCASE, token_hash TEXT NOT NULL, created INTEGER, last_seen INTEGER);
         CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT, owner TEXT, created INTEGER, last_ts INTEGER);
         CREATE TABLE IF NOT EXISTS members (chat TEXT NOT NULL, nick TEXT NOT NULL COLLATE NOCASE, read_id INTEGER DEFAULT 0, PRIMARY KEY (chat, nick));
+        CREATE TABLE IF NOT EXISTS presence (nick TEXT PRIMARY KEY COLLATE NOCASE, allow TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS members_nick ON members (nick);
         CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, chat TEXT NOT NULL, sender TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS messages_chat ON messages (chat, id);
@@ -573,11 +575,9 @@ export class Hub extends DurableObject {
         CREATE TABLE IF NOT EXISTS health (nick TEXT PRIMARY KEY COLLATE NOCASE, steps INTEGER NOT NULL, mined INTEGER NOT NULL, deaths INTEGER NOT NULL, ts INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS health_to (nick TEXT NOT NULL COLLATE NOCASE, friend TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY (nick, friend));
       `);
+      this.sql.exec(LOOP_SCHEMA);
+      this.loops.migrate();
       this.sql.exec(`
-        CREATE TABLE IF NOT EXISTS loops (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT NOT NULL COLLATE NOCASE, text TEXT NOT NULL, parts INTEGER NOT NULL, size INTEGER NOT NULL, ts INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS loop_parts (clip INTEGER NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (clip, part));
-        CREATE TABLE IF NOT EXISTS loop_likes (clip INTEGER NOT NULL, nick TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY (clip, nick));
-        CREATE INDEX IF NOT EXISTS loops_nick ON loops (nick, ts);
         CREATE TABLE IF NOT EXISTS hits (kind TEXT NOT NULL, k TEXT NOT NULL, hour INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (kind, k));
         CREATE TABLE IF NOT EXISTS ip_nicks (ip TEXT NOT NULL, nick TEXT NOT NULL COLLATE NOCASE, ts INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS ip_nicks_ip ON ip_nicks (ip, ts);
@@ -769,10 +769,11 @@ export class Hub extends DurableObject {
   /** Each phone is told only of the players it sees, and only when that changed. */
   pushPhones() {
     const all = this.phoneList();
+    const where = this.whereAll();
     for (const s of this.ctx.getWebSockets()) {
       const nick = this.nickOf(s);
       if (!nick) continue;
-      this.sendChanged(s, this.sentPhones, { t: "phones", ...this.phonesFor(nick, all) });
+      this.sendChanged(s, this.sentPhones, { t: "phones", ...this.phonesFor(nick, all, where) });
     }
   }
 
@@ -787,9 +788,14 @@ export class Hub extends DurableObject {
     }
   }
 
-  /** The part of the phone list about the players this one sees. */
-  phonesFor(nick, all = this.phoneList()) {
-    const sees = this.sees(nick);
+  /**
+   * The part of the phone list about the players this one sees. One with a hidden status is left out unless this player
+   * is let in or stands on the same Minecraft server, where the phone in their hand is there to be looked at.
+   */
+  phonesFor(nick, all = this.phoneList(), where = this.whereAll()) {
+    const seen = this.sees(nick);
+    const here = where[nick.toLowerCase()];
+    const sees = (n) => seen(n) && (!this.quiets(n, nick) || (!!here && where[n.toLowerCase()] === here));
     const pick = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => sees(k)));
     return {
       nicks: all.nicks.filter(sees), looks: pick(all.looks), styles: pick(all.styles),
@@ -808,6 +814,7 @@ export class Hub extends DurableObject {
     set = new Set(row ? JSON.parse(row.list)
       : this.sql.exec("SELECT DISTINCT o.nick AS nick FROM members m JOIN members o ON o.chat = m.chat WHERE m.nick = ?", nick)
         .toArray().map((r) => r.nick.toLowerCase()));
+    if (!row) set.older = true; // that phone has not sent its contacts: a version before 2.4.0
     this.followCache.set(key, set);
     return set;
   }
@@ -830,16 +837,54 @@ export class Hub extends DurableObject {
 
   /**
    * Whom this player sees: the seller everyone, others those they follow and those who follow them (so that a call or a
-   * game from somebody who added them still works).
+   * game from somebody who added them still works). A phone too old to send its contacts lists whatever it is told on
+   * its screens, so it is told only about those it has a chat with, and about who it is ringing or talking with (it
+   * ends a call whose other side is not online).
    */
   sees(nick) {
     const me = nick.toLowerCase();
     if (me === SELLER) return () => true;
     const mine = this.followOf(nick);
+    const talking = mine.older ? this.talkingWith(me) : null;
     return (other) => {
       const them = other.toLowerCase();
-      return them === me || mine.has(them) || this.followOf(other).has(me);
+      return them === me || mine.has(them) || (talking ? talking.has(them) : this.followOf(other).has(me));
     };
+  }
+
+  /** Who rings or talks with this player, under their own name. */
+  talkingWith(me) {
+    const out = new Set();
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      const nick = this.nickOf(ws)?.toLowerCase();
+      if (nick === me) for (const them of [a?.ringing, a?.peer]) { if (them) out.add(them); }
+      else if (nick && !a?.alias && (a?.ringing === me || a?.peer === me)) out.add(nick);
+    }
+    return out;
+  }
+
+  /**
+   * Who shows themselves to this player by ringing them or being in an accepted call with them, under their own name.
+   * Ringing somebody reveals nothing about them.
+   */
+  revealedTo(me) {
+    const out = new Set();
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (a?.nick && !a.alias && (a.ringing === me || a.peer === me)) out.add(a.nick.toLowerCase());
+    }
+    return out;
+  }
+
+  /** New chat partners: a phone that is told only about those must have its set read again. */
+  partnersChanged(nicks) {
+    let stale = false;
+    for (const n of nicks) {
+      const key = n.toLowerCase();
+      if (this.followCache.get(key)?.older) stale = this.followCache.delete(key);
+    }
+    if (stale) this.broadcastOnline();
   }
 
   /** The Minecraft server each phone is on; told to the seller alone. */
@@ -852,11 +897,54 @@ export class Hub extends DurableObject {
     return out;
   }
 
+  /** Whether {@code owner} has hidden their status from {@code viewer}: a row means hidden, its list is who still may. */
+  quiets(owner, viewer) {
+    const key = owner.toLowerCase();
+    let allow = this.quietCache.get(key);
+    if (allow === undefined) {
+      const row = this.sql.exec("SELECT allow FROM presence WHERE nick = ?", key).toArray()[0];
+      allow = row ? new Set(JSON.parse(row.allow)) : null;
+      this.quietCache.set(key, allow);
+    }
+    const them = viewer.toLowerCase();
+    return allow !== null && key !== them && !allow.has(them);
+  }
+
+  /** The phone's switch "hide my status", with the people it stays open to. */
+  presence(ws, nick, m) {
+    const key = nick.toLowerCase();
+    const list = m.hide === true ? JSON.stringify([...new Set((Array.isArray(m.allow) ? m.allow : [])
+      .filter((n) => typeof n === "string" && isNick(n)).map((n) => n.toLowerCase()))].slice(0, MAX_FOLLOW).sort()) : null;
+    const row = this.sql.exec("SELECT allow FROM presence WHERE nick = ?", key).toArray()[0];
+    if ((row?.allow ?? null) === list) return;
+    if (list === null) this.sql.exec("DELETE FROM presence WHERE nick = ?", key);
+    else this.sql.exec("INSERT OR REPLACE INTO presence (nick, allow) VALUES (?, ?)", key, list);
+    this.quietCache.delete(key);
+    this.broadcastOnline();
+    this.pushPhones();
+  }
+
+  /** When the other side of a chat was last here. Told only to somebody they have written to themselves. */
+  seenGet(ws, nick, m) {
+    const them = m.nick ?? "";
+    if (!isNick(them) || this.hides(them, nick) || this.hides(nick, them)) return;
+    const wrote = this.sql.exec("SELECT 1 FROM messages WHERE chat = ? AND sender = ? COLLATE NOCASE LIMIT 1", dmId(nick, them), them).toArray();
+    if (!wrote.length) return;
+    if (this.quiets(them, nick)) return this.send(ws, { t: "seen", nick: them, recent: true });
+    if (this.sockets(them).length) return this.send(ws, { t: "seen", nick: them, online: true });
+    const at = this.sql.exec("SELECT last_seen FROM users WHERE nick = ?", them).toArray()[0]?.last_seen ?? 0;
+    this.send(ws, { t: "seen", nick: them, at });
+  }
+
   onlineFrame(nick, all = this.onlineNicks()) {
     const seller = nick.toLowerCase() === SELLER;
+    // One who has hidden their status is simply not there, except for whom they ring or talk with.
+    let revealed = null;
+    const nicks = this.onlineFor(nick, all.filter(this.sees(nick)))
+      .filter((n) => !this.quiets(n, nick) || (revealed ??= this.revealedTo(nick.toLowerCase())).has(n.toLowerCase()));
     return {
-      t: "online", nicks: this.onlineFor(nick, all.filter(this.sees(nick))), hidden: this.hiddenFrom(nick),
-      ...(seller ? { where: this.whereAll() } : {}),
+      t: "online", nicks, hidden: this.hiddenFrom(nick),
+      ...(seller ? { where: Object.fromEntries(Object.entries(this.whereAll()).filter(([n]) => !this.quiets(n, nick))) } : {}),
     };
   }
 
@@ -955,6 +1043,10 @@ export class Hub extends DurableObject {
     }
     // "unlisted": the phone must not end the call because no player of that name is online.
     const msg = { t: "call", from: alias ?? nick, op: m.op, video: m.video === true, ...(alias ? { unlisted: true } : {}) };
+    // An older phone, or one the other side hides from, has to see the caller online before it hears of the call
+    // (the one who answers too); when the call is over the list goes back. A new call also drops the one before it.
+    const hidden = [them, before?.ringing, before?.peer].some((x) => x && (this.quiets(x, nick) || this.quiets(nick, x)));
+    if (hidden || this.followOf(them).older || this.followOf(nick).older) this.broadcastOnline();
     for (const s of there) this.send(s, msg);
   }
 
@@ -1039,7 +1131,9 @@ export class Hub extends DurableObject {
       return this.send(ws, { t: "group_call", op: "full", chat });
     }
     this.leaveRoom(ws);
+    const before = ws.deserializeAttachment();
     this.keep(ws, { room: chat, ringing: null, peer: null });
+    if (before?.ringing || before?.peer) this.broadcastOnline(); // a call dropped for the group may have shown a hidden one
     this.pushRoom(chat);
     if (inside.length) return;
     // The first one in rings the others.
@@ -2538,8 +2632,7 @@ export class Hub extends DurableObject {
   async webSocketMessage(ws, data) {
     // A 4 in front is the music of a phone; every other binary frame belongs to a call.
     if (typeof data !== "string") {
-      const kind = new Uint8Array(data)[0];
-      return kind === 4 ? this.musicFrame(ws, data) : kind === 6 || kind === 7 ? this.radioFrame(ws, data) : this.callFrame(ws, data);
+      return new Uint8Array(data)[0] === BATCH ? this.batchFrame(ws, data) : this.soundFrame(ws, data);
     }
     if (data.length > MAX_UPLOAD_FRAME) return this.send(ws, { t: "error", code: "bad_frame" });
     // Faces and group calls are counted apart from messages, and so are the lists of music listeners.
@@ -2554,10 +2647,17 @@ export class Hub extends DurableObject {
     const feedPhoto = data.startsWith('{"t":"media","id":"f-');
     const feed = feedPhoto || data.startsWith('{"t":"feed') || data.startsWith('{"t":"story') || data.startsWith('{"t":"loop');
     const bazaar = data.startsWith('{"t":"market');
+    const model = data.startsWith('{"t":"model');
     if (feed) {
       if (this.limited(ws, this.feedRate, FEED_PER_10S)) return feedPhoto ? undefined : this.send(ws, { t: "feed_error", code: "slow_down" });
     } else if (bazaar) {
       if (this.limited(ws, this.bazaarRate, BAZAAR_PER_10S)) return this.send(ws, { t: "market_error", code: "slow_down" });
+    } else if (model) {
+      if (this.limited(ws, this.modelRate, MODEL_PER_10S)) {
+        const op = data.startsWith('{"t":"model_put"') ? "put" : data.startsWith('{"t":"model_get"') ? "get"
+          : data.startsWith('{"t":"model_delete"') ? "delete" : "list";
+        return this.send(ws, { t: "model_error", code: "slow_down", op });
+      }
     } else if (music) {
       if (this.limited(ws, this.musicRate, MUSIC_PER_10S)) return;
     } else if (game) {
@@ -2575,7 +2675,7 @@ export class Hub extends DurableObject {
     } catch {
       return this.send(ws, { t: "error", code: "bad_json" });
     }
-    const big = m?.t === "upload" || m?.t === "feed_post" || m?.t === "feed_part" || m?.t === "story_post";
+    const big = m?.t === "upload" || m?.t === "feed_post" || m?.t === "feed_part" || m?.t === "story_post" || m?.t === "model_put";
     const max = big ? MAX_UPLOAD_FRAME :m?.t === "avatar" || m?.t === "case" || m?.t === "personal" || m?.t === "group_avatar" ? MAX_AVATAR_FRAME : MAX_FRAME;
     if (!m || typeof m !== "object" || typeof m.t !== "string" || data.length > max) {
       return this.send(ws, { t: "error", code: "bad_frame" });
@@ -2585,6 +2685,7 @@ export class Hub extends DurableObject {
     if (game && m.t !== "game") return;
     if (table && m.t !== "table") return;
     if (bazaar && !BAZAAR_TYPES.includes(m.t)) return;
+    if (model && !MODEL_TYPES.includes(m.t)) return; // a second "t" in the frame
     // Under the feed's count only the feed's photos are served: a second "id" in the frame must not name a chat's.
     if (feed && !(feedPhoto ? m.t === "media" && typeof m.id === "string" && m.id.startsWith("f-") : FEED_TYPES.includes(m.t) || STORY_TYPES.includes(m.t) || LOOP_TYPES.includes(m.t))) return;
     const nick = this.nickOf(ws);
@@ -2605,6 +2706,8 @@ export class Hub extends DurableObject {
         case "media": return this.media(ws, nick, m);
         case "history": return this.history(ws, nick, m);
         case "read": return this.markRead(nick, m);
+        case "presence": return this.presence(ws, nick, m);
+        case "seen_get": return this.seenGet(ws, nick, m);
         case "ping": return this.send(ws, { t: "pong" });
         case "phone": return this.setPhone(ws, nick, m);
         case "view": return this.view(ws, nick, m);
@@ -2669,6 +2772,10 @@ export class Hub extends DurableObject {
         case "skin_review":
         case "skin_review_delete":
         case "skin_state": return this.skins.handle(ws, nick, m);
+        case "models_list":
+        case "model_put":
+        case "model_get":
+        case "model_delete": return this.models.handle(ws, nick, m);
         case "stash_list": return this.stashList(ws, nick, m);
         case "stash_add": return this.stashAdd(ws, nick, m);
         case "stash_take": return this.stashTake(ws, nick, m);
@@ -2685,10 +2792,20 @@ export class Hub extends DurableObject {
         case "feed_comment": return this.comment(ws, nick, m);
         case "feed_comment_delete": return this.commentDelete(ws, nick, m);
         case "feed_part": return this.feedPart(ws, nick, m);
-        case "loop_list": return this.loopList(ws, nick, m);
-        case "loop_post": return this.loopPost(ws, nick, m);
-        case "loop_like": return this.loopLike(ws, nick, m);
-        case "loop_delete": return this.loopDelete(ws, nick, m);
+        case "loop_list":
+        case "loop_post":
+        case "loop_like":
+        case "loop_delete":
+        case "loop_seen":
+        case "loop_comments":
+        case "loop_comment":
+        case "loop_comment_delete":
+        case "loop_report":
+        case "loop_reports":
+        case "loop_dismiss":
+        case "loop_follow":
+        case "loop_profile":
+        case "loop_get": return this.loops.handle(ws, nick, m);
         case "story_list": return this.send(ws, this.storiesFor(nick));
         case "story_post": return this.storyPost(ws, nick, m);
         case "story_del": return this.storyDelete(ws, nick, m);
@@ -2718,6 +2835,29 @@ export class Hub extends DurableObject {
     } catch (e) {
       console.error(e);
       return this.send(ws, { t: "error", code: "server" });
+    }
+  }
+
+  soundFrame(ws, data) {
+    const kind = new Uint8Array(data)[0];
+    return kind === 4 ? this.musicFrame(ws, data) : kind === 6 || kind === 7 ? this.radioFrame(ws, data) : this.callFrame(ws, data);
+  }
+
+  /**
+   * Several blocks of sound in one message, so that a talking or playing phone costs a fraction of the requests:
+   * 8, then each block with its length in two bytes. They are passed on one by one, so who hears them needs no update.
+   * Each counts against the limits as if it came alone.
+   */
+  batchFrame(ws, data) {
+    if (data.byteLength > MAX_CALL_FRAME) return;
+    const bytes = new Uint8Array(data);
+    for (let at = 1, n = 0; at + 2 <= bytes.length && n < MAX_BATCH; n++) {
+      const length = (bytes[at] << 8) | bytes[at + 1];
+      at += 2;
+      if (length === 0 || at + length > bytes.length) return;
+      if (bytes[at] === BATCH) return; // no batch inside a batch
+      this.soundFrame(ws, data.slice(at, at + length));
+      at += length;
     }
   }
 
@@ -2759,6 +2899,8 @@ export class Hub extends DurableObject {
 
   async hello(ws, m) {
     if (!isNick(m.nick ?? "")) return this.send(ws, { t: "error", code: "bad_nick" });
+    // A relay with another owner in SELLER: the author's nick stays closed, since phones show it the owner's menus.
+    if (SELLER !== "uzik" && m.nick.toLowerCase() === "uzik") return this.send(ws, { t: "error", code: "bad_nick" });
     if (typeof m.token !== "string" || m.token.length < 16 || m.token.length > 200) return this.send(ws, { t: "error", code: "bad_token" });
     // Banned by nick or by the Minecraft account (uuid): told so and shut out, before anything is made or read for them.
     const uuid = normUuid(m.uuid);
@@ -2836,7 +2978,7 @@ export class Hub extends DurableObject {
     } catch (e) {
       console.error(e); // a phone without a number still logs in
     }
-    this.send(ws, { t: "welcome", protocol: PROTOCOL, more: true, games: true, feed: true, plain: true, loops: true, gifts: true, table: true, market: true, services: true, dark: true, nick, chats, ...this.welcomeOnline(nick),
+    this.send(ws, { t: "welcome", protocol: PROTOCOL, more: true, games: true, feed: true, plain: true, loops: true, loops2: true, loops3: true, batch: true, gifts: true, table: true, market: true, services: true, dark: true, seen: true, nick, chats, ...this.welcomeOnline(nick), ...(m.news === true ? this.loops.news(nick) : {}),
       rooms, avatars: versions("avatars"), cases: versions("cases"), ...this.shopFor(nick), owned: this.owned(nick), orders: this.ordersFor(nick), requests: this.takesRequests(), phones: this.phonesFor(nick), numbers });
     if (this.cashier().nick?.toLowerCase() === nick.toLowerCase()) this.cashierState(ws, nick);
     if (nick.toLowerCase() === SELLER) this.sendTopups(ws, nick);
@@ -2939,11 +3081,15 @@ export class Hub extends DurableObject {
     const unread = me
       ? this.sql.exec("SELECT COUNT(*) AS n FROM messages WHERE chat = ? AND id > ? AND sender <> ? COLLATE NOCASE", id, me.read_id ?? 0, forNick).one().n
       : 0;
+    // How far the others have read; never for a masked sender, and not across a block.
+    const reads = c.kind === "dm" || c.kind === "group" ? Object.fromEntries(members
+      .filter((x) => x !== me && !this.hides(x.nick, forNick) && !this.hides(forNick, x.nick)).map((x) => [x.nick, x.read_id ?? 0])) : null;
     return {
       id: c.id,
       kind: c.kind,
       name: c.name,
       owner: c.owner,
+      ...(reads ? { reads } : {}),
       members: members.map((x) => x.nick),
       pic: this.sql.exec("SELECT ts FROM group_avatars WHERE chat = ?", id).toArray()[0]?.ts ?? 0,
       last: last && messageJson(last),
@@ -2974,6 +3120,7 @@ export class Hub extends DurableObject {
       this.sql.exec("INSERT INTO chats (id, kind, name, owner, created, last_ts) VALUES (?, 'dm', NULL, NULL, ?, ?)", id, Date.now(), Date.now());
       this.sql.exec("INSERT OR IGNORE INTO members (chat, nick, read_id) VALUES (?, ?, 0)", id, nick);
       this.sql.exec("INSERT OR IGNORE INTO members (chat, nick, read_id) VALUES (?, ?, 0)", id, m.nick);
+      this.partnersChanged([nick, m.nick]);
     }
     this.send(ws, { t: "chat", chat: this.chatInfo(id, nick), open: true });
   }
@@ -2993,6 +3140,7 @@ export class Hub extends DurableObject {
     const now = Date.now();
     this.sql.exec("INSERT INTO chats (id, kind, name, owner, created, last_ts) VALUES (?, 'group', ?, ?, ?, ?)", id, name, nick, now, now);
     for (const x of unique.values()) this.sql.exec("INSERT OR IGNORE INTO members (chat, nick, read_id) VALUES (?, ?, 0)", id, x);
+    this.partnersChanged([...unique.values()]);
     this.pushChat(id);
     this.send(ws, { t: "chat", chat: this.chatInfo(id, nick), open: true });
   }
@@ -3004,6 +3152,7 @@ export class Hub extends DurableObject {
     const count = this.sql.exec("SELECT COUNT(*) AS n FROM members WHERE chat = ?", m.chat).one().n;
     if (count >= MAX_GROUP) return this.send(ws, { t: "error", code: "too_many" });
     if (!this.hides(m.nick, nick)) this.sql.exec("INSERT OR IGNORE INTO members (chat, nick, read_id) VALUES (?, ?, 0)", m.chat, m.nick);
+    this.partnersChanged(this.sql.exec("SELECT nick FROM members WHERE chat = ?", m.chat).toArray().map((r) => r.nick));
     this.pushChat(m.chat);
     this.pushRoom(m.chat);
   }
@@ -3143,7 +3292,16 @@ export class Hub extends DurableObject {
     // Read up to message id m.id, or everything. Ids, not times: a Durable Object's clock stands still between events.
     const top = this.sql.exec("SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat = ?", m.chat ?? "").one().id;
     const upTo = Number.isInteger(m.id) ? Math.min(m.id, top) : top;
-    this.sql.exec("UPDATE members SET read_id = MAX(read_id, ?) WHERE chat = ? AND nick = ?", upTo, m.chat ?? "", nick);
+    const chat = m.chat ?? "";
+    const before = this.sql.exec("SELECT read_id FROM members WHERE chat = ? AND nick = ?", chat, nick).toArray()[0];
+    if (!before || upTo <= (before.read_id ?? 0)) return;
+    this.sql.exec("UPDATE members SET read_id = ? WHERE chat = ? AND nick = ?", upTo, chat, nick);
+    const kind = this.sql.exec("SELECT kind FROM chats WHERE id = ?", chat).toArray()[0]?.kind;
+    if (kind !== "dm" && kind !== "group") return;
+    for (const r of this.sql.exec("SELECT nick FROM members WHERE chat = ?", chat).toArray()) {
+      if (r.nick.toLowerCase() === nick.toLowerCase() || this.hides(r.nick, nick) || this.hides(nick, r.nick)) continue;
+      this.sendTo(r.nick, { t: "reads", chat, nick, id: upTo });
+    }
   }
 
   // ---- stories ----
@@ -3594,8 +3752,7 @@ export class Hub extends DurableObject {
     }
     const loop = /^f-l(\d{1,12})\.(\d)$/.exec(id);
     if (loop) {
-      const part = this.seenLoop(nick, Number(loop[1]))
-        && this.sql.exec("SELECT data FROM loop_parts WHERE clip = ? AND part = ?", Number(loop[1]), Number(loop[2])).toArray()[0];
+      const part = this.loops.part(nick, Number(loop[1]), Number(loop[2]));
       return this.send(ws, part ? { t: "media", id, data: toBase64(part.data) } : { t: "media", id });
     }
     const story = /^f-s(\d{1,12})$/.exec(id);
@@ -3606,87 +3763,6 @@ export class Hub extends DurableObject {
     const row = this.sql.exec("SELECT nick, data FROM feed WHERE photo = ?", id).toArray()[0];
     if (!row || this.apart(nick, row.nick)) return this.send(ws, { t: "media", id });
     this.send(ws, { t: "media", id, data: toBase64(row.data) });
-  }
-
-  // ---- loops: short videos, one swipe after another ----
-
-  /** A loop this player may see, or null. */
-  seenLoop(nick, id) {
-    if (!Number.isInteger(id)) return null;
-    const row = this.sql.exec("SELECT nick FROM loops WHERE id = ?", id).toArray()[0];
-    return row && !this.apart(nick, row.nick) ? row : null;
-  }
-
-  loopRows(nick, before, limit) {
-    return this.sql.exec(
-      `SELECT id, nick AS "from", text, parts, ts,
-         (SELECT COUNT(*) FROM loop_likes WHERE clip = loops.id) AS likes,
-         EXISTS (SELECT 1 FROM loop_likes WHERE clip = loops.id AND nick = ?) AS liked
-       FROM loops WHERE id < ? AND NOT EXISTS (SELECT 1 FROM blocks b
-         WHERE (b.owner = ? AND b.nick = loops.nick) OR (b.owner = loops.nick AND b.nick = ?))
-       ORDER BY id DESC LIMIT ?`, nick, before, nick, nick, limit)
-      .toArray().map((r) => ({ ...r, liked: !!r.liked }));
-  }
-
-  loopList(ws, nick, m) {
-    const before = Number.isInteger(m.before) && m.before > 0 ? m.before : 0;
-    const list = this.loopRows(nick, before || Number.MAX_SAFE_INTEGER, LOOP_PAGE);
-    this.send(ws, { t: "loops", before, list, more: list.length === LOOP_PAGE });
-  }
-
-  /** The video came ahead in parts ("feed_part"); this names how many and what is said under it. */
-  loopPost(ws, nick, m) {
-    const nonce = typeof m.nonce === "string" ? m.nonce.slice(0, 40) : "";
-    const fail = (code) => this.send(ws, { t: "loop_error", code, nonce });
-    const parts = m.parts;
-    if (!Number.isInteger(parts) || parts < 1 || parts > VIDEO_PARTS || !nonce || (m.text !== undefined && typeof m.text !== "string")) return fail("bad_video");
-    const now = Date.now();
-    this.tidyParts();
-    const made = (since) => this.sql.exec("SELECT COUNT(*) AS n FROM loops WHERE nick = ? AND ts > ?", nick, since).one().n;
-    if (made(now - 3_600_000) >= LOOP_PER_HOUR || made(now - 86_400_000) >= LOOP_PER_DAY) return fail("limit");
-    if (this.sql.exec("SELECT COUNT(*) AS n FROM loops WHERE ts > ?", now - 3_600_000).one().n >= LOOP_ALL_PER_HOUR) return fail("busy");
-    const rows = this.sql.exec("SELECT part, data FROM feed_parts WHERE nick = ? AND nonce = ? AND part < ? ORDER BY part", nick, nonce, parts).toArray();
-    if (rows.length !== parts) return fail("failed");
-    const head = new Uint8Array(rows[0].data);
-    if (!LOOP_MAGIC.every((b, i) => head[i] === b)) return fail("bad_video");
-    const size = rows.reduce((n, r) => n + r.data.byteLength, 0);
-    const text = oneLine(m.text, LOOP_TEXT);
-    const id = this.sql.exec("INSERT INTO loops (nick, text, parts, size, ts) VALUES (?, ?, ?, ?, ?) RETURNING id", nick, text, parts, size, now).one().id;
-    for (const r of rows) this.sql.exec("INSERT INTO loop_parts (clip, part, data) VALUES (?, ?, ?)", id, r.part, r.data);
-    this.sql.exec("DELETE FROM feed_parts WHERE nick = ?", nick);
-    // The oldest go, by number and by weight, so that they do not fill the store.
-    this.sql.exec("DELETE FROM loops WHERE id IN (SELECT id FROM loops ORDER BY id DESC LIMIT -1 OFFSET ?)", LOOP_KEEP);
-    while (this.sql.exec("SELECT COALESCE(SUM(size), 0) AS n FROM loops").one().n > LOOP_BYTES) {
-      this.sql.exec("DELETE FROM loops WHERE id = (SELECT MIN(id) FROM loops WHERE id <> ?)", id);
-    }
-    this.tidyLoops();
-    this.send(ws, { t: "loop_posted", nonce, loop: { id, from: nick, text, parts, ts: now, likes: 0, liked: false } });
-  }
-
-  tidyLoops() {
-    for (const table of ["loop_parts", "loop_likes"]) this.sql.exec(`DELETE FROM ${table} WHERE clip NOT IN (SELECT id FROM loops)`);
-  }
-
-  loopLike(ws, nick, m) {
-    if (!Number.isInteger(m.id)) return this.send(ws, { t: "loop_error", code: "bad_video" });
-    if (this.tooManyLikes(nick)) return this.send(ws, { t: "loop_error", code: "slow_down" });
-    if (!this.seenLoop(nick, m.id)) return this.send(ws, { t: "loop_gone", id: m.id });
-    if (m.on === true) this.sql.exec("INSERT OR IGNORE INTO loop_likes (clip, nick) VALUES (?, ?)", m.id, nick);
-    else this.sql.exec("DELETE FROM loop_likes WHERE clip = ? AND nick = ?", m.id, nick);
-    const likes = this.sql.exec("SELECT COUNT(*) AS n FROM loop_likes WHERE clip = ?", m.id).one().n;
-    this.send(ws, { t: "loop_like", id: m.id, likes, liked: m.on === true });
-  }
-
-  /** One's own loop, or any of them for the seller, who looks after the feeds. */
-  loopDelete(ws, nick, m) {
-    if (!Number.isInteger(m.id)) return this.send(ws, { t: "loop_error", code: "bad_video" });
-    const row = this.sql.exec("SELECT nick FROM loops WHERE id = ?", m.id).toArray()[0];
-    if (!row) return this.send(ws, { t: "loop_gone", id: m.id });
-    const me = nick.toLowerCase();
-    if (row.nick.toLowerCase() !== me && me !== SELLER) return this.send(ws, { t: "loop_error", code: "not_yours" });
-    this.sql.exec("DELETE FROM loops WHERE id = ?", m.id);
-    this.tidyLoops();
-    for (const s of this.ctx.getWebSockets()) if (this.nickOf(s)) this.send(s, { t: "loop_gone", id: m.id });
   }
 
   // ---- the marketplace: listings, auctions and reviews of deals ----

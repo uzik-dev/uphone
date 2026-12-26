@@ -11,9 +11,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.resources.language.I18n;
 
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-
 /**
  * The cards of the widgets page, left of the first home page, and the small ones on the open Duo's home screen.
  * Tapping a card opens its app.
@@ -129,9 +126,7 @@ final class Widgets {
         String time = Phone.clock();
         float scale = Draw.shrink(time, h > 70 ? 4 : 3, w - 16);
         Draw.centered(g, time, x + w / 2, y + 10, scale, WHITE);
-        String date = DateTimeFormatter.ofPattern("EEEE, d MMMM", Phone.locale()).format(LocalDateTime.now());
-        date = Character.toUpperCase(date.charAt(0)) + date.substring(1);
-        Draw.centered(g, Draw.fit(date, w - 12), x + w / 2, y + h - 18, SOFT);
+        Draw.centered(g, Draw.fit(Phone.today("EEEE, d MMMM"), w - 12), x + w / 2, y + h - 18, SOFT);
     }
 
     private static void weather(GuiGraphicsExtractor g, float x, float y, float w) {

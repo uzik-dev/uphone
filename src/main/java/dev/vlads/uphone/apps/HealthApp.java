@@ -101,6 +101,12 @@ public class HealthApp extends App {
         else if (publishedAt == 0 || PhoneConfig.get().shareHealth && now - publishedAt > PUBLISH_MS) publish();
     }
 
+    @Override
+    public void lineChanged() {
+        friends = new ArrayList<>();
+        publishedAt = 0;
+    }
+
     /**
      * Says this week's numbers to the friends in Contacts (or takes them back) and asks for theirs. With sharing off
      * no numbers and no names are sent.
@@ -114,7 +120,8 @@ public class HealthApp extends App {
         o.addProperty("mined", cfg.shareHealth ? week(MINED) : 0);
         o.addProperty("deaths", cfg.shareHealth ? week(DIED) : 0);
         JsonArray to = new JsonArray();
-        if (cfg.shareHealth) cfg.contacts.forEach(c -> to.add(c.nick));
+        // A game server is told only of those it sees anyway, not of everyone in Contacts.
+        if (cfg.shareHealth) cfg.contacts.stream().filter(c -> !Relay.game() || Messenger.online(c.nick)).forEach(c -> to.add(c.nick));
         o.add("to", to);
         if (Relay.send(o)) publishedAt = System.currentTimeMillis();
     }

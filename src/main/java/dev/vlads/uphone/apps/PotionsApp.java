@@ -5,7 +5,6 @@ import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
 import dev.vlads.uphone.ui.TextField;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;

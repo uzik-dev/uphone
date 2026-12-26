@@ -204,6 +204,21 @@ public class FeedApp extends App {
     }
 
     @Override
+    public void lineChanged() {
+        unfocus();
+        silence();
+        posts.clear();
+        more = posting = false;
+        nonce = "";
+        viewed = null;
+        clip = null;
+        screen.clear();
+        stories.forget();
+        if (page == Page.PHOTO || page == Page.COMMENTS) page = Page.FEED;
+        reload();
+    }
+
+    @Override
     public void tick() {
         long now = System.currentTimeMillis();
         if (posting && (!Relay.feed() || now - postingAt > 30_000)) {
@@ -810,6 +825,7 @@ public class FeedApp extends App {
                 byte[] data = jpeg;
                 int w = img.getWidth(), h = img.getHeight();
                 Minecraft.getInstance().execute(() -> {
+                    if (!sent.equals(nonce)) return; // the line has changed meanwhile
                     JsonObject o = Relay.json("feed_post");
                     o.addProperty("text", text);
                     o.addProperty("data", Base64.getEncoder().encodeToString(data));
@@ -839,6 +855,7 @@ public class FeedApp extends App {
             try {
                 Clip.Packed video = Clip.pack(avi, PhoneConfig.get().clipQuality, PhoneConfig.get().clipSize);
                 Minecraft.getInstance().execute(() -> {
+                    if (!sent.equals(nonce)) return;
                     for (int i = 0; i < video.parts().length; i++) {
                         JsonObject o = Relay.json("feed_part");
                         o.addProperty("nonce", sent);

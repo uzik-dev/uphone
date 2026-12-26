@@ -39,6 +39,10 @@ public final class Heard {
         else if (SONGS.size() < 64 || SONGS.containsKey(key)) SONGS.put(key, new Song(title, System.currentTimeMillis()));
     }
 
+    static void forget() {
+        SONGS.clear();
+    }
+
     /** Tells those near what the own speaker plays. */
     public static void tell(List<String> near, String title) {
         if (title == null || title.isEmpty() || near.isEmpty()) return;

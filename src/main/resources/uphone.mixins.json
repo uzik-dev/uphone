@@ -19,7 +19,12 @@
     "FireworkRocketAccessor",
     "SoundEngineMixin",
     "PlayerTabOverlayMixin",
-    "SkinTryOnMixin"
+    "SkinTryOnMixin",
+    "TextCensorMixin",
+    "ChatCensorMixin",
+    "PhoneCensorMixin",
+    "TextFieldCensorMixin",
+    "TextAreaCensorMixin"
   ],
   "injectors": {
     "defaultRequire": 1

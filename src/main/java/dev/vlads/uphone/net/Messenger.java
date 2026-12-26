@@ -17,7 +17,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-/** Chats as the phone knows them, kept in step with the relay. Game thread only. */
+/** Chats as the phone knows them, kept in step with the relay or the game server ({@link Relay}). Game thread only. */
 public final class Messenger {
     /** A photo or a voice message: its kind ("photo", "voice"), the id to fetch it by, and its size or length. */
     public record Media(String kind, String id, int w, int h, int ms) {
@@ -49,10 +49,21 @@ public final class Messenger {
         public final List<Msg> msgs = new ArrayList<>();
         public Msg last;
         public int unread;
+        /** How far each of the others has read, by nick in small letters; empty from a relay that does not tell. */
+        private final java.util.Map<String, Long> reads = new java.util.HashMap<>();
         public boolean historyLoaded, moreHistory = true, loadingHistory;
+        /** The line it came over: what still holds it after the phone has gone over to another cannot write there. */
+        private final String line = Relay.scope();
 
         Chat(String id) {
             this.id = id;
+        }
+
+        /** The id of the last message that player has read; writing one says they read what came before it. */
+        public long readBy(String nick) {
+            long read = reads.getOrDefault(key(nick), 0L);
+            for (Msg m : msgs) if (m.id > read && m.from.equalsIgnoreCase(nick)) read = m.id;
+            return read;
         }
 
         public boolean group() {
@@ -94,6 +105,16 @@ public final class Messenger {
     private static final Map<String, Chat> CHATS = new LinkedHashMap<>();
     private static final Set<String> ONLINE = new HashSet<>();
     private static final List<String> ONLINE_NAMES = new ArrayList<>();
+    /** When a player was last here, as the relay answered: {@code at} 0 while here or when only "recently" is told. */
+    public record Seen(long at, boolean recent) {
+    }
+
+    private static final java.util.Map<String, Seen> SEEN = new java.util.HashMap<>();
+    private static final java.util.Map<String, Long> ASKED = new java.util.HashMap<>();
+    /** The relay knows read marks, hidden status and "last seen". */
+    private static boolean presence;
+    /** Chats a message came from before their name and members did. */
+    private static final java.util.Set<String> UNNAMED = new java.util.HashSet<>();
     /** Nick (lower case) to Minecraft server; the relay sends it to the seller's phone only. */
     private static final Map<String, String> WHERE = new HashMap<>();
     private static final int MAX_FOLLOW = 300;
@@ -297,6 +318,7 @@ public final class Messenger {
 
     /** A photo or voice message: uploaded to the relay, which then posts it to the chat. */
     public static boolean sendMedia(Chat chat, String kind, byte[] data, int w, int h, int ms) {
+        if (!chat.line.equals(Relay.scope())) return false;
         String nonce = UUID.randomUUID().toString();
         JsonObject o = Relay.json("upload");
         o.addProperty("chat", chat.id);
@@ -388,6 +410,7 @@ public final class Messenger {
     }
 
     private static boolean send(Chat chat, String text, String as, JsonObject at) {
+        if (!chat.line.equals(Relay.scope())) return false;
         String nonce = UUID.randomUUID().toString();
         JsonObject o = Relay.json("send");
         o.addProperty("chat", chat.id);
@@ -451,6 +474,38 @@ public final class Messenger {
         Attachments.forgetRequests();
     }
 
+    /**
+     * The phone goes over to another line, the relay or a game server: chats, people, calls and everything else
+     * heard over the old one is forgotten, so that none of it shows or goes out on the new one.
+     */
+    static void reset() {
+        Calls.reset();
+        onDisconnected();
+        CHATS.clear();
+        UNNAMED.clear();
+        SEEN.clear();
+        ASKED.clear();
+        presence = false;
+        me = "";
+        sentPhone = "";
+        viewing = openRequest = lastError = null;
+        Banned.forgetSession();
+        Shop.forget();
+        Dark.forget();
+        Stashes.forget();
+        Market.reload(false);
+        Announce.forget();
+        Avatars.forget();
+        Attachments.forget();
+        Versions.forget();
+        Loud.forget();
+        Drop.forget();
+        Models.forget();
+        SkinShop.forget();
+        Radio.forget();
+        dev.vlads.uphone.apps.Apps.lineChanged();
+    }
+
     static void handle(JsonObject m) {
         switch (str(m, "t")) {
             case "welcome" -> {
@@ -462,10 +517,15 @@ public final class Messenger {
                 Relay.onServices(m.has("services"));
                 Relay.onTable(m.has("table"));
                 Relay.onMore(m.has("more"));
-                Relay.onExtras(m.has("plain"), m.has("gifts"), m.has("loops"));
+                Relay.onExtras(m.has("plain"), m.has("gifts"), m.has("loops"), m.has("loops2"), m.has("loops3"), m.has("batch"));
+                if (m.has("loopNews") && HANDLERS.containsKey("loop_news")) HANDLERS.get("loop_news").accept(m.getAsJsonObject("loopNews"));
                 CHATS.clear();
                 readChats(m.getAsJsonArray("chats"));
                 readOnline(m.getAsJsonArray("online"));
+                presence = m.has("seen");
+                SEEN.clear();
+                ASKED.clear();
+                sendPresence();
                 readWhere(m.getAsJsonObject("where"));
                 readPhones(m.getAsJsonObject("phones"));
                 readHidden(m.getAsJsonArray("hidden"));
@@ -499,6 +559,11 @@ public final class Messenger {
             }
             case "banned" -> Banned.set();
             case "msg" -> onMsg(m);
+            case "reads" -> {
+                Chat c = CHATS.get(str(m, "chat"));
+                if (c != null) c.reads.merge(key(str(m, "nick")), m.get("id").getAsLong(), Math::max);
+            }
+            case "seen" -> SEEN.put(key(str(m, "nick")), new Seen(m.has("at") ? m.get("at").getAsLong() : 0, m.has("recent")));
             case "history" -> onHistory(m);
             case "error" -> {
                 lastError = str(m, "code");
@@ -537,19 +602,33 @@ public final class Messenger {
         for (JsonElement e : o.getAsJsonArray("members")) members.add(e.getAsString());
         c.owner = str(o, "owner");
         c.members = members;
+        if (o.has("reads")) o.getAsJsonObject("reads").entrySet().forEach(e -> c.reads.merge(key(e.getKey()), e.getValue().getAsLong(), Math::max));
         if (c.group()) Avatars.GROUP.version(id, o.has("pic") ? o.get("pic").getAsLong() : 0);
         c.unread = id.equals(viewing) ? 0 : o.get("unread").getAsInt();
         if (o.has("last") && o.get("last").isJsonObject()) c.last = msg(o.getAsJsonObject("last"), false);
+        Msg m = c.last;
+        if (UNNAMED.remove(id) && c.unread > 0 && m != null && !m.from.equalsIgnoreCase(me) && !blocked(c) && !blocked(m.from)) {
+            boolean named = c.group() && mentions(dev.vlads.uphone.apps.ChatText.body(m.text), me);
+            if (!muted(m.from) && (named || !muted(c))) (named ? onMention : onIncoming).accept(c);
+        }
         return c;
     }
 
     private static void readOnline(JsonArray arr) {
+        java.util.Set<String> before = new java.util.HashSet<>(ONLINE);
         ONLINE.clear();
         ONLINE_NAMES.clear();
         if (arr == null) return;
         for (JsonElement e : arr) {
             ONLINE.add(e.getAsString().toLowerCase());
             ONLINE_NAMES.add(e.getAsString());
+        }
+        // Who came, went or hid: what was known of when they were last here no longer holds.
+        for (String nick : java.util.List.copyOf(ASKED.keySet())) {
+            if (before.contains(nick) != ONLINE.contains(nick)) {
+                ASKED.remove(nick);
+                SEEN.remove(nick);
+            }
         }
     }
 
@@ -574,6 +653,34 @@ public final class Messenger {
         return online(nick) && (owner() || dev.vlads.uphone.PhoneConfig.get().contact(nick) != null);
     }
 
+    public static boolean presence() {
+        return presence;
+    }
+
+    /** Tells the relay whether to hide this player's status, and from whom not. */
+    public static void sendPresence() {
+        if (!presence) return;
+        var cfg = dev.vlads.uphone.PhoneConfig.get();
+        JsonObject o = Relay.json("presence");
+        o.addProperty("hide", cfg.hideOnline);
+        JsonArray allow = new JsonArray();
+        cfg.seenBy.forEach(allow::add);
+        o.add("allow", allow);
+        Relay.send(o);
+    }
+
+    /** What is known of when that player was last here, asked for again every half a minute while it is looked at. */
+    public static Seen lastSeen(String nick) {
+        String key = key(nick);
+        long now = System.currentTimeMillis();
+        if (presence && now - ASKED.getOrDefault(key, 0L) > 30_000) {
+            JsonObject o = Relay.json("seen_get");
+            o.addProperty("nick", nick);
+            if (Relay.send(o)) ASKED.put(key, now);
+        }
+        return SEEN.get(key);
+    }
+
     /** People who can be called or invited, as they spell their name: saved contacts; for the author, everyone online. */
     public static List<String> onlineNames() {
         if (owner()) return List.copyOf(ONLINE_NAMES);
@@ -582,9 +689,9 @@ public final class Messenger {
     }
 
     /** Names the relay should tell this phone about: contacts first, then chats, then the players around. */
-    static java.util.Collection<String> follow() {
+    static java.util.Collection<String> follow(boolean contacts) {
         java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
-        for (var c : dev.vlads.uphone.PhoneConfig.get().contacts) out.add(key(c.nick));
+        if (contacts) for (var c : dev.vlads.uphone.PhoneConfig.get().contacts) out.add(key(c.nick));
         for (Chat c : CHATS.values()) for (String n : c.members) out.add(key(n));
         if (Calls.busy() && !Calls.peer.isEmpty()) out.add(key(Calls.peer));
         var net = Minecraft.getInstance().getConnection();
@@ -606,6 +713,7 @@ public final class Messenger {
             c = new Chat(chatId);
             c.kind = chatId.startsWith("g:") ? "group" : "dm";
             CHATS.put(chatId, c);
+            UNNAMED.add(chatId); // the banner waits for the list: until then the chat has no name
         }
         Msg m = msg(o, true);
         String nonce = m.nonce;
@@ -621,7 +729,7 @@ public final class Messenger {
             if (chatId.equals(viewing)) markReadNow(c);
             else c.unread++;
             boolean named = c.group() && mentions(dev.vlads.uphone.apps.ChatText.body(m.text), me);
-            if (!muted(m.from) && (named || !muted(c))) (named ? onMention : onIncoming).accept(c);
+            if (!UNNAMED.contains(chatId) && !muted(m.from) && (named || !muted(c))) (named ? onMention : onIncoming).accept(c);
         }
     }
 

@@ -246,6 +246,10 @@ public record PhoneStyle(Case cover, Charm charm, String owner, List<Integer> st
         return picture == null ? cover.texture : picture.tex();
     }
 
+    /** values() makes a new array each time, and a style is read several times a frame. */
+    private static final Case[] CASES = Case.values();
+    private static final Charm[] CHARMS = Charm.values();
+
     public static final PhoneStyle PLAIN = new PhoneStyle(Case.NONE, Charm.NONE);
 
     public static PhoneStyle of(int code) {
@@ -254,8 +258,8 @@ public record PhoneStyle(Case cover, Charm charm, String owner, List<Integer> st
 
     public static PhoneStyle of(int code, String owner) {
         int c = code / 100, h = code % 100;
-        return new PhoneStyle(c >= 0 && c < Case.values().length ? Case.values()[c] : Case.NONE,
-                h >= 0 && h < Charm.values().length ? Charm.values()[h] : Charm.NONE, owner, List.of(), Dangle.Spot.UPPER);
+        return new PhoneStyle(c >= 0 && c < CASES.length ? CASES[c] : Case.NONE,
+                h >= 0 && h < CHARMS.length ? CHARMS[h] : Charm.NONE, owner, List.of(), Dangle.Spot.UPPER);
     }
 
     /** What this player has chosen in Settings, as far as they own it. */

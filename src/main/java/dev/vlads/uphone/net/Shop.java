@@ -435,6 +435,23 @@ public final class Shop {
         if (PhoneConfig.get().paid.removeIf(line -> line.startsWith(start) && line.endsWith(end))) PhoneConfig.get().save();
     }
 
+    /** Another line: what the shop of the old one said is not the new one's. What was bought stays. */
+    static void forget() {
+        PRICES.clear();
+        PRICES.putAll(BUILT_IN);
+        sold = null;
+        GONE.clear();
+        EXTRA.clear();
+        ORDERS.clear();
+        SENT.clear();
+        asked = "";
+        takesRequests = false;
+        Cashier.reset();
+        Personal.CASE.forget();
+        Personal.CHARM.forget();
+        Personal.STICKER.forget();
+    }
+
     /** Logged in. */
     static void welcome(JsonObject m) {
         asked = "";

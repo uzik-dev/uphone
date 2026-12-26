@@ -2,6 +2,7 @@ package dev.vlads.uphone.apps;
 
 import com.google.gson.Gson;
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
@@ -250,9 +251,9 @@ public class ElytraApp extends App {
             boolean enough = range >= far && wings >= seconds;
             Draw.roundRect(g, 12, ANSWER_Y, w - 24, 62, 11, Ui.CELL);
             boolean leads = Waypoint.leadsTo(dimension(), to.x, to.z);
-            String pill = tr(leads ? "uphone.elytra.arrow_on" : "uphone.elytra.arrow");
+            String pill = tr(leads ? "uphone.elytra.arrow_off" : "uphone.elytra.arrow");
             float pw = Draw.font().width(pill) + 10;
-            Draw.roundRect(g, w - 18 - pw, ANSWER_Y + 4, pw, 13, 6, leads ? 0xFF34C759 : Ui.BLUE);
+            Draw.roundRect(g, w - 18 - pw, ANSWER_Y + 4, pw, 13, 6, leads ? 0xFFFF3B30 : Ui.BLUE);
             Draw.text(g, pill, w - 13 - pw, ANSWER_Y + 7, 0xFFFFFFFF);
             Draw.text(g, Draw.fit(to.name + " · " + far + " m " + Pocket.arrow(to.x, to.z), w - 46 - pw), 20, ANSWER_Y + 7, Ui.LABEL);
             Draw.text(g, Draw.fit(tr("uphone.elytra.need", need, main + 1), w - 40), 20, ANSWER_Y + 20, Ui.SECONDARY);
@@ -261,7 +262,14 @@ public class ElytraApp extends App {
                     : range < far ? tr("uphone.elytra.more", (long) Math.ceil((far - range) / each)) : tr("uphone.elytra.wear");
             Draw.text(g, Draw.fit(verdict, w - 40), 20, ANSWER_Y + 46, enough ? 0xFF248A3D : 0xFFFF3B30);
         } else {
-            Pocket.wrap(g, tr("uphone.elytra.pick"), w / 2f, ANSWER_Y + 20, w - 40, Ui.SECONDARY, true);
+            var shown = PhoneConfig.get().waypoint;
+            if (shown == null) Pocket.wrap(g, tr("uphone.elytra.pick"), w / 2f, ANSWER_Y + 20, w - 40, Ui.SECONDARY, true);
+            else { // an arrow left from before, or set elsewhere: it can be taken away here without flying there
+                Draw.roundRect(g, 12, ANSWER_Y, w - 24, 62, 11, Ui.CELL);
+                Draw.centered(g, Draw.fit(shown.name + " · " + shown.x + " " + shown.z, w - 40), w / 2f, ANSWER_Y + 14, Ui.LABEL);
+                Draw.roundRect(g, 24, ANSWER_Y + 32, w - 48, 20, 8, 0xFFFF3B30);
+                Draw.centered(g, tr("uphone.elytra.arrow_off"), w / 2f, ANSWER_Y + 38, 0xFFFFFFFF);
+            }
         }
 
         List<Target> list = targets();
@@ -300,8 +308,13 @@ public class ElytraApp extends App {
             phone.click();
             return true;
         }
+        Target to = chosen();
+        if (to == null && PhoneConfig.get().waypoint != null && Draw.inside(mx, my, 24, ANSWER_Y + 32, Phone.W - 48, 20)) {
+            Waypoint.clear();
+            phone.click();
+            return true;
+        }
         if (Draw.inside(mx, my, 12, ANSWER_Y, Phone.W - 24, 22)) {
-            Target to = chosen();
             if (to == null) return false;
             if (Waypoint.leadsTo(dimension(), to.x, to.z)) Waypoint.clear();
             else lead(to);

@@ -62,6 +62,13 @@ final class Stories {
         Messenger.HANDLERS.put("story_error", m -> say.accept(I18n.get("uphone.story.error." + m.get("code").getAsString())));
     }
 
+    /** Another line: these stories are not there. */
+    void forget() {
+        all = new ArrayList<>();
+        watching = List.of();
+        reload();
+    }
+
     void reload() {
         askedAt = 0;
     }
@@ -212,6 +219,7 @@ final class Stories {
             say.accept(I18n.get("uphone.story.no_friends"));
             return;
         }
+        String line = Relay.scope();
         JsonArray to = new JsonArray();
         PhoneConfig.get().contacts.forEach(c -> to.add(c.nick));
         Frames.WORKER.execute(() -> {
@@ -222,6 +230,10 @@ final class Stories {
                 String data = Base64.getEncoder().encodeToString(jpeg);
                 int w = img.getWidth(), h = img.getHeight();
                 Minecraft.getInstance().execute(() -> {
+                    if (!line.equals(Relay.scope())) {
+                        say.accept(I18n.get("uphone.feed.error.failed"));
+                        return;
+                    }
                     JsonObject o = Relay.json("story_post");
                     o.addProperty("data", data);
                     o.addProperty("w", w);

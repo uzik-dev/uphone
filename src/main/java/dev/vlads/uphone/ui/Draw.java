@@ -11,7 +11,7 @@ import net.minecraft.resources.Identifier;
 import org.joml.Matrix3x2fStack;
 import org.joml.Vector2f;
 
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -62,8 +62,8 @@ public final class Draw {
     }
 
     /** Corner textures by radius in pixels; the key's low bit marks the inverse (outside the circle) one. */
-    private static final Map<Integer, Identifier> CORNERS = new HashMap<>();
     private static final int MAX_CORNER = 256;
+    private static final Identifier[] CORNERS = new Identifier[2 * MAX_CORNER + 2];
 
     public static Font font() {
         return Minecraft.getInstance().font;
@@ -162,7 +162,8 @@ public final class Draw {
 
     /** A white disc of radius r (or everything around it), with soft edge pixels. */
     private static Identifier corner(int r, boolean inverse) {
-        return CORNERS.computeIfAbsent(r * 2 + (inverse ? 1 : 0), key -> {
+        int key = r * 2 + (inverse ? 1 : 0);
+        if (CORNERS[key] == null) { // asked for by every rounded shape of every frame: no boxing, no lambda
             NativeImage img = new NativeImage(2 * r, 2 * r, false);
             for (int i = 0; i < r; i++) {
                 float dy = r - (i + 0.5f);
@@ -178,8 +179,9 @@ public final class Draw {
             }
             Identifier id = UPhone.id("corner/" + key);
             Minecraft.getInstance().getTextureManager().register(id, new DynamicTexture(() -> "UPhone corner", img));
-            return id;
-        });
+            CORNERS[key] = id;
+        }
+        return CORNERS[key];
     }
 
     /** Paints the area outside a rounded rectangle's corners, to round off content clipped by a square scissor. */
@@ -225,33 +227,66 @@ public final class Draw {
                 g.fill(x1, from, Math.min(x1 + bleed, Math.round((body[0] + body[2]) * k)), to, argb);
             }
         }
-        for (int i = 0; i < ri; i++) {
-            float dy = r - (i + 0.5f);
-            float inset = r - (float) Math.sqrt(Math.max(0, r * r - dy * dy));
-            int full = (int) Math.floor(inset);
-            float cover = inset - full; // share of the edge pixel outside the shape
-            for (int side = 0; side < 2; side++) {
-                int yy = side == 0 ? y0 + i : y1 - 1 - i;
-                int lo = x0 - bleed, hi = x1 + bleed;
-                if (body != null) {
-                    float bi = bodyInset(body, yy);
-                    lo = Math.max(lo, Math.round(body[0] * k + bi));
-                    hi = Math.min(hi, Math.round((body[0] + body[2]) * k - bi));
-                }
-                if (body == null) {
-                    lo = x0;
-                    hi = x1;
-                }
-                fillSpan(g, lo, Math.min(x0 + full, hi), yy, argb);
-                fillSpan(g, Math.max(x1 - full, lo), hi, yy, argb);
-                if (cover > 0.02f) {
-                    int edge = fade(argb, cover);
-                    if (x0 + full >= lo && x0 + full < hi) g.fill(x0 + full, yy, x0 + full + 1, yy + 1, edge);
-                    if (x1 - full - 1 >= lo && x1 - full - 1 < hi) g.fill(x1 - full - 1, yy, x1 - full, yy + 1, edge);
-                }
-            }
-        }
+        if (ri > 0) maskCorners(g, x0, y0, x1, y1, r, bleed, body, argb);
         pose.popMatrix();
+    }
+
+    /** Where a display's corner lies inside the body: what its picture depends on, to a quarter of a pixel. */
+    private record MaskKey(int r, int bleed, int bodyR, int left, int top, int right, int bottom) {
+    }
+
+    private static final int MASKS = 32;
+    /** The four corners of a display's mask, as pictures: drawn row by row they were hundreds of elements a frame. */
+    private static final Map<MaskKey, Identifier[]> MASK = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<MaskKey, Identifier[]> eldest) {
+            if (size() <= MASKS) return false;
+            for (Identifier id : eldest.getValue()) Minecraft.getInstance().getTextureManager().release(id);
+            return true;
+        }
+    };
+    private static int masks;
+
+    private static void maskCorners(GuiGraphicsExtractor g, int x0, int y0, int x1, int y1, float r, int bleed,
+                                    float[] body, int argb) {
+        int ri = (int) Math.ceil(r), w = ri + bleed;
+        MaskKey key = new MaskKey(Math.round(r * 4), bleed, Math.round(body[4] * k * 4),
+                Math.round((body[0] * k - x0) * 4), Math.round((body[1] * k - y0) * 4),
+                Math.round(((body[0] + body[2]) * k - x1) * 4), Math.round(((body[1] + body[3]) * k - y1) * 4));
+        Identifier[] tex = MASK.get(key);
+        if (tex == null) {
+            tex = new Identifier[4];
+            for (int c = 0; c < 4; c++) {
+                boolean right = (c & 1) != 0, bottom = (c & 2) != 0;
+                NativeImage img = new NativeImage(w, ri, true);
+                int left = right ? x1 - ri : x0 - bleed;
+                for (int i = 0; i < ri; i++) {
+                    float dy = r - (i + 0.5f);
+                    float inset = r - (float) Math.sqrt(Math.max(0, r * r - dy * dy));
+                    int full = (int) Math.floor(inset);
+                    float cover = inset - full; // share of the edge pixel outside the shape
+                    int yy = bottom ? y1 - 1 - i : y0 + i;
+                    float bi = bodyInset(body, yy);
+                    int lo = Math.max(x0 - bleed, Math.round(body[0] * k + bi));
+                    int hi = Math.min(x1 + bleed, Math.round((body[0] + body[2]) * k - bi));
+                    for (int u = 0; u < w; u++) {
+                        int x = left + u;
+                        if (x < lo || x >= hi) continue;
+                        int in = right ? x1 - 1 - x : x - x0; // how far inside the display's side this pixel is
+                        float share = in < full ? 1 : in == full && cover > 0.02f ? cover : 0;
+                        if (share > 0) img.setPixel(u, bottom ? ri - 1 - i : i, withAlpha(0xFFFFFF, share));
+                    }
+                }
+                Identifier id = UPhone.id("mask/" + masks++);
+                Minecraft.getInstance().getTextureManager().register(id, new DynamicTexture(() -> "UPhone mask", img));
+                tex[c] = id;
+            }
+            MASK.put(key, tex);
+        }
+        for (int c = 0; c < 4; c++) {
+            int x = (c & 1) != 0 ? x1 - ri : x0 - bleed, y = (c & 2) != 0 ? y1 - ri : y0;
+            region(g, tex[c], x, y, w, ri, 0, 0, w, ri, w, ri, argb);
+        }
     }
 
     private static void fillSpan(GuiGraphicsExtractor g, int a, int b, int y, int argb) {

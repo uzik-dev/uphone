@@ -34,6 +34,13 @@ public final class Drop {
     private Drop() {
     }
 
+    /** Another line: a photo waiting for its chat is not sent over it. */
+    static void forget() {
+        List<Waiting> dropped = List.copyOf(WAITING);
+        WAITING.clear();
+        dropped.forEach(w -> w.done.accept(false));
+    }
+
     /** The players in sight and in reach whose phones are on the relay, by name. */
     public static List<String> nearby() {
         Minecraft mc = Minecraft.getInstance();
@@ -65,13 +72,17 @@ public final class Drop {
 
     /** Shrinks the picture to a size the relay takes and sends it; {@code done} hears whether it left. */
     public static void send(String nick, Path file, Consumer<Boolean> done) {
+        String line = Relay.scope();
         Frames.WORKER.execute(() -> {
             try (NativeImage img = Frames.decode(Files.readAllBytes(file), 960)) {
                 float quality = 0.85f;
                 byte[] jpeg = Frames.jpeg(img, quality);
                 while (jpeg.length > 250_000 && quality > 0.3f) jpeg = Frames.jpeg(img, quality -= 0.15f);
                 Waiting w = new Waiting(nick, jpeg, img.getWidth(), img.getHeight(), System.currentTimeMillis(), done);
-                Minecraft.getInstance().execute(() -> start(w));
+                Minecraft.getInstance().execute(() -> {
+                    if (line.equals(Relay.scope())) start(w);
+                    else done.accept(false);
+                });
             } catch (IOException | RuntimeException e) {
                 UPhone.LOG.warn("Could not send the photo {}", file, e);
                 Minecraft.getInstance().execute(() -> done.accept(false));

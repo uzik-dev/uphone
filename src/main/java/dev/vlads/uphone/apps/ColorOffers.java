@@ -30,6 +30,10 @@ public final class ColorOffers {
         });
     }
 
+    static void forget() {
+        OFFERS.clear();
+    }
+
     static Integer from(String nick) {
         return OFFERS.get(nick.toLowerCase(Locale.ROOT));
     }

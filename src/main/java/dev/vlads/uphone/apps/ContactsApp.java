@@ -480,7 +480,14 @@ public class ContactsApp extends App {
         if (!Messenger.online(who)) {
             Draw.centered(g, tr(Messenger.hidFromMe(who) ? "uphone.msg.long_ago" : "uphone.contacts.nophone"), Phone.W / 2f, 238, Ui.SECONDARY);
         }
-        Draw.roundRect(g, 18, 248, Phone.W - 36, 96, 10, Ui.GROUP_BG);
+        boolean hiding = PhoneConfig.get().hideOnline;
+        float deleteY = DELETE_Y + (hiding ? 32 : 0);
+        Draw.roundRect(g, 18, 248, Phone.W - 36, hiding ? 128 : 96, 10, Ui.GROUP_BG);
+        if (hiding) {
+            Draw.rect(g, 28, 344, Phone.W - 46, 0.5f, Ui.SEPARATOR);
+            Draw.text(g, Draw.fit(tr("uphone.contacts.sees_me"), Phone.W - 96), 28, 356, Ui.LABEL);
+            Ui.toggle(g, Phone.W - 62, 350, PhoneConfig.get().seenBy.contains(who.toLowerCase(java.util.Locale.ROOT)));
+        }
         Draw.rect(g, 28, 280, Phone.W - 46, 0.5f, Ui.SEPARATOR);
         Draw.rect(g, 28, 312, Phone.W - 46, 0.5f, Ui.SEPARATOR);
         Draw.text(g, tr("uphone.msg.mute"), 28, 260, Ui.LABEL);
@@ -489,10 +496,10 @@ public class ContactsApp extends App {
         Ui.toggle(g, Phone.W - 62, 286, Messenger.hushed(who));
         Draw.text(g, tr("uphone.msg.block"), 28, 324, RED);
         Ui.toggle(g, Phone.W - 62, 318, Messenger.blocked(who));
-        Draw.roundRect(g, 18, DELETE_Y, Phone.W - 36, 28, 10, Ui.GROUP_BG);
+        Draw.roundRect(g, 18, deleteY, Phone.W - 36, 28, 10, Ui.GROUP_BG);
         boolean sure = System.currentTimeMillis() - askedAt < 3000;
-        Draw.centered(g, tr(sure ? "uphone.contacts.delete_sure" : "uphone.contacts.delete"), Phone.W / 2f, DELETE_Y + 10, RED);
-        g.textWithWordWrap(Draw.font(), Component.literal(tr("uphone.contacts.later")), 20, (int) DELETE_Y + 40, Phone.W - 40, Ui.SECONDARY);
+        Draw.centered(g, tr(sure ? "uphone.contacts.delete_sure" : "uphone.contacts.delete"), Phone.W / 2f, deleteY + 10, RED);
+        g.textWithWordWrap(Draw.font(), Component.literal(tr("uphone.contacts.later")), 20, (int) deleteY + 40, Phone.W - 40, Ui.SECONDARY);
     }
 
     private void renderGift(GuiGraphicsExtractor g) {
@@ -679,7 +686,14 @@ public class ContactsApp extends App {
                     Messenger.hush(who, !Messenger.hushed(who));
                 } else if (my >= 312 && my < 344) {
                     Messenger.block(who, !Messenger.blocked(who));
-                } else if (my >= DELETE_Y && my < DELETE_Y + 28) {
+                } else if (PhoneConfig.get().hideOnline && my >= 344 && my < 376) {
+                    var seenBy = PhoneConfig.get().seenBy;
+                    String nick = who.toLowerCase(java.util.Locale.ROOT);
+                    if (!seenBy.remove(nick)) seenBy.add(nick);
+                    PhoneConfig.get().save();
+                    Messenger.sendPresence();
+                } else if (my >= DELETE_Y + (PhoneConfig.get().hideOnline ? 32 : 0)
+                        && my < DELETE_Y + (PhoneConfig.get().hideOnline ? 32 : 0) + 28) {
                     if (System.currentTimeMillis() - askedAt < 3000) {
                         PhoneConfig.get().contacts.remove(selected);
                         PhoneConfig.get().save();

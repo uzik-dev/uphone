@@ -172,22 +172,6 @@ public final class Scenery {
         }
     }
 
-    /** How clean the glass is around a spot (0..1): the average of the cell it is in and the eight round it, so a blot goes only when it has been wiped over. */
-    private static float cleanAt(float fx, float fy) {
-        int cx = Math.max(0, Math.min(WX - 1, (int) fx)), cy = Math.max(0, Math.min(WY - 1, (int) fy));
-        float sum = 0;
-        int n = 0;
-        for (int dy = -1; dy <= 1; dy++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                int gx = cx + dx, gy = cy + dy;
-                if (gx < 0 || gx >= WX || gy < 0 || gy >= WY) continue;
-                sum += wiped[gy * WX + gx];
-                n++;
-            }
-        }
-        return n == 0 ? 0 : sum / n;
-    }
-
     private static int fade(int argb, float by) {
         int a = Math.round((argb >>> 24) * Math.max(0, Math.min(1, by)));
         return a << 24 | argb & 0xFFFFFF;

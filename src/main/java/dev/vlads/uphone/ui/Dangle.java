@@ -117,7 +117,11 @@ public final class Dangle {
 
     /** The own charm: where its points are and where they were a step ago. */
     private static final float[] at = new float[2 * POINTS], was = new float[2 * POINTS];
-    private static final Map<String, float[]> RESTING = new HashMap<>();
+    private static final Map<Resting, float[]> RESTING = new HashMap<>();
+
+    private record Resting(Hang hang, float bodyH, float side) {
+    }
+
     private static Hang hung;
     private static float hungSide, lastYaw, lastPitch, holdX, holdY, spare;
     private static double lastRise;
@@ -237,11 +241,15 @@ public final class Dangle {
 
     /** How a charm hangs still: for phones that are not moved, worked out once for each way of hanging. */
     static float[] rest(Hang hang, float bodyH, float side) {
-        return RESTING.computeIfAbsent(hang + " " + bodyH + " " + side, key -> {
-            float[] p = straight(hang, side), old = p.clone();
+        Resting key = new Resting(hang, bodyH, side);
+        float[] p = RESTING.get(key);
+        if (p == null) {
+            p = straight(hang, side);
+            float[] old = p.clone();
             for (int i = 0; i < 480; i++) step(p, old, hang, bodyH, side, 0, GRAVITY, false);
-            return p;
-        });
+            RESTING.put(key, p);
+        }
+        return p;
     }
 
     /**

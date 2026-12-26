@@ -31,8 +31,10 @@ import org.joml.Matrix3x2fStack;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * The phone in the player's hand. It lives on the HUD, so the player keeps running, jumping and looking around
@@ -105,6 +107,8 @@ public final class Phone {
 
     // App switcher: the recently used apps as cards, opened by dragging up from the bottom edge and holding.
     private final Anim sw = new Anim(0.3f, 0);
+    /** When the switcher was last drawn. */
+    private long swDrawn;
     private final List<App> recents = new java.util.ArrayList<>();
     private float swScroll, swTarget, swStart;
     private int swCard = -1;
@@ -224,6 +228,7 @@ public final class Phone {
         takenOutAt = System.currentTimeMillis();
         // Locked only after lying in the pocket for the time chosen in Settings.
         if (takenOutAt - pocketedAt >= PhoneConfig.get().autoLock * 1000L) lock.set(1);
+        if (lock.target() < 0.5f) resumeUsage(); // behind a lock screen it starts counting at the unlock
         asleep = false;
         off.set(1);
         off.go(0); // the screen comes on from a dot
@@ -243,6 +248,7 @@ public final class Phone {
         sw.set(0);
         pocketedAt = System.currentTimeMillis();
         if (app != null) app.hidden();
+        dev.vlads.uphone.apps.Usage.closed(); // in the pocket it is not being used
         Messenger.viewing = null;
         sound(SoundEvents.ARMOR_EQUIP_LEATHER.value(), 0.85f, 0.4f);
     }
@@ -422,7 +428,13 @@ public final class Phone {
             Draw.rect(g, screenX() - chromeX(), 0, screenSpan(), H, Draw.withAlpha(0x000000, 0.55f * v));
             return;
         }
-        if (Math.abs(swScroll - swTarget) > 0.001f && swCard < 0 && !dragging) swScroll += (swTarget - swScroll) * 0.25f;
+        // The cards settle at the same speed at any frame rate.
+        long now = System.nanoTime();
+        float passed = Math.min(0.1f, (now - swDrawn) / 1e9f);
+        swDrawn = now;
+        if (Math.abs(swScroll - swTarget) > 0.001f && swCard < 0 && !dragging) {
+            swScroll += (swTarget - swScroll) * (1 - (float) Math.pow(0.75, passed * 60));
+        }
         Draw.rect(g, screenX() - chromeX(), 0, screenSpan(), H, Draw.withAlpha(0x000000, 0.55f * v));
         float cs = Anim.lerp(1, CARD_SCALE, v);
         float cw = COL * cs, ch = H * cs, space = (COL * CARD_SCALE + 12) * v;
@@ -448,7 +460,15 @@ public final class Phone {
         wake();
         if (lock.target() < 0.5f) return;
         lock.go(0);
+        resumeUsage();
         sound(SoundEvents.UI_BUTTON_CLICK.value(), 1.3f, 0.15f);
+    }
+
+    /** The app left open is being used again, so its screen time goes on. */
+    private void resumeUsage() {
+        if (app != null && appAnim.target() > 0.5f && !app.overlay()) {
+            dev.vlads.uphone.apps.Usage.resumed((app instanceof dev.vlads.uphone.apps.TabsApp tabs ? tabs.current() : app).id);
+        }
     }
 
     /** Opens the Duo into one wide screen, or shuts it to the screen on its cover. */
@@ -640,6 +660,7 @@ public final class Phone {
 
     /** The battery ran out: whatever ran stops, and a call is dropped, as there is no screen to hang it up with. */
     void powerOff() {
+        dev.vlads.uphone.apps.Usage.closed(); // a switched off phone counts no screen time
         if (app != null) {
             app.hidden();
             app = null;
@@ -733,10 +754,11 @@ public final class Phone {
         float bodyH = model.bodyH();
         float t = touch.value();
         float size = PhoneConfig.get().uiScale / 100f, most = realH * 0.97f / bodyH; // never taller than the window
-        float raw = Math.min(most, realH * 0.48f * size / bodyH), held = Math.min(most, pixelsFor(raw));
-        float raised = Math.min(most, pixelsFor(realH * 0.80f * size / bodyH));
-        // Held, the phone keeps its size on every window; the crisp half step is used only when it is close to it.
-        if (Math.abs(held - raw) > raw * 0.08f) held = raw;
+        // The crisp half step is chosen at 100%; the size setting then scales it, so every step of it shows.
+        float raw = realH * 0.48f / bodyH, crisp = pixelsFor(raw);
+        // Held, the phone keeps its size on every window; the half step is used only when it is close to it.
+        float held = sized(Math.min(most, Math.abs(crisp - raw) > raw * 0.08f ? raw : crisp), size, most);
+        float raised = sized(Math.min(most, pixelsFor(realH * 0.80f / bodyH)), size, most);
         float turned = turn.value();
         float wide = pixelsFor(sidewaysPixels(gw * scale, realH));
         // On its side and only held it is a little bigger than held upright: it is there to be watched.
@@ -851,6 +873,12 @@ public final class Phone {
     }
 
     /** Whole or half pixels per unit for a crisp font; never under one. */
+    /** {@code base} at the chosen size: above 100% the room left up to {@code most} is shared, so 150% fills it. */
+    private static float sized(float base, float size, float most) {
+        if (size <= 1) return base * size;
+        return base + (Math.min(most, base * 1.5f) - base) * Math.min(1, (size - 1) * 2);
+    }
+
     private static float pixelsFor(float raw) {
         return Math.max(1, (float) Math.floor(raw * 2) / 2f);
     }
@@ -1259,7 +1287,7 @@ public final class Phone {
         boolean hover = lock.value() == 0 && Draw.inside(mx, my, r[0], r[1], r[2], r[3]);
         Draw.roundRect(g, r[0], r[1], r[2], r[3], 20, 0x66101018);
         boolean picture = ((PhotosApp) Apps.PHOTOS).widget(g, r[0], r[1], r[2], r[3], 20);
-        String date = DateTimeFormatter.ofPattern("d MMMM", locale()).format(LocalDateTime.now());
+        String date = today("d MMMM");
         if (!picture) { // no photos yet: the app's own picture stands there
             Draw.image(g, Apps.PHOTOS.icon(), r[0] + r[2] / 2 - 32, r[1] + r[3] / 2 - 48, 64, 64, 96, 96);
             Draw.centered(g, Draw.fit(I18n.get("uphone.msg.no_photos"), r[2] - 24), r[0] + r[2] / 2, r[1] + r[3] / 2 + 28, 0xCCFFFFFF);
@@ -1333,7 +1361,8 @@ public final class Phone {
         white |= shade.shown();
         drawNotices(g);
         int bar = white ? 0xFFFFFFFF : 0xFF111111;
-        if (model.android()) drawNav(g, bar);
+        // Android's buttons stay over the wallpaper, and light, till the app's window is down to them.
+        if (model.android()) drawNav(g, a < 0.9f ? 0xFFFFFFFF : bar);
         else homeBar(g, COL / 2f, bar);
         overlays(g, -in, model.screenW());
     }
@@ -1502,10 +1531,7 @@ public final class Phone {
         Draw.roundRect(g, lx - 3, opening ? 32 : 35, 6, 8, 3, 0xFF3A3A60);
         Draw.rect(g, lx - 3, 40, 6, 3, 0xFFFFFFFF);
 
-        LocalDateTime now = LocalDateTime.now();
-        String date = DateTimeFormatter.ofPattern("EEEE, d MMMM", locale()).format(now);
-        date = Character.toUpperCase(date.charAt(0)) + date.substring(1);
-        Draw.centered(g, date, lx, 62, 0xEEFFFFFF);
+        Draw.centered(g, today("EEEE, d MMMM"), lx, 62, 0xEEFFFFFF);
         Draw.centered(g, clock(), lx, 76, 5, 0xFFFFFFFF);
 
         int unread = Messenger.unreadTotal();
@@ -1557,8 +1583,7 @@ public final class Phone {
     /** A big clock in two lines and a fingerprint to touch. */
     private void drawAndroidLock(GuiGraphicsExtractor g) {
         LocalDateTime now = LocalDateTime.now();
-        String date = DateTimeFormatter.ofPattern("EEE, d MMMM", locale()).format(now);
-        Draw.centered(g, Character.toUpperCase(date.charAt(0)) + date.substring(1), COL / 2f, 40, 0xEEFFFFFF);
+        Draw.centered(g, today("EEE, d MMMM"), COL / 2f, 40, 0xEEFFFFFF);
         Draw.centered(g, String.format("%02d", now.getHour()), COL / 2f, 60, 7, 0xFFFFFFFF);
         Draw.centered(g, String.format("%02d", now.getMinute()), COL / 2f, 122, 7, 0xFFFFFFFF);
 
@@ -1670,6 +1695,9 @@ public final class Phone {
     /** @param dock 0: along the bottom; 1 or -1: down the right or left edge, as on the open Duo */
     private void drawHome(GuiGraphicsExtractor g, double mx, double my, float a, int dock) {
         Matrix3x2fStack pose = g.pose();
+        // While it swells around an opening app, its dock must not slide down over Android's three buttons.
+        boolean cut = a > 0 && dock == 0 && model.android();
+        if (cut) Draw.clip(g, -inset(), 0, -inset() + model.screenW(), H - 19);
         pose.pushMatrix();
         float s = Anim.lerp(1, 0.92f, lock.value()) * Anim.lerp(1, 1.18f, a);
         // The home screen swells away from the icon that is opening, like the app is coming out of it.
@@ -1741,6 +1769,7 @@ public final class Phone {
         if (edit.on) edit.drawHeld(g);
         Draw.k = k;
         pose.popMatrix();
+        if (cut) g.disableScissor();
     }
 
     /** One place of the home screen: a widget, or an icon with its badge and name. */
@@ -1754,8 +1783,9 @@ public final class Phone {
         if (!ap.drawIcon(g, r[0], r[1], ICON, tint)) icon(g, ap, r[0], r[1], tint);
         badge(g, ap, r);
         // A name a little too wide for its cell is drawn a little smaller, not cut.
-            float wide = cellWidth(dock) - 1, size = Math.max(0.8f, Draw.shrink(ap.label(), 1, wide));
-            Draw.centered(g, Draw.fit(ap.label(), wide / size), r[0] + ICON / 2f, r[1] + ICON + 4, size, 0xFFFFFFFF);
+        String label = ap.label();
+        float wide = cellWidth(dock) - 1, size = Math.max(0.8f, Draw.shrink(label, 1, wide));
+        Draw.centered(g, Draw.fit(label, wide / size), r[0] + ICON / 2f, r[1] + ICON + 4, size, 0xFFFFFFFF);
     }
 
     /** A folder: a pane of glass that grows out of its icon over the home screen. */
@@ -2239,9 +2269,48 @@ public final class Phone {
     // ---- helpers ----
 
     public static String clock() {
-        String pattern = PhoneConfig.get().clock24h ? "H:mm" : "h:mm";
-        return DateTimeFormatter.ofPattern(pattern).format(LocalDateTime.now());
+        // Asked several times a frame, and it changes once a minute.
+        long minute = System.currentTimeMillis() / 60_000;
+        boolean h24 = PhoneConfig.get().clock24h;
+        if (minute != clockMinute || h24 != clock24h) {
+            clockMinute = minute;
+            clock24h = h24;
+            clockText = timeFormat().format(LocalDateTime.now());
+        }
+        return clockText;
     }
+
+    private static long clockMinute = -1;
+    private static boolean clock24h;
+    private static String clockText;
+    private static final DateTimeFormatter TIME_24 = DateTimeFormatter.ofPattern("H:mm"), TIME_12 = DateTimeFormatter.ofPattern("h:mm");
+
+    /** Hours and minutes as the clock in Settings has them. */
+    public static DateTimeFormatter timeFormat() {
+        return PhoneConfig.get().clock24h ? TIME_24 : TIME_12;
+    }
+
+    /** Today's date in that pattern and the game's language, with a capital first letter; made once a minute. */
+    static String today(String pattern) {
+        long minute = System.currentTimeMillis() / 60_000;
+        String language = Minecraft.getInstance().getLanguageManager().getSelected();
+        if (minute != todayMinute || !language.equals(todayLanguage)) {
+            TODAY.clear();
+            todayMinute = minute;
+            todayLanguage = language;
+        }
+        String date = TODAY.get(pattern);
+        if (date == null) {
+            date = DateTimeFormatter.ofPattern(pattern, locale()).format(LocalDateTime.now());
+            date = Character.toUpperCase(date.charAt(0)) + date.substring(1);
+            TODAY.put(pattern, date);
+        }
+        return date;
+    }
+
+    private static final Map<String, String> TODAY = new HashMap<>();
+    private static long todayMinute = -1;
+    private static String todayLanguage;
 
     public static Locale locale() {
         String code = Minecraft.getInstance().getLanguageManager().getSelected();

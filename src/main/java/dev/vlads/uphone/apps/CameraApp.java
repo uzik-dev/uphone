@@ -73,8 +73,10 @@ public class CameraApp extends App {
     private boolean saving, videoMode, photoWanted;
     private Recording recording;
     private long flashAt;
-    /** Set while the camera films a loop: given the video's poster file once saved; the video lies beside it, at most {@link Clip#SECONDS} seconds long. */
+    /** Set while the camera films a loop: given the video's poster file once saved; the video lies beside it, at most {@link Clip#LOOP_SECONDS} seconds long. */
     private Consumer<Path> loopDone;
+    /** The app the camera is drawn in: itself, or Loops while it films a video of its own. */
+    private App host = this;
     private boolean loopSaved, savedVideo, savedLapse;
     private int savedShape;
 
@@ -98,6 +100,23 @@ public class CameraApp extends App {
         shape = 1;
     }
 
+    /** Opens the camera as a page of another app, to film a loop there; that app passes on drawing and taps. */
+    void embed(Phone phone, App in, Consumer<Path> done) {
+        forLoop(done);
+        open(phone);
+        host = in;
+    }
+
+    /** Seconds since the video began, or less than 0 when none is being filmed. */
+    float filmed() {
+        return recording == null ? -1 : (System.nanoTime() - recording.start) / 1e9f;
+    }
+
+    /** A film page of another app is still waiting: for the shutter, or for the video to be written down. */
+    boolean busy() {
+        return loopDone != null || saving;
+    }
+
     /** The loop session is over: the camera is as the player left it. */
     private void endLoop() {
         loopDone = null;
@@ -111,6 +130,7 @@ public class CameraApp extends App {
     @Override
     public void open(Phone phone) {
         super.open(phone);
+        host = this;
         if (loopDone != null) {
             videoMode = true;
             lapseMode = false;
@@ -186,7 +206,7 @@ public class CameraApp extends App {
         CameraApp c = instance;
         if (c == null || zoom >= 1) return false;
         Phone p = Phone.INSTANCE;
-        return c.recording != null || c.lapse != null || c.photoWanted || p.isOut() && !p.locked() && p.app() == c && p.onScreen();
+        return c.recording != null || c.lapse != null || c.photoWanted || p.isOut() && !p.locked() && p.app() == c.host && p.onScreen();
     }
 
     public static boolean recording() {
@@ -252,7 +272,7 @@ public class CameraApp extends App {
             return;
         }
         Phone p = Phone.INSTANCE;
-        if (!p.isOut() || !p.shows(c) || !p.onScreen() || livePending || now - liveAt < 45_000_000) return;
+        if (!p.isOut() || !p.shows(c.host) || !p.onScreen() || livePending || now - liveAt < 45_000_000) return;
         liveAt = now;
         livePending = true;
         float aspect = aspect(), z = crop();
@@ -435,7 +455,7 @@ public class CameraApp extends App {
         if (recording != null) {
             long s = (System.nanoTime() - recording.start) / 1_000_000_000L;
             String time = String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60);
-            if (loopDone != null) time += " / 0:" + Clip.SECONDS;
+            if (loopDone != null) time += " / 0:" + Clip.LOOP_SECONDS;
             float pillW = loopDone != null ? 84 : 56;
             Draw.roundRect(g, mid - pillW / 2, TOP_Y, pillW, 14, 7, 0xCC000000);
             if (System.currentTimeMillis() % 1000 < 600) Draw.circle(g, mid - pillW / 2 + 10, TOP_Y + 7, 3.5f, 0xFFFF3B30);
@@ -452,7 +472,7 @@ public class CameraApp extends App {
             Draw.roundRect(g, filterX(), filterY(), 56, 14, 7, filter == 0 ? 0x99000000 : 0xFFFFD60A);
             Draw.centered(g, tr("uphone.camera.filter." + filter), filterX() + 28, filterY() + 3, filter == 0 ? 0xFFFFFFFF : 0xFF000000);
             if (loopDone != null) {
-                String note = Draw.fit(tr("uphone.camera.loop_hint", Clip.SECONDS), w - 20);
+                String note = Draw.fit(tr("uphone.camera.loop_hint", Clip.LOOP_SECONDS), w - 20);
                 float nw = Draw.font().width(note) + 14;
                 Draw.roundRect(g, mid - nw / 2, TOP_Y + 18, nw, 14, 7, 0xFFFFD60A);
                 Draw.centered(g, note, mid, TOP_Y + 21, 0xFF000000);
@@ -619,7 +639,7 @@ public class CameraApp extends App {
             phone.click();
             return true;
         }
-        if (recording == null && last != null && Draw.inside(mx, my, thumbX(), thumbY(), 30, 30)) {
+        if (recording == null && loopDone == null && last != null && Draw.inside(mx, my, thumbX(), thumbY(), 30, 30)) {
             ((PhotosApp) Apps.PHOTOS).show(last);
             // The phone's own units start elsewhere than the wide screen's: there it grows from the middle.
             phone.openApp(Apps.PHOTOS, broad ? null : new float[]{10, MODE_Y - 15, 30, 30});
@@ -630,6 +650,7 @@ public class CameraApp extends App {
 
     private void record() {
         if (recording != null || saving) return;
+        if (host != this && loopDone == null) return; // the embedded camera only films the loop it was opened for
         recording = new Recording();
         if (phone != null) phone.touch(false); // the cursor goes away, so the player can look around while filming
         Phone.sound(SoundEvents.NOTE_BLOCK_BELL.value(), 1f, 0.4f);
@@ -728,6 +749,6 @@ public class CameraApp extends App {
         }
         if (recording == null) return;
         recording.sound.tick();
-        if ((System.nanoTime() - recording.start) / 1_000_000_000L >= (loopDone != null ? Clip.SECONDS : MAX_SECONDS)) stop();
+        if ((System.nanoTime() - recording.start) / 1_000_000_000L >= (loopDone != null ? Clip.LOOP_SECONDS : MAX_SECONDS)) stop();
     }
 }

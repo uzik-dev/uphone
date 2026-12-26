@@ -80,6 +80,15 @@ public final class Avatars {
         PhoneConfig.get().save();
     }
 
+    /** Another line: whose pictures there are is asked anew. */
+    static void forget() {
+        for (Avatars a : new Avatars[]{CHAT, CASE, GROUP}) {
+            a.versions.clear();
+            a.cache.values().forEach(Avatars::drop);
+            a.cache.clear();
+        }
+    }
+
     /** That player's own picture, or null: they have none, or it is on its way. */
     public Picture get(String nick) {
         String key = nick.toLowerCase(Locale.ROOT);
@@ -101,8 +110,11 @@ public final class Avatars {
 
     /** Any member may give the group a picture; null takes it off. The relay tells the members. */
     public void setGroup(String chatId, Path picture) {
+        String line = Relay.scope();
         if (picture == null) sendGroup(chatId, new byte[0]);
-        else shrink(picture, outW, outH, jpeg -> sendGroup(chatId, jpeg));
+        else shrink(picture, outW, outH, jpeg -> {
+            if (line.equals(Relay.scope())) sendGroup(chatId, jpeg);
+        });
     }
 
     private void sendGroup(String chatId, byte[] data) {
@@ -236,7 +248,8 @@ public final class Avatars {
     private void changed(JsonObject m) {
         String key = m.get("nick").getAsString().toLowerCase(Locale.ROOT);
         long version = m.get("v").getAsLong();
-        if (key.equalsIgnoreCase(Messenger.me()) && unsent()) unsent(false);
+        // A game server having the picture does not mean the relay has it.
+        if (key.equalsIgnoreCase(Messenger.me()) && unsent() && !Relay.game()) unsent(false);
         if (version > 0) {
             versions.put(key, version);
             return;

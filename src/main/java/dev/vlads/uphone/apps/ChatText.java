@@ -65,6 +65,22 @@ public final class ChatText {
         return q == null ? "" : text.substring(0, text.length() - q.body.length());
     }
 
+    // ---- a video of Tik-Tak ----
+
+    private static final String LOOP = "\u25B6 Tik-Tak #";
+    private static final Pattern LOOP_HEAD = Pattern.compile(Pattern.quote(LOOP) + "(\\d{1,12})\\b.*", Pattern.DOTALL);
+
+    /** What is sent to a chat to show a video: plain words, so that an older phone reads them too. */
+    static String shareLoop(long id, String from, String caption) {
+        return LOOP + id + " \u00B7 " + from + (caption.isEmpty() ? "" : ": " + snippet(caption));
+    }
+
+    /** The video a text points to, or -1. */
+    static long loop(String text) {
+        Matcher m = LOOP_HEAD.matcher(body(text));
+        return m.matches() ? Long.parseLong(m.group(1)) : -1;
+    }
+
     // ---- polls ----
 
     /** The text to send for "question; option; option", or null while it is not a poll yet. */

@@ -59,6 +59,13 @@ public final class Usage {
         if (++unsaved >= SAVE_EVERY) save();
     }
 
+    /** The phone came out again with an app still open: its time runs on, and that is not another opening. */
+    public static synchronized void resumed(String id) {
+        closed();
+        current = id;
+        since = System.currentTimeMillis();
+    }
+
     /** The app that was open is left: its time is counted. */
     public static synchronized void closed() {
         if (current == null) return;

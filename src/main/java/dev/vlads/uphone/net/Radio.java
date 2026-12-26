@@ -142,6 +142,14 @@ public final class Radio {
         stopListening();
     }
 
+    /** Another line: nobody there tuned in to this phone, and its microphone is not for them. */
+    static void forget() {
+        stopHosting();
+        leave();
+        stations = List.of();
+        listeners = 0;
+    }
+
     private static void stopListening() {
         tuned = "";
         stopDisc();

@@ -119,6 +119,12 @@ public class TaxiApp extends App {
         heard = System.currentTimeMillis();
     }
 
+    /** Where one stands is not for whoever has that name on the other line. */
+    @Override
+    public void lineChanged() {
+        end("uphone.taxi.cancelled");
+    }
+
     private void end(String why) {
         if (stage == Stage.NONE) return;
         stage = Stage.NONE;

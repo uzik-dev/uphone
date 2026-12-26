@@ -90,6 +90,7 @@ public class UPhone implements ClientModInitializer {
                 });
         Messenger.onIncoming = Banner::incoming;
         Messenger.onMention = Banner::mentioned;
+        dev.vlads.uphone.net.GameLink.init();
         dev.vlads.uphone.net.Calls.init();
         dev.vlads.uphone.net.Avatars.init();
         dev.vlads.uphone.net.Shop.init();

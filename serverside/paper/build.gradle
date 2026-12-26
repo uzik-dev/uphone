@@ -1,0 +1,33 @@
+apply plugin: 'xyz.jpenilla.run-paper'
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://repo.papermc.io/repository/maven-public/' }
+}
+
+dependencies {
+    // Built against 26.2: what is used is the same on 26.3, so one jar runs on both.
+    compileOnly "io.papermc.paper:paper-api:${paper_api}"
+    implementation project(':core')
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('plugin.yml') {
+        expand 'version': project.version
+    }
+}
+
+jar {
+    archiveBaseName = 'uphone-server-paper'
+    dependsOn ':core:classes'
+    from project(':core').sourceSets.main.output
+    from('../../LICENSE') {
+        rename { "${it}_uphone" }
+    }
+}
+
+tasks.named('runServer') {
+    minecraftVersion(findProperty('paperVersion') ?: '26.2')
+    jvmArgs '-Xmx1G'
+}

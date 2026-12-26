@@ -113,9 +113,10 @@ public final class Fx {
 
     static void tick(Minecraft mc, boolean phoneOut) {
         LocalPlayer p = mc.player;
-        boolean submerged = p != null && phoneOut && p.isUnderWater();
-        under = submerged && PhoneConfig.get().hazards;
-        if (p == null) wet = 0;
+        boolean hazards = PhoneConfig.get().hazards;
+        boolean submerged = hazards && p != null && phoneOut && p.isUnderWater();
+        under = submerged;
+        if (p == null || !hazards) wet = 0;
         else if (submerged) wet = 1;
         else if (wet > 0) wet = Math.max(0, wet - 1 / DRY);
 

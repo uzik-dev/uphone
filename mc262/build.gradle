@@ -1,0 +1,98 @@
+// The same mod for Minecraft 26.2. The sources are shared with the 26.3 build in the folder above: they are copied
+// here with what 26.2 calls differently put back (filters over every file, shared-changes.gradle for single places,
+// and the small stand-ins of dev.vlads.uphone.compat in src/main/java). So a change is made once, for both versions.
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.19.3'
+}
+
+def shared = new Properties()
+file('../gradle.properties').withInputStream { shared.load(it) }
+
+base {
+    archivesName = shared.archives_base_name
+}
+version = shared.mod_version
+group = shared.maven_group
+
+repositories {
+    mavenCentral()
+}
+
+// Whole files that 26.2 needs written differently: they are in src/main/java here under the same names.
+def replaced = ['dev/vlads/uphone/mixin/PhoneArmMixin.java', 'dev/vlads/uphone/mixin/FirstPersonHandsMixin.java']
+
+def sharedSources = tasks.register('sharedSources', Sync) {
+    from('../src/main/java') {
+        exclude replaced
+        filter { String line -> line
+                // 26.3 moved the GPU types out of blaze3d; on 26.2 they are still there.
+                .replace('com.mojang.renderpearl.api.textures', 'com.mojang.blaze3d.textures')
+                .replace('com/mojang/renderpearl/api/buffers', 'com/mojang/blaze3d/buffers')
+                // 26.2 runs on GLFW: keys are "key symbols" and are asked of the window.
+                .replace('InputConstants.Type.KEYBOARD', 'InputConstants.Type.KEYSYM')
+                .replace('InputConstants.isKeyDown(', 'dev.vlads.uphone.compat.mc.Keys.isKeyDown(')
+                // One switch for text input on 26.2, where 26.3 knows who asked for it.
+                .replace('input.startTextInput(this)', 'dev.vlads.uphone.compat.mc.TextInput.start(input, this)')
+                .replace('input.stopTextInput(this)', 'dev.vlads.uphone.compat.mc.TextInput.stop(input, this)')
+                .replace('Blaze3D.openUri(', 'net.minecraft.util.Util.getPlatform().openUri(')
+                .replace('Blaze3D.openPath(', 'net.minecraft.util.Util.getPlatform().openPath(') }
+    }
+    into layout.buildDirectory.dir('shared-src')
+    filteringCharset = 'UTF-8'
+    inputs.file('shared-changes.gradle')
+    doLast { apply from: 'shared-changes.gradle' }
+}
+
+def sharedResources = tasks.register('sharedResources', Sync) {
+    from('../src/main/resources')
+    into layout.buildDirectory.dir('shared-res')
+    inputs.file('build.gradle')
+    doLast {
+        def f = file('build/shared-res/fabric.mod.json')
+        def text = f.getText('UTF-8')
+        def range = '"minecraft": ">=26.3 <26.4"'
+        if (!text.contains(range)) throw new GradleException("fabric.mod.json no longer says ${range}")
+        f.setText(text.replace(range, '"minecraft": ">=26.2 <26.3"'), 'UTF-8')
+    }
+}
+
+sourceSets.main.java.srcDir sharedSources
+sourceSets.main.resources.srcDir sharedResources
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.fabric_loader}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api}"
+    // MP3 decoder for the player's own music (LGPL 2.1), carried inside the mod's jar.
+    include implementation("javazoom:jlayer:1.0.1")
+    // The same optional mods as on 26.3. These are their 26.3 jars: only the APIs are compiled against.
+    compileOnly files("../libs/rinku_fabric_3.0.5_MC_26.3.jar")
+    compileOnly files("../libs/voicechat-fabric-2.6.27+26.3.jar")
+    compileOnly files("../libs/plasmovoice-fabric-26.3-2.2.1.jar")
+}
+
+processResources {
+    inputs.property "version", project.version
+    filesMatching("fabric.mod.json") {
+        expand "version": project.version
+    }
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(26)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = 25
+    it.options.encoding = 'UTF-8'
+    it.options.compilerArgs += ['-Xmaxerrs', '2000']
+}
+
+jar {
+    // the name the updater looks for: uphone-VERSION-mcGAME.jar
+    archiveVersion = "${project.version}-mc26.2"
+    from("../THIRD_PARTY.txt")
+    from("../LICENSE") {
+        rename { "${it}_${shared.archives_base_name}" }
+    }
+}

@@ -68,9 +68,14 @@ public class DebtsApp extends App {
         else if (wait > 0) Banner.notify(this, title(), I18n.get("uphone.debts.waiting"));
     }
 
+    /** Debts are kept by the relay only: a game server has none of them. */
+    private static boolean kept() {
+        return Relay.more() && !Relay.game();
+    }
+
     @Override
     public void backgroundTick() {
-        if (!Relay.more()) {
+        if (!kept()) {
             asked = false;
             return;
         }
@@ -138,8 +143,8 @@ public class DebtsApp extends App {
         int w = Phone.W;
         Ui.largeTitle(g, title(), Ui.LABEL);
         buttons.clear();
-        if (!Relay.more()) {
-            Draw.centered(g, Draw.fit(tr(Relay.status() == Relay.Status.ONLINE ? "uphone.feed.old_server" : "uphone.feed.offline"), w - 16), w / 2f, 180, Ui.SECONDARY);
+        if (!kept()) {
+            Draw.centered(g, Draw.fit(tr(Relay.game() ? "uphone.debts.game_server" : Relay.status() == Relay.Status.ONLINE ? "uphone.feed.old_server" : "uphone.feed.offline"), w - 16), w / 2f, 180, Ui.SECONDARY);
             return;
         }
         long in = list.stream().filter(d -> d.owed && d.state > 0).mapToLong(d -> d.amount).sum();
@@ -229,7 +234,7 @@ public class DebtsApp extends App {
 
     @Override
     public boolean click(double mx, double my) {
-        if (!Relay.more()) return false;
+        if (!kept()) return false;
         int w = Phone.W;
         unfocus();
         if (Draw.inside(mx, my, 12, ADD_Y, w - 24, 24)) {

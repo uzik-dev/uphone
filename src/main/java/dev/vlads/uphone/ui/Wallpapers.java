@@ -26,12 +26,14 @@ public final class Wallpapers {
     /** File name to texture; a null value means loading or unreadable. */
     private static final Map<String, Identifier> OWN = new HashMap<>();
     private static int counter;
+    private static final Identifier[] BUILTIN = new Identifier[PhoneConfig.WALLPAPERS.length];
 
     private Wallpapers() {
     }
 
     public static Identifier builtin(int i) {
-        return UPhone.id("textures/gui/wallpapers/" + PhoneConfig.WALLPAPERS[i] + ".png");
+        if (BUILTIN[i] == null) BUILTIN[i] = UPhone.id("textures/gui/wallpapers/" + PhoneConfig.WALLPAPERS[i] + ".png");
+        return BUILTIN[i];
     }
 
     /** The wallpaper of the lock screen or of the home screen. */

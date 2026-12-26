@@ -14,7 +14,8 @@ public final class LoopsRules {
     public static final float SWIPE = 40, STRAIGHT = 1.2f;
     /** Pages are asked for when this few loops are left ahead. */
     public static final int AHEAD = 2;
-    private static final Set<String> ERRORS = Set.of("limit", "busy", "bad_video", "failed", "slow_down", "not_yours");
+    private static final Set<String> ERRORS = Set.of("limit", "busy", "bad_video", "failed", "slow_down", "not_yours",
+            "comment_limit", "limit_follow");
 
     private LoopsRules() {
     }
@@ -36,6 +37,21 @@ public final class LoopsRules {
     }
 
     /** Whether the list should be asked for its next page: there is one, and few loops are left to swipe to. */
+    private static final java.util.regex.Pattern TAG = java.util.regex.Pattern.compile("#([\\p{L}\\p{N}_]{1,30})");
+
+    /** The hashtags of a caption as the relay reads them: in small letters, each once, five at most. */
+    public static java.util.List<String> tags(String text) {
+        java.util.List<String> found = new java.util.ArrayList<>();
+        var m = TAG.matcher(text.toLowerCase(java.util.Locale.ROOT));
+        while (found.size() < 5 && m.find()) if (!found.contains(m.group(1))) found.add(m.group(1));
+        return found;
+    }
+
+    /** Whether a word can be looked for as a hashtag. */
+    public static boolean tag(String word) {
+        return TAG.matcher("#" + word).matches();
+    }
+
     public static boolean wantsPage(int at, int size, boolean more) {
         return more && size > 0 && size - 1 - at <= AHEAD;
     }

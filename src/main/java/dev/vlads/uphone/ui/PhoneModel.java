@@ -418,7 +418,13 @@ public enum PhoneModel {
     }
 
     /** Case pictures cut to rounded shapes and charm pictures, one texture each, made when first drawn. */
-    private static final Map<String, Identifier> PICTURES = new HashMap<>();
+    private static final Map<Cut, Identifier> PICTURES = new HashMap<>();
+    /** Whole pictures, smoothed. */
+    private static final Map<Identifier, Identifier> SMOOTH = new HashMap<>();
+
+    /** What a cut was made of: looked up every frame, so no text is built for it. */
+    private record Cut(Identifier from, int tw, int th, float radius, float u0, float v0) {
+    }
     /** Names those textures; forgotten ones leave gaps, so the size of PICTURES could name two the same. */
     private static int named;
 
@@ -427,7 +433,7 @@ public enum PhoneModel {
                                float u0, float v0, float u1, float v1) {
         // Three pixels of the cut to a unit, but never more than the picture has across.
         int tw = Math.min(384, Math.round(w * 3)), th = Math.round(tw * h / w);
-        String key = from + " " + tw + " " + th + " " + radius + " " + u0 + " " + v0;
+        Cut key = new Cut(from, tw, th, radius, u0, v0);
         Identifier tex = PICTURES.get(key);
         if (tex == null) PICTURES.put(key, tex = cut(from, tw, th, radius * tw / w, u0, v0, u1, v1));
         Draw.image(g, tex, x, y, w, h, tw, th);
@@ -436,10 +442,10 @@ public enum PhoneModel {
     /** Forgets the cuts made of a picture that is going away (an own case picture, see net.Avatars), and their textures. */
     public static void forget(Identifier from) {
         StickerCut.forget(from);
-        Identifier smooth = PICTURES.remove(from.toString());
+        Identifier smooth = SMOOTH.remove(from);
         if (smooth != null && !smooth.equals(from)) Minecraft.getInstance().getTextureManager().release(smooth);
         PICTURES.entrySet().removeIf(e -> {
-            if (!e.getKey().startsWith(from + " ")) return false;
+            if (!e.getKey().from().equals(from)) return false;
             if (!e.getValue().equals(from)) Minecraft.getInstance().getTextureManager().release(e.getValue());
             return true;
         });
@@ -502,9 +508,9 @@ public enum PhoneModel {
 
     /** One of our pictures, smoothed when drawn. */
     public static Identifier smooth(Identifier from) {
-        return PICTURES.computeIfAbsent(from.toString(), key -> {
-            var resource = Minecraft.getInstance().getResourceManager().getResource(from);
-            if (resource.isEmpty()) return from;
+        return SMOOTH.computeIfAbsent(from, key -> {
+            var resource = Minecraft.getInstance().getResourceManager().getResource(key);
+            if (resource.isEmpty()) return key;
             try (InputStream in = resource.get().open()) {
                 NativeImage all = NativeImage.read(in);
                 for (int y = 0; y < all.getHeight(); y++) {
@@ -512,8 +518,8 @@ public enum PhoneModel {
                 }
                 return register(all, FilterMode.LINEAR);
             } catch (IOException e) {
-                UPhone.LOG.warn("Could not read the picture {}", from, e);
-                return from;
+                UPhone.LOG.warn("Could not read the picture {}", key, e);
+                return key;
             }
         });
     }

@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Phone: a list of people with the phone online (each can be written to, called or called with the camera on), and the
+ * Phone: a list of the contacts with the phone online (each can be written to, called or called with the camera on), and the
  * call itself. A voice call can turn into a video one with the camera button.
  * The Phone list starts with the group chats, whose calls take everyone who joins. It also has a keypad: the relay
  * says whose number was typed, and that player is called as usual or saved in Contacts.
@@ -93,8 +93,11 @@ public class CallApp extends App {
         CallExtras.tick();
     }
 
+    /** Saved contacts only, on the author's phone too: a call list does not show who else has the mod. */
     private List<String> people() {
-        return Messenger.onlineNames().stream().filter(n -> !n.equalsIgnoreCase(Messenger.me()) && !Messenger.blocked(n)).toList();
+        var cfg = PhoneConfig.get();
+        return Messenger.onlineNames().stream()
+                .filter(n -> cfg.contact(n) != null && !n.equalsIgnoreCase(Messenger.me()) && !Messenger.blocked(n)).toList();
     }
 
     /** The groups that can be called, by voice only. */

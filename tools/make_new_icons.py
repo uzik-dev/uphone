@@ -2,7 +2,7 @@
 
 Run: python tools/make_new_icons.py   (needs Pillow)
 """
-from make_android_icons import (nonogram, sudoku, mods, dark, runner, debts, elytra, ender, health, match, portal, potions, radio, rename, storage, taxi, courier,
+from make_android_icons import (nonogram, sudoku, mods, dark, debts, elytra, ender, health, match, portal, potions, radio, rename, storage, taxi, courier,
                                 villagers, wheel)
 from make_textures import icon
 
@@ -22,7 +22,6 @@ for name, top, bottom, glyph in (
         ("wheel", (255, 255, 255), (230, 232, 236), wheel),
         ("match", (255, 118, 152), (236, 48, 100), match),
         ("dark", (84, 48, 140), (22, 12, 40), dark),
-        ("runner", (78, 58, 42), (24, 17, 12), runner),
         ("mods", (70, 190, 108), (22, 122, 62), mods),
         ("sudoku", (60, 130, 230), (24, 80, 190), sudoku),
         ("nonogram", (255, 170, 60), (232, 113, 10), nonogram)):

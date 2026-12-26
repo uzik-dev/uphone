@@ -41,3 +41,6 @@ change 'video/Soundtrack.java', 'WeighedSoundEvents events, float range) {', 'We
 
 // NeoForge splits the game's play() and the volume is worked out in the second half.
 change 'mixin/SoundEngineMixin.java', '@Redirect(method = "play",', '@Redirect(method = "playWithoutEvent",'
+
+// visit() took a fallback value and a length limit; visitUnbounded() is what visit() was.
+change 'ui/Censor.java', 'message.visit((FormattedText.', 'message.visitUnbounded((FormattedText.'

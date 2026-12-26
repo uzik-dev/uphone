@@ -7,6 +7,7 @@ import dev.vlads.uphone.Library;
 import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.net.Messenger;
+import dev.vlads.uphone.net.Relay;
 import dev.vlads.uphone.ui.Phone;
 import dev.vlads.uphone.ui.Wallpapers;
 import dev.vlads.uphone.video.Frames;
@@ -111,6 +112,13 @@ public final class HomeShare {
         Peer.on(KIND, HomeShare::hear);
     }
 
+    static void forget() {
+        QUEUE.clear();
+        ANSWERED.clear();
+        SEEN.values().forEach(Seen::clear);
+        SEEN.clear();
+    }
+
     /** One frame at a time: the relay drops a burst, and the games travel the same way. */
     public static void tick() {
         if (++ticks % 3 != 0 || QUEUE.isEmpty()) return;
@@ -171,7 +179,10 @@ public final class HomeShare {
             Peer.send(from, KIND, off);
             return;
         }
-        wallpaper(own -> tell(from, known, own));
+        String line = Relay.scope();
+        wallpaper(own -> {
+            if (line.equals(Relay.scope())) tell(from, known, own);
+        });
     }
 
     /** Only those on the same server are told anything. */

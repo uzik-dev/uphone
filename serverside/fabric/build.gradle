@@ -1,0 +1,45 @@
+apply plugin: 'net.fabricmc.fabric-loom'
+
+def apiVersion = findProperty("fabric_api_${mc}")
+if (apiVersion == null) throw new GradleException("No fabric-api version set for Minecraft ${mc}")
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mc}"
+    implementation "net.fabricmc:fabric-loader:${fabric_loader}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${apiVersion}"
+    implementation project(':core')
+}
+
+// The two builds keep apart, so that one does not take the other's compiled classes or jar.
+layout.buildDirectory = file("build/mc${mc}")
+
+processResources {
+    def range = mc == '26.3' ? '>=26.3 <26.4' : '>=26.2 <26.3'
+    inputs.property 'version', project.version
+    inputs.property 'range', range
+    filesMatching('fabric.mod.json') {
+        expand 'version': project.version, 'minecraft': range
+    }
+}
+
+jar {
+    archiveBaseName = 'uphone-server-fabric'
+    archiveVersion = "${project.version}-mc${mc}"
+    dependsOn ':core:classes'
+    from project(':core').sourceSets.main.output
+    from('../../LICENSE') {
+        rename { "${it}_uphone" }
+    }
+}
+
+loom {
+    runs {
+        server {
+            vmArg '-Xmx1G'
+        }
+    }
+}

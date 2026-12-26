@@ -292,7 +292,7 @@ public class StackApp extends GameApp {
         }
         pose.popMatrix();
         // The one that comes next, small, in the corner (bigger, beside the well, on the open Duo).
-        float step = Ui.broad() ? 12 : 6, nx = Ui.broad() ? bx + COLS * size + 24 : 5, ny = Ui.broad() ? 110 : by + 4;
+        float step = Ui.broad() ? 12 : 5, nx = Ui.broad() ? bx + COLS * size + 24 : 5, ny = Ui.broad() ? 110 : by + 4;
         Draw.roundRect(g, nx - 4, ny - 4, 4 * step + 6, 3 * step + 6, 5, 0xFF1E2333);
         for (int i = 0; i < 8; i += 2) {
             minisquare(g, nx + SHAPES[next][i] * step, ny + SHAPES[next][i + 1] * step, step, COLORS[next]);

@@ -11,8 +11,6 @@ import dev.vlads.uphone.net.Messenger;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.resources.language.I18n;
 
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -151,8 +149,7 @@ final class Shade {
         Draw.rect(g, x, 0, w, Phone.H, back);
         pose.translate(column, 0);
 
-        String date = DateTimeFormatter.ofPattern("EEEE, d MMMM", Phone.locale()).format(LocalDateTime.now());
-        date = Draw.fit(Character.toUpperCase(date.charAt(0)) + date.substring(1), WIDTH);
+        String date = Draw.fit(Phone.today("EEEE, d MMMM"), WIDTH);
         if (control) {
             Draw.text(g, Phone.clock(), 16, 14, 2.5f, WHITE);
             Draw.text(g, date, 16, 40, DIM);
@@ -311,7 +308,7 @@ final class Shade {
         Draw.roundRect(g, LEFT, y, WIDTH, CARD, look == Style.Look.UPHONE ? 11 : 16, 0x2BFFFFFF);
         App app = key(n);
         Draw.image(g, app.icon(), LEFT + 8, y + 7, 20, 20, app.iconSize(), app.iconSize());
-        String at = DateTimeFormatter.ofPattern(PhoneConfig.get().clock24h ? "H:mm" : "h:mm").format(n.at());
+        String at = Phone.timeFormat().format(n.at());
         Draw.right(g, at, LEFT + WIDTH - 8, y + 6, DIM);
         Draw.text(g, Draw.fit(n.title(), WIDTH - 78), LEFT + 34, y + 6, WHITE);
         float ring = n.callBack() == null || count > 1 ? 0 : callBackW();
