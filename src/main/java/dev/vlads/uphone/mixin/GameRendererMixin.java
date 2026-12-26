@@ -31,7 +31,7 @@ public class GameRendererMixin {
 
     @Inject(method = "renderLevel", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GameRenderer;render3dHud(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lnet/minecraft/client/renderer/state/OptionsRenderState;Z)V"))
     private void uphone$worldDrawn(CallbackInfo ci) {
-        CameraApp.worldDrawn();
+        CameraApp.worldDrawn(((GameRenderer) (Object) this).gameRenderState().levelRenderState.cameraRenderState);
         dev.vlads.uphone.net.CallMedia.worldDrawn();
         StoryCamera.worldDrawn(((GameRenderer) (Object) this).gameRenderState().levelRenderState.cameraRenderState);
     }

@@ -117,7 +117,7 @@ public final class Apps {
             SOLITAIRE, NIM, SUDOKU, NONOGRAM, BRACKET);
     private static final List<App> SYSTEM = List.of(STORE, MODS, PHOTOS, CLOCK, SETTINGS, MAPS, WEATHER, NOTES, COMPASS,
             CALCULATOR, IDEAS, MUSIC, WAVE, PLACES, STATUS, CRAFT, YOUTUBE, BROWSER, FEED, LOOPS, MONEY, MARKET, SOS, LIST, PLAN, DICTAPHONE, LUCK, CARGO,
-            RADIO, HEALTH, RENAME, VILLAGERS, PORTAL, ELYTRA, POTIONS, RIDES, MATCH, STASH, DARK, BOUTIQUE, CASINO, SKINS, GUIDE);
+            RADIO, HEALTH, RENAME, VILLAGERS, PORTAL, ELYTRA, POTIONS, RIDES, MATCH, STASH, DARK, BOUTIQUE, CASINO, GUIDE); // SKINS (JuliaJins) is hidden until the artist is in
     private static final List<App> DOCK = List.of(PHONE, MESSAGES, CAMERA, CONTACTS);
     private static final List<App> ADDONS = new ArrayList<>();
     private static List<App> all;

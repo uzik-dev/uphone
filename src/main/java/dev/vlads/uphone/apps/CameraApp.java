@@ -5,14 +5,17 @@ import dev.vlads.uphone.PhoneConfig;
 import dev.vlads.uphone.UPhone;
 import dev.vlads.uphone.ui.Draw;
 import dev.vlads.uphone.ui.Phone;
+import dev.vlads.uphone.ui.PhoneModel;
 import dev.vlads.uphone.ui.Selfie;
 import dev.vlads.uphone.video.Avi;
 import dev.vlads.uphone.video.Clip;
 import dev.vlads.uphone.video.Frames;
+import dev.vlads.uphone.video.Masks;
 import dev.vlads.uphone.video.LiveTexture;
 import dev.vlads.uphone.video.Soundtrack;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.sounds.SoundEvents;
 
 import java.io.IOException;
@@ -20,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Locale;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -59,6 +63,14 @@ public class CameraApp extends App {
     private static final float[] ZOOMS = {0.5f, 1, 2, 3};
     private static float zoom = 1;
     private static int filter;
+    /** The mask of the video camera in Tik-Tak: an index into {@link Masks#IDS}, kept for the next time. */
+    private static int loopMask;
+    private static final float MASK_STEP = 29;
+    private float maskSlide;
+    private double maskPress = Double.NaN;
+    private int maskFrom;
+    private boolean maskDragged;
+    private long maskNamed;
 
     /** Seconds before the shutter fires, pictures in one go, and seconds between those of a time-lapse. */
     private static final int[] TIMERS = {0, 3, 10}, BURSTS = {1, 5, 10}, EVERY = {2, 5, 10, 30};
@@ -105,6 +117,7 @@ public class CameraApp extends App {
         forLoop(done);
         open(phone);
         host = in;
+        if (loopMask != 0 && !Selfie.local()) flip(); // the mask of last time is for a face too
     }
 
     /** Seconds since the video began, or less than 0 when none is being filmed. */
@@ -255,7 +268,7 @@ public class CameraApp extends App {
     }
 
     /** Called by the game when the world is drawn and nothing else is yet. */
-    public static void worldDrawn() {
+    public static void worldDrawn(CameraRenderState camera) {
         CameraApp c = instance;
         if (c == null || Minecraft.getInstance().level == null) return;
         if (c.photoWanted) {
@@ -268,7 +281,8 @@ public class CameraApp extends App {
         long now = System.nanoTime();
         if (c.lapse != null) c.lapse.capture(now);
         if (c.recording != null) {
-            c.recording.capture(now); // its frames feed the viewfinder too
+            // Its frames feed the viewfinder too; the mask is placed only for those that are kept.
+            if (c.recording.due(now)) c.recording.capture(now, c.stickers(camera));
             return;
         }
         Phone p = Phone.INSTANCE;
@@ -277,8 +291,10 @@ public class CameraApp extends App {
         livePending = true;
         float aspect = aspect(), z = crop();
         int f = filter;
+        List<Masks.Sticker> stickers = c.stickers(camera);
         Frames.grab(true, img -> Frames.WORKER.execute(() -> {
             try (img) {
+                Masks.paint(img, stickers);
                 NativeImage small = Frames.cut(img, aspect, z, LIVE_HEIGHT);
                 tone(small, f);
                 LIVE.offer(small);
@@ -357,19 +373,24 @@ public class CameraApp extends App {
         private byte[] previous;
         private int width, height;
 
-        void capture(long now) {
+        /** Whether a frame of the video is wanted now and the worker has room for it. */
+        boolean due(long now) {
+            return (now - start) * FPS / 1_000_000_000L >= nextSlot && waiting.get() <= 3;
+        }
+
+        void capture(long now, List<Masks.Sticker> stickers) {
             long slot = (now - start) * FPS / 1_000_000_000L;
-            if (slot < nextSlot || waiting.get() > 3) return;
             nextSlot = slot + 1;
             waiting.incrementAndGet();
             float z = crop();
             int f = filter;
-            Frames.grab(true, img -> Frames.WORKER.execute(() -> add(img, slot, z, f)));
+            Frames.grab(true, img -> Frames.WORKER.execute(() -> add(img, slot, z, f, stickers)));
         }
 
-        private void add(NativeImage img, long slot, float z, int f) {
+        private void add(NativeImage img, long slot, float z, int f, List<Masks.Sticker> stickers) {
             try (img) {
                 if (stopped) return;
+                Masks.paint(img, stickers);
                 NativeImage frame;
                 if (writer == null) {
                     frame = Frames.cut(img, aspect, 1, aspect > 1 ? WIDE_VIDEO_HEIGHT : VIDEO_HEIGHT);
@@ -516,6 +537,10 @@ public class CameraApp extends App {
 
         // Mode row: the last picture, the mode switch, the selfie switch.
         float tx = thumbX(), ty = thumbY();
+        boolean masks = loopDone != null;
+        if (masks) {
+            if (recording == null) maskRow(g);
+        } else {
         Draw.roundRect(g, tx - 0.5f, ty - 0.5f, 31, 31, 8, 0xFF3A3A3C);
         if (last != null && last.tex != null) {
             float s = Math.min(last.w, last.h);
@@ -537,6 +562,7 @@ public class CameraApp extends App {
             if (broad) Draw.centered(g, name, cx, RAIL_MODE_Y + 8 + i * 21, ink2);
             else Draw.centered(g, name, 64 + i * 36, MODE_Y - 4, ink2);
         }
+        }
         float sx = flipX(), sy = flipY();
         boolean front = Selfie.local();
         Draw.circle(g, sx, sy, 15, front ? 0xFFFFD60A : 0xFF2A2A2C);
@@ -546,6 +572,73 @@ public class CameraApp extends App {
 
         long age = System.currentTimeMillis() - flashAt;
         if (age < 350) Draw.rect(g, 0, 0, w, Phone.H, Draw.withAlpha(0xFFFFFF, 1 - age / 350f));
+    }
+
+    /** The masks of the game's thread for this frame: none outside Tik-Tak's camera. */
+    private List<Masks.Sticker> stickers(CameraRenderState camera) {
+        return loopDone == null ? List.of() : Masks.snapshot(Masks.IDS.get(loopMask), camera);
+    }
+
+    private static float maskMid() {
+        return Ui.broad() ? (Phone.W - RAIL) / 2f : (Phone.W - 36) / 2f;
+    }
+
+    private static float maskY() {
+        return Ui.broad() ? Phone.H - 26 : MODE_Y - 5; // clear of Android's buttons
+    }
+
+    private static boolean onMasks(double mx, double my) {
+        return Math.abs(my - maskY()) < 15 && Math.abs(mx - maskMid()) < (Phone.W - (Ui.broad() ? RAIL : 36)) / 2f - 4;
+    }
+
+    private void maskRow(GuiGraphicsExtractor g) {
+        float mid = maskMid(), y = maskY(), reach = (Phone.W - (Ui.broad() ? RAIL : 36)) / 2f - 14;
+        maskSlide += (loopMask - maskSlide) * 0.3f;
+        for (int i = 0; i < Masks.IDS.size(); i++) {
+            float cx = mid + (i - maskSlide) * MASK_STEP;
+            if (Math.abs(cx - mid) > reach) continue;
+            if (i == loopMask) Draw.circle(g, cx, y, 14, 0xFFFFFFFF);
+            Draw.circle(g, cx, y, 12.5f, i == loopMask ? 0xFF3A3A3C : 0xAA1C1C1E);
+            if (i == 0) Draw.centered(g, "∅", cx + 0.5f, y - 4, 0xFFFFFFFF);
+            else Draw.image(g, PhoneModel.smooth(UPhone.id("textures/mask/icon_" + Masks.IDS.get(i) + ".png")),
+                    cx - 11, y - 11, 22, 22, 64, 64);
+        }
+        if (System.currentTimeMillis() - maskNamed < 1500) {
+            String name = tr("uphone.mask." + (loopMask == 0 ? "none" : Masks.IDS.get(loopMask)));
+            float w = Draw.font().width(name) + 12;
+            Draw.roundRect(g, mid - w / 2, TOP_Y + 36, w, 14, 7, 0x99000000);
+            Draw.centered(g, name, mid, TOP_Y + 39, 0xFFFFFFFF);
+        }
+    }
+
+    private void chooseMask(int i) {
+        int to = Math.max(0, Math.min(Masks.IDS.size() - 1, i));
+        if (to == loopMask) return;
+        loopMask = to;
+        maskNamed = System.currentTimeMillis();
+        if (to != 0 && !Selfie.local()) flip(); // a mask is for a face: the camera looks back
+        phone.click();
+    }
+
+    @Override
+    public void drag(double mx, double my) {
+        if (Double.isNaN(maskPress) || Math.abs(mx - maskPress) <= 6 && !maskDragged) return;
+        maskDragged = true;
+        chooseMask(maskFrom - (int) Math.round((mx - maskPress) / MASK_STEP));
+    }
+
+    @Override
+    public void release(double mx, double my) {
+        if (Double.isNaN(maskPress)) return;
+        if (!maskDragged) chooseMask(loopMask + (int) Math.round((maskPress - maskMid()) / MASK_STEP));
+        maskPress = Double.NaN;
+    }
+
+    @Override
+    public boolean scroll(double mx, double my, double amount) {
+        if (loopDone == null || recording != null) return false;
+        chooseMask(loopMask - (int) Math.signum(amount));
+        return true;
     }
 
     private static void pill(GuiGraphicsExtractor g, float x, float y, String label, boolean on) {
@@ -578,6 +671,13 @@ public class CameraApp extends App {
 
     @Override
     public boolean click(double mx, double my) {
+        maskPress = Double.NaN;
+        if (loopDone != null && recording == null && onMasks(mx, my)) {
+            maskPress = mx;
+            maskFrom = loopMask;
+            maskDragged = false;
+            return true;
+        }
         if (recording == null && Draw.inside(mx, my, extraX(0), extraY(0), 24, 14)) {
             timer = (timer + 1) % TIMERS.length;
             phone.click();
@@ -662,6 +762,7 @@ public class CameraApp extends App {
         recording = null;
         Consumer<Path> target = loopDone;
         endLoop();
+        if (target != null) Selfie.release(this); // a mask may have turned the view round
         r.sound.stop();
         saving = true;
         flashAt = System.currentTimeMillis();

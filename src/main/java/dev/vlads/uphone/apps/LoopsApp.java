@@ -1224,6 +1224,10 @@ public class LoopsApp extends App {
     @Override
     public void drag(double mx, double my) {
         if (sheet != null) return;
+        if (page == Page.FILM) { // the camera's row of masks
+            camera().drag(mx, my);
+            return;
+        }
         if (pressed && page == Page.PICK) {
             if (Math.abs(my - pressY) > SWIPE_TAP) pickMoved = true;
             if (pickMoved) pickScroll = clampPick(pickStart - (float) (my - pressY));
@@ -1252,6 +1256,10 @@ public class LoopsApp extends App {
 
     @Override
     public void release(double mx, double my) {
+        if (page == Page.FILM) {
+            camera().release(mx, my);
+            return;
+        }
         if (!pressed) return;
         pressed = false;
         if (page == Page.PICK) {
@@ -1659,6 +1667,7 @@ public class LoopsApp extends App {
 
     @Override
     public boolean scroll(double mx, double my, double amount) {
+        if (page == Page.FILM) return camera().scroll(mx, my, amount);
         if (page == Page.PICK) {
             pickScroll = clampPick(pickScroll - (float) amount * 30);
             return true;

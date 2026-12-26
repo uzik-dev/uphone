@@ -28,7 +28,8 @@ import java.util.Map;
  * world was drawn with: {@link #snapshot} on the game's thread, {@link #paint} on any thread.
  */
 public final class Masks {
-    public static final List<String> IDS = List.of("", "cat", "dog", "crown", "glasses", "mustache", "clown", "hearts", "creeper");
+    public static final List<String> IDS = List.of("", "cat", "dog", "crown", "glasses", "mustache", "clown", "hearts", "creeper",
+            "bunny", "fox", "panda", "pig", "devil", "halo", "tophat", "santa", "flowers", "love", "headphones", "stars");
     private static final float FAR = 32;
     /** The projection the world was last drawn with, the view's bobbing included. */
     private static final Matrix4f PROJECTION = new Matrix4f();
@@ -68,6 +69,24 @@ public final class Masks {
                 part("creeper_front", -s, high, s, 2 * s, 0, 0, all, true), part("creeper_side", s, high, s, 0, 0, -2 * s, all, true),
                 part("creeper_back", s, high, -s, -2 * s, 0, 0, all, true), part("creeper_side", -s, high, -s, 0, 0, 2 * s, all, true),
                 new Part("creeper_top", new Vector3f(-s, high, -s), new Vector3f(2 * s, 0, 0), new Vector3f(0, 0, 2 * s), true)));
+        PARTS.put("bunny", List.of(upright("bunny_ears", -4.5f, 4.5f, 7, 17, 0.5f), face("bunny_face", -3.5f, 3.5f, -0.4f, 3.6f, 4.55f)));
+        PARTS.put("fox", List.of(upright("fox_ears", -5.5f, 5.5f, 7, 12.5f, 1), face("fox_face", -4, 4, -0.2f, 4.3f, 4.55f)));
+        PARTS.put("panda", List.of(upright("panda_ears", -6, 6, 6.5f, 11.5f, 0), face("panda_face", -4, 4, 0, 6, 4.55f)));
+        PARTS.put("pig", List.of(upright("pig_ears", -5.5f, 5.5f, 6.5f, 10.5f, 2), face("pig_snout", -2, 2, 0.6f, 3.2f, 4.65f)));
+        PARTS.put("devil", List.of(upright("devil_horns", -5, 5, 7, 11.5f, 3)));
+        PARTS.put("halo", List.of(flat("halo", 5.5f, 11)));
+        List<Part> hat = new ArrayList<>(sides("hat_side", 3.2f, 13.4f, -5.2f));
+        hat.add(flat("hat_brim", 6, 8.3f));
+        hat.add(flat("hat_top", 3.2f, 13.4f));
+        PARTS.put("tophat", hat);
+        PARTS.put("santa", sides("santa_hat", 4.4f, 15, -8.2f));
+        PARTS.put("flowers", sides("flowers", 4.5f, 9.8f, -2.8f));
+        PARTS.put("love", List.of(face("love_glasses", -4.8f, 4.8f, 1.6f, 5.6f, 4.6f),
+                part("love_temple", 4.55f, 4.75f, 4.5f, 0, 0, -4.5f, -0.6f, true),
+                part("love_temple", -4.55f, 4.75f, 0, 0, 0, 4.5f, -0.6f, true)));
+        PARTS.put("headphones", List.of(upright("phones_band", -5.4f, 5.4f, 4, 10.4f, 0),
+                part("phones_cup", 4.9f, 6, 2.2f, 0, 0, -4.4f, -4.4f, true),
+                part("phones_cup", -4.9f, 6, -2.2f, 0, 0, 4.4f, -4.4f, true)));
     }
 
     private Masks() {
@@ -75,6 +94,17 @@ public final class Masks {
 
     private static Part part(String art, float x, float y, float z, float ux, float uy, float uz, float down, boolean oneSided) {
         return new Part(art, new Vector3f(x, y, z), new Vector3f(ux, uy, uz), new Vector3f(0, down, 0), oneSided);
+    }
+
+    /** Lies level around or over the head, seen from above and below. */
+    private static Part flat(String art, float half, float y) {
+        return new Part(art, new Vector3f(-half, y, -half), new Vector3f(2 * half, 0, 0), new Vector3f(0, 0, 2 * half), false);
+    }
+
+    /** The same picture on the four sides of a box about the head, from {@code top} down. */
+    private static List<Part> sides(String art, float s, float top, float down) {
+        return List.of(part(art, -s, top, s, 2 * s, 0, 0, down, true), part(art, s, top, s, 0, 0, -2 * s, down, true),
+                part(art, s, top, -s, -2 * s, 0, 0, down, true), part(art, -s, top, -s, 0, 0, 2 * s, down, true));
     }
 
     /** Flat on the face: hidden when the head is seen from behind. */
@@ -131,8 +161,8 @@ public final class Masks {
         for (Head h : heads) {
             float px = 0.9375f / 16 * h.player.getScale(); // one skin pixel in blocks
             Vector3f neck = new Vector3f((float) (h.neck.x - eye.x), (float) (h.neck.y - eye.y), (float) (h.neck.z - eye.z));
-            if (mask.equals("hearts")) {
-                hearts(out, m, camera, neck, px);
+            if (mask.equals("hearts") || mask.equals("stars")) {
+                orbit(out, mask.equals("hearts") ? "heart" : "star", m, camera, neck, px);
                 continue;
             }
             float yaw = Mth.rotLerp(pt, h.player.yHeadRotO, h.player.yHeadRot) * Mth.DEG_TO_RAD;
@@ -156,8 +186,8 @@ public final class Masks {
         return out;
     }
 
-    /** Five hearts going round above the head, each turned to the camera. */
-    private static void hearts(List<Sticker> out, Matrix4f m, CameraRenderState camera, Vector3f neck, float px) {
+    /** Five hearts or stars going round above the head, each turned to the camera. */
+    private static void orbit(List<Sticker> out, String art, Matrix4f m, CameraRenderState camera, Vector3f neck, float px) {
         Matrix4f view = camera.viewRotationMatrix;
         Vector3f right = new Vector3f(view.m00(), view.m10(), view.m20()), up = new Vector3f(view.m01(), view.m11(), view.m21());
         double t = System.currentTimeMillis() / 900.0;
@@ -167,7 +197,7 @@ public final class Masks {
             Vector3f at = new Vector3f((float) Math.cos(a) * 6.5f, 10 + (float) Math.sin(a * 2) * 0.8f, (float) Math.sin(a) * 6.5f)
                     .mul(px).add(neck)
                     .add(new Vector3f(right).mul(-size / 2)).add(new Vector3f(up).mul(size / 2));
-            Sticker s = sticker(m, art("heart"), at, new Vector3f(right).mul(size), new Vector3f(up).mul(-size));
+            Sticker s = sticker(m, art(art), at, new Vector3f(right).mul(size), new Vector3f(up).mul(-size));
             if (s != null) out.add(s);
         }
     }
