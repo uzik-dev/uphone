@@ -35,27 +35,22 @@ public class CensorTest {
     public static void main(String[] args) throws Exception {
         CensorMatcher m = new CensorMatcher(true, List.of());
         // exact span, the rest kept
-        same(m, "you fuck off", "you **** off");
-        same(m, "FuCkInG hell", "****InG hell");
-        same(m, "f u c k you", "******* you");
-        same(m, "f.u.c.k", "*******");
-        same(m, "s-h_i-t!", "*******!");
-        same(m, "f\u200Bu\u200Bck", "******");
-        same(m, "fuuuuuck", "********");
-        same(m, "§cfu§lck§r ok", "§c**§l**§r ok");
-        same(m, "ну ты сука, да", "ну ты ****, да");
-        same(m, "😀 shit 😀", "😀 **** 😀");
-        hidden(m, "shit!", "sh1t", "sh!t", "$hit", "a$$", "@ss", "b1tch", "b!tch", "s1ut", "fu¢k fuck", "ＦＵＣＫ", "𝐟𝐮𝐜𝐤",
-                "fúck", "f̶u̶c̶k̶", "fuсk", "fuc k", "fu.ck", "sh.itty", "f*ck", "f u c k i n g", "a s s",
-                "BigFuckBoy", "xX_shit_Xx", "bullshit", "motherfucker", "asshole", "n1gger", "nigga", "niggeeer",
-                "faggot", "retarded", "kys", "cunt", "whore123", "123fuck",
-                "блять", "БЛЯДЬ", "бля", "6ля", "bля", "хуй", "ХУЙНЯ", "нахуй", "на хуй", "по хуй", "похуй",
-                "охуенно", "хуёво", "xyй", "х у й", "я х у й", "х.у.й", "ху-й", "пиздец", "пи3дец", "п и з д а",
-                "еба́ть", "ебать", "заебал", "уебок", "долбоёб", "ебаный", "ёбнутый", "сука", "cyka", "суки!", "cука",
-                "мудак", "пидор", "пид0р", "пидорас", "гандон", "залупа", "дрочить", "шлюха", "говно", "чмо",
-                "хер", "нахер", "херня", "нигер", "хохлы", "жид", "даун", "blyat", "suka", "pizdec", "nahui",
-                "ꜰᴜᴄᴋ", "ʙʟʏᴀᴛ", "ƒuck", "phuck", "fvck", "f0ck", "fukin", "niga", "sh 1 t", "s h 1 t", "x*й", "х*й",
-                "п*зда", "бл*дь", "пиdор", "выебу", "заебу", "отъебись", "наебка", "хули", "a".repeat(70) + "fuck");
+        same(m, "you faggot off", "you ****** off");
+        same(m, "ReTaRdEd hm", "******Ed hm");
+        same(m, "n i g g e r ok", "*********** ok");
+        same(m, "f.a.g.g.o.t", "***********");
+        same(m, "f\u200Ba\u200Bg", "*****");
+        same(m, "niggeeer", "********");
+        same(m, "§cpi§ldor§r ok", "§c**§l***§r ok");
+        same(m, "ну ты пидор, да", "ну ты *****, да");
+        same(m, "😀 kys 😀", "😀 *** 😀");
+        hidden(m, "n1gger", "nigga", "faggot", "retarded", "f4ggot", "ｒｅｔａｒｄ", "BigNiggerBoy", "kys",
+                "пидор", "пид0р", "пидорас", "п и д о р", "пиdор", "педик", "нигер", "хохлы", "жид", "даун", "чурка",
+                "черножопый", "pidor", "a".repeat(70) + "pidor");
+
+        // swearing is allowed on Twitch and stays
+        clean(m, "you fuck off", "shit", "bitch", "asshole", "cunt", "блять", "сука", "хуй", "на хуй", "пиздец",
+                "ебать", "мудак", "говно", "blyat", "suka");
 
         // innocent words and neighbours
         clean(m, "snigger", "sniggering", "Scunthorpe", "class", "classic", "assistant", "assassin", "assess", "bass", "pass", "as is", "grass",
