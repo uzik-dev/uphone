@@ -20,7 +20,7 @@ import java.util.Map;
 
 /**
  * The map picture, drawn as a city map is: flat soft colours for the land and the water, white roads, parks with tree
- * dots, and what players built standing up from the ground with a shadow. One texel is one display unit; a cell of a
+ * dots, and what players built as flat grey-tinted blocks. One texel is one display unit; a cell of a
  * few texels stands for one block column (or a square of them when zoomed out). Places once seen stay on it after
  * their chunks unload.
  */
@@ -43,7 +43,6 @@ final class Terrain {
     private DynamicTexture texture;
     private Level level;
     private long builtAt;
-    private boolean builtTilt;
     private int builtWide;
     private int[] pixels;
     /** World position of the middle of the picture, and texels per block. */
@@ -63,25 +62,36 @@ final class Terrain {
         return (int) (column >> 40 & 255);
     }
 
-    private static long column(int kind, int height, int rise, int color) {
-        return color & 0xFFFFFFL | (long) kind << 24 | (long) (height + 2048 & 4095) << 28 | (long) rise << 40;
+    static int color(long column) {
+        return (int) column & 0xFFFFFF;
+    }
+
+    /** The colour of a building's side, halfway up; kept in 5-6-5 bits. */
+    static int wall(long column) {
+        int c = (int) (column >>> 48);
+        int r = c >> 11 & 31, g = c >> 5 & 63, b = c & 31;
+        return (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
+    }
+
+    private static long column(int kind, int height, int rise, int color, int wall) {
+        int w = (wall >> 8 & 0xF800) | (wall >> 5 & 0x07E0) | (wall >> 3 & 0x001F);
+        return color & 0xFFFFFFL | (long) kind << 24 | (long) (height + 2048 & 4095) << 28 | (long) rise << 40 | (long) w << 48;
     }
 
     /**
      * Redraws when the view moved or the picture is a second old. {@code scale}: texels per block; {@code wide}: the
-     * columns of texels that are in sight; {@code tilt}: buildings stand up.
+     * columns of texels that are in sight.
      */
-    void update(double x, double z, float scale, int wide, boolean tilt) {
+    void update(double x, double z, float scale, int wide) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) return;
         long now = System.currentTimeMillis();
         forget(mc.level);
         wide = Math.min(wide, TW);
-        boolean changed = scale != this.scale || wide > builtWide || tilt != builtTilt
+        boolean changed = scale != this.scale || wide > builtWide
                 || Math.abs(x - centerX) * scale > 14 || Math.abs(z - centerZ) * scale > 14;
         if (now - builtAt < (changed ? 150 : wide > TW / 2 ? 3000 : 1200)) return;
         builtAt = now;
-        builtTilt = tilt;
         builtWide = wide;
         this.scale = scale;
         centerX = Math.floor(x);
@@ -91,7 +101,7 @@ final class Terrain {
             mc.getTextureManager().register(TEXTURE, texture);
             pixels = new int[TW * TH];
         }
-        draw(wide, tilt, mc.player.getBlockY());
+        draw(wide, mc.player.getBlockY());
         NativeImage img = texture.getPixels();
         for (int j = 0; j < TH; j++) for (int i = 0; i < TW; i++) img.setPixel(i, j, pixels[j * TW + i]);
         texture.upload();
@@ -104,7 +114,7 @@ final class Terrain {
         builtAt = 0;
     }
 
-    private void draw(int wide, boolean tilt, int playerY) {
+    private void draw(int wide, int playerY) {
         // A cell is at least two texels: further out one column stands for a square of blocks.
         int blocks = Math.max(1, Math.round(2 / scale));
         int size = Math.max(1, Math.round(scale * blocks));
@@ -117,7 +127,7 @@ final class Terrain {
         boolean roofed = level.dimensionType().hasCeiling();
         for (int j = 0; j < rows; j++) {
             for (int i = 0; i < cols; i++) {
-                Long c = read(pos, fromX + i * blocks, fromZ + j * blocks, roofed, playerY);
+                Long c = column(pos, fromX + i * blocks, fromZ + j * blocks, roofed, playerY);
                 if (c == null) continue;
                 cells[j * cols + i] = c;
                 known[j * cols + i] = true;
@@ -162,48 +172,25 @@ final class Terrain {
                 dot(left + i * size + (hash >>> 8 & 3) - 1, top + j * size + (hash >>> 12 & 3) - 1, Math.max(2, size * 3 / 4), TREE_DOT);
             }
         }
-        // Shadows, then the buildings from north to south, so that the nearer one covers the one behind.
-        int shadow = tilt ? Math.max(2, size) : 0;
-        boolean[] shaded = shadow == 0 ? null : new boolean[TW * TH];
-        for (int j = 0; shaded != null && j < rows; j++) {
-            for (int i = 0; i < cols; i++) {
-                if (!known[j * cols + i] || kind(cells[j * cols + i]) != BUILDING) continue;
-                int x = left + i * size + shadow, y = top + j * size + shadow;
-                for (int v = Math.max(0, y); v < Math.min(TH, y + size); v++) {
-                    for (int u = Math.max(0, x); u < Math.min(TW, x + size); u++) {
-                        if (shaded[v * TW + u]) continue;
-                        shaded[v * TW + u] = true;
-                        pixels[v * TW + u] = lit(pixels[v * TW + u], 84);
-                    }
-                }
-            }
-        }
+        // Then the buildings, over everything flat.
         for (int j = 0; j < rows; j++) {
             for (int i = 0; i < cols; i++) {
                 int at = j * cols + i;
                 if (!known[at] || kind(cells[at]) != BUILDING) continue;
-                long c = cells[at];
                 int x = left + i * size, y = top + j * size;
-                int up = tilt ? up(c, size, blocks) : 0;
-                int roof = mix((int) c & 0xFFFFFF, 0xF2EEE6, 55);
-                if (up > 0) fill(x, y + size - up, size, up, lit(roof, 76));
-                fill(x, y - up, size, size, roof);
+                int roof = mix(color(cells[at]), 0xF2EEE6, 55);
+                fill(x, y, size, size, roof);
                 int edge = lit(roof, 86);
-                if (!joins(cells, known, at - cols, j > 0, c, size, blocks, tilt)) fill(x, y - up, size, 1, edge);
-                if (!joins(cells, known, at - 1, i > 0, c, size, blocks, tilt)) fill(x, y - up, 1, size, edge);
-                if (!joins(cells, known, at + 1, i + 1 < cols, c, size, blocks, tilt)) fill(x + size - 1, y - up, 1, size, edge);
-                if (!joins(cells, known, at + cols, j + 1 < rows, c, size, blocks, tilt)) fill(x, y - up + size - 1, size, 1, edge);
+                if (j == 0 || !house(cells, known, at - cols)) fill(x, y, size, 1, edge);
+                if (i == 0 || !house(cells, known, at - 1)) fill(x, y, 1, size, edge);
+                if (i + 1 >= cols || !house(cells, known, at + 1)) fill(x + size - 1, y, 1, size, edge);
+                if (j + 1 >= rows || !house(cells, known, at + cols)) fill(x, y + size - 1, size, 1, edge);
             }
         }
     }
 
-    /** How many texels a building stands up. */
-    private static int up(long c, int size, int blocks) {
-        return Math.max(1, Math.min(10, rise(c)) * size / (blocks * 2));
-    }
-
-    private static boolean joins(long[] cells, boolean[] known, int at, boolean inside, long c, int size, int blocks, boolean tilt) {
-        return inside && known[at] && kind(cells[at]) == BUILDING && (!tilt || up(cells[at], size, blocks) == up(c, size, blocks));
+    private static boolean house(long[] cells, boolean[] known, int at) {
+        return known[at] && kind(cells[at]) == BUILDING;
     }
 
     private void fill(int x, int y, int w, int h, int argb) {
@@ -240,10 +227,12 @@ final class Terrain {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) return null;
         forget(mc.level);
-        return read(new BlockPos.MutableBlockPos(), x, z, level.dimensionType().hasCeiling(), mc.player.getBlockY());
+        return column(new BlockPos.MutableBlockPos(), x, z, level.dimensionType().hasCeiling(), mc.player.getBlockY());
     }
 
-    private Long read(BlockPos.MutableBlockPos pos, int x, int z, boolean roofed, int playerY) {
+    /** The same for a caller that reads many: the level must be the current one. */
+    Long column(BlockPos.MutableBlockPos pos, int x, int z, boolean roofed, int playerY) {
+        forget(Minecraft.getInstance().level);
         long key = (long) x << 32 | z & 0xFFFFFFFFL;
         if (!level.hasChunk(x >> 4, z >> 4)) return seen.get(key);
         int min = level.getMinY(), y;
@@ -279,7 +268,13 @@ final class Terrain {
             kind = rise <= 1 ? ROAD : BUILDING;
             if (kind == ROAD) rise = 0;
         }
-        long column = column(kind, height, rise, color);
+        int wall = color;
+        if (rise > 1) {
+            BlockState halfway = level.getBlockState(pos.set(x, height + (rise + 1) / 2, z));
+            int side = halfway.getMapColor(level, pos).col;
+            if (side != 0) wall = side;
+        }
+        long column = column(kind, height, rise, color, wall);
         if (seen.size() > MAX_SEEN) seen.clear();
         seen.put(key, column);
         return column;

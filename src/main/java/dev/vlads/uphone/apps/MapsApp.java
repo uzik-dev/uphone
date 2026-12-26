@@ -40,7 +40,10 @@ public class MapsApp extends App {
     private static final int GREEN = 0xFF29B34A;
 
     private final Terrain terrain = new Terrain();
-    private int zoom = 1;
+    /** The same steps in 3D: half a tile's width, in texels of {@link IsoMap}. */
+    private static final int[] HALVES = {10, 7, 5, 3};
+    private final IsoMap iso = new IsoMap(terrain);
+    private int zoom = 1, turn;
     private double centerX, centerZ, dragX, dragY;
     private boolean following = true, sharePage, panning, dragged;
     private float scroll, peopleScroll, listScroll;
@@ -83,7 +86,7 @@ public class MapsApp extends App {
 
     @Override
     public int background() {
-        return sharePage ? Ui.GROUP_BG : 0xFFE4E1D8;
+        return sharePage ? Ui.GROUP_BG : solid() ? 0xFF9DABB7 : 0xFFE4E1D8;
     }
 
     @Override
@@ -218,12 +221,21 @@ public class MapsApp extends App {
         return my >= CARD_Y && (!Ui.broad() || mx < 6 + cardW());
     }
 
-    private float sx(double x) {
-        return Phone.W / 2f + (float) (x - centerX) * ZOOMS[zoom];
+    private static boolean solid() {
+        return PhoneConfig.get().mapTilt;
     }
 
-    private float sy(double z) {
-        return H / 2f + (float) (z - centerZ) * ZOOMS[zoom];
+    /** Where the middle of block (x, z) is on the screen, at its height in 3D. */
+    private float[] spot(double x, double z) {
+        if (!solid()) {
+            return new float[]{Phone.W / 2f + (float) (x - centerX) * ZOOMS[zoom], H / 2f + (float) (z - centerZ) * ZOOMS[zoom]};
+        }
+        Long c = terrain.at((int) Math.floor(x), (int) Math.floor(z));
+        double y = c == null ? iso.baseY : Terrain.height(c) + Terrain.rise(c) + 1;
+        float[] p = IsoMap.project(x, y, z, centerX, centerZ, iso.baseY, HALVES[zoom], turn);
+        p[0] += Phone.W / 2f;
+        p[1] += H / 2f;
+        return p;
     }
 
     // ---- drawing ----
@@ -246,10 +258,20 @@ public class MapsApp extends App {
             centerX = friend ? picked.x + 0.5 : me.getX();
             centerZ = friend ? picked.z + 0.5 : me.getZ();
         }
-        terrain.update(centerX, centerZ, ZOOMS[zoom], (int) Phone.W + 48, PhoneConfig.get().mapTilt); // a margin for panning
-        float k = ZOOMS[zoom] / terrain.scale;
-        Draw.image(g, Terrain.TEXTURE, sx(terrain.centerX) - Terrain.TW / 2f * k, sy(terrain.centerZ) - Terrain.TH / 2f * k,
-                Terrain.TW * k, Terrain.TH * k, Terrain.TW, Terrain.TH);
+        if (solid()) {
+            iso.update(centerX, centerZ, HALVES[zoom], turn, (int) Phone.W + 48, H + 48); // a margin for panning
+            if (iso.ready()) {
+                float[] at = IsoMap.project(iso.centerX, iso.baseY, iso.centerZ, centerX, centerZ, iso.baseY, iso.half, iso.turn);
+                float w = iso.width() / (float) IsoMap.SS, h = iso.height() / (float) IsoMap.SS;
+                Draw.image(g, IsoMap.TEXTURE, Phone.W / 2f + at[0] - w / 2, H / 2f + at[1] - h / 2, w, h, iso.width(), iso.height());
+            }
+        } else {
+            terrain.update(centerX, centerZ, ZOOMS[zoom], (int) Phone.W + 48);
+            float k = ZOOMS[zoom] / terrain.scale;
+            float[] at = spot(terrain.centerX, terrain.centerZ);
+            Draw.image(g, Terrain.TEXTURE, at[0] - Terrain.TW / 2f * k, at[1] - Terrain.TH / 2f * k,
+                    Terrain.TW * k, Terrain.TH * k, Terrain.TW, Terrain.TH);
+        }
         if (routing) {
             follow(me);
             if (routing) drawWay(g, me);
@@ -257,7 +279,8 @@ public class MapsApp extends App {
 
         boolean latest = true; // the newest death comes first among the pins
         for (PlacesApp.Pin pin : ((PlacesApp) Apps.PLACES).pins()) {
-            float x = sx(pin.x() + 0.5), y = sy(pin.z() + 0.5);
+            float[] p = spot(pin.x() + 0.5, pin.z() + 0.5);
+            float x = p[0], y = p[1];
             if (pin.death()) {
                 if (latest) { // off the map it waits at the edge, as a friend does
                     x = edgeX(x);
@@ -275,12 +298,17 @@ public class MapsApp extends App {
         }
 
         // Where I am and where I look: up on the map is north.
-        float px = sx(me.getX()), py = sy(me.getZ());
+        float[] mine = spot(me.getX(), me.getZ()), ahead;
+        double yaw = Math.toRadians(me.getYRot()), lookX = -Math.sin(yaw), lookZ = Math.cos(yaw);
+        if (solid()) ahead = IsoMap.project(lookX, 0, lookZ, 0, 0, 0, HALVES[zoom], turn);
+        else ahead = new float[]{(float) lookX, (float) lookZ};
+        float px = mine[0], py = mine[1];
         Draw.circle(g, px, py, 11, 0x330A84FF);
         Matrix3x2fStack pose = g.pose();
         pose.pushMatrix();
         pose.translate(px, py);
-        pose.rotate((float) Math.toRadians(me.getYRot() + 180));
+        pose.rotate((float) (Math.atan2(ahead[1], ahead[0]) + Math.PI / 2));
+        for (int i = 0; i < 7; i++) Draw.rect(g, -1.7f - i * 0.5f, -13 + i * 1.5f, 3.4f + i, 2.5f, 0xFFFFFFFF); // an edge, for dark land
         for (int i = 0; i < 7; i++) Draw.rect(g, -0.7f - i * 0.5f, -12 + i * 1.5f, 1.4f + i, 1.5f, Ui.BLUE);
         pose.popMatrix();
         Draw.circle(g, px, py, 6, 0xFFFFFFFF);
@@ -289,8 +317,9 @@ public class MapsApp extends App {
         for (Friend f : Locations.friends()) {
             if (!here(f)) continue;
             // A friend off the map waits at its edge.
-            float x = edgeX(sx(f.x() + 0.5));
-            float y = edgeY(x, sy(f.z() + 0.5));
+            float[] p = spot(f.x() + 0.5, f.z() + 0.5);
+            float x = edgeX(p[0]);
+            float y = edgeY(x, p[1]);
             boolean on = picked != null && f.nick().equalsIgnoreCase(picked.nick);
             Draw.circle(g, x, y, 13, on ? GREEN : 0xFFFFFFFF);
             Avatar.player(g, f.nick(), x - 11, y - 11, 22, on ? GREEN : 0xFFFFFFFF);
@@ -298,7 +327,8 @@ public class MapsApp extends App {
         }
 
         if (picked != null && picked.nick == null) {
-            float x = sx(picked.x + 0.5), y = sy(picked.z + 0.5);
+            float[] p = spot(picked.x + 0.5, picked.z + 0.5);
+            float x = p[0], y = p[1];
             Draw.circle(g, x, y - 14, 9, Ui.BLUE);
             Draw.rect(g, x - 1.5f, y - 7, 3, 7, Ui.BLUE);
             Draw.circle(g, x, y - 14, 3.5f, 0xFFFFFFFF);
@@ -317,7 +347,7 @@ public class MapsApp extends App {
         String[] chips = chips();
         float cx = 10;
         for (int i = 0; i < chips.length; i++) {
-            boolean on = i == 2 ? PhoneConfig.get().mapTilt : listing == i + 1;
+            boolean on = i >= 2 ? (i == 3) == solid() : listing == i + 1;
             float cw = chipW(chips[i]);
             Draw.roundRect(g, cx, CHIP_Y, cw, 16, 8, on ? Ui.BLUE : 0xF2FFFFFF);
             Draw.centered(g, chips[i], cx + cw / 2, CHIP_Y + 4, on ? 0xFFFFFFFF : Ui.LABEL);
@@ -329,11 +359,12 @@ public class MapsApp extends App {
         Draw.roundRect(g, Phone.W - 10 - pw, pillY(), pw, 16, 8, count == 0 ? 0xF2FFFFFF : GREEN);
         Draw.centered(g, seen, Phone.W - 10 - pw / 2, pillY() + 4, count == 0 ? Ui.BLUE : 0xFFFFFFFF);
 
-        // Zoom and "where am I".
-        String[] tools = {"+", "−", "◎"};
-        for (int i = 0; i < 3; i++) {
+        // Zoom, "where am I" and, in 3D, a quarter turn to see behind the houses.
+        for (int i = 0; i < tools(); i++) {
             Draw.circle(g, Phone.W - 20, toolY(i), 11, 0xF2FFFFFF);
-            if (i < 2) {
+            if (i == 3) {
+                Draw.centered(g, "90°", Phone.W - 19, toolY(i) - 4, Ui.BLUE);
+            } else if (i < 2) {
                 Draw.rect(g, Phone.W - 25, toolY(i) - 1, 10, 2, Ui.LABEL);
                 if (i == 0) Draw.rect(g, Phone.W - 21, toolY(i) - 5, 2, 10, Ui.LABEL);
             } else {
@@ -349,7 +380,7 @@ public class MapsApp extends App {
     }
 
     private String[] chips() {
-        return new String[]{tr("uphone.maps.places"), tr("uphone.maps.friends"), "3D"};
+        return new String[]{tr("uphone.maps.places"), tr("uphone.maps.friends"), "2D", "3D"};
     }
 
     private static float chipW(String s) {
@@ -485,11 +516,23 @@ public class MapsApp extends App {
     private void drawWay(GuiGraphicsExtractor g, LocalPlayer me) {
         List<double[]> way = way(me);
         Matrix3x2fStack pose = g.pose();
+        if (solid()) { // over hills the line follows the ground
+            List<double[]> fine = new ArrayList<>();
+            for (int i = 1; i < way.size(); i++) {
+                double[] a = way.get(i - 1), b = way.get(i);
+                int n = (int) Math.max(1, Math.min(200, Math.hypot(b[0] - a[0], b[1] - a[1]) / 3));
+                for (int j = 0; j < n; j++) fine.add(new double[]{a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n});
+            }
+            fine.add(way.getLast());
+            way = fine;
+        }
+        List<float[]> points = new ArrayList<>();
+        for (double[] p : way) points.add(spot(p[0], p[1]));
         for (int pass = 0; pass < 2; pass++) {
             float wide = pass == 0 ? 6 : 3.5f;
             int color = pass == 0 ? 0xFFFFFFFF : Ui.BLUE;
             for (int i = 1; i < way.size(); i++) {
-                float x0 = sx(way.get(i - 1)[0]), y0 = sy(way.get(i - 1)[1]), x1 = sx(way.get(i)[0]), y1 = sy(way.get(i)[1]);
+                float x0 = points.get(i - 1)[0], y0 = points.get(i - 1)[1], x1 = points.get(i)[0], y1 = points.get(i)[1];
                 if (Math.max(x0, x1) < -8 || Math.min(x0, x1) > Phone.W + 8 || Math.max(y0, y1) < -8 || Math.min(y0, y1) > H + 8)
                     continue;
                 float len = (float) Math.hypot(x1 - x0, y1 - y0);
@@ -512,6 +555,10 @@ public class MapsApp extends App {
     private static float edgeY(float x, float y) {
         float lowest = Ui.broad() && x > cardW() + 22 ? H - 28 : CARD_Y - 16; // beside the card there is more room
         return Math.max(CHIP_Y + 34, Math.min(lowest, y));
+    }
+
+    private static int tools() {
+        return solid() ? 4 : 3;
     }
 
     private static float toolY(int i) {
@@ -647,8 +694,8 @@ public class MapsApp extends App {
         for (int i = 0; i < chips.length; i++) {
             float cw = chipW(chips[i]);
             if (Draw.inside(mx, my, cx, CHIP_Y, cw, 16)) {
-                if (i == 2) {
-                    PhoneConfig.get().mapTilt = !PhoneConfig.get().mapTilt;
+                if (i >= 2) {
+                    PhoneConfig.get().mapTilt = i == 3;
                     PhoneConfig.get().save();
                 } else {
                     boolean was = listing == i + 1;
@@ -666,11 +713,12 @@ public class MapsApp extends App {
             phone.click();
             return true;
         }
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < tools(); i++) {
             if (Math.hypot(mx - (Phone.W - 20), my - toolY(i)) < 13) {
                 if (i == 0) zoom = Math.max(0, zoom - 1);
                 else if (i == 1) zoom = Math.min(ZOOMS.length - 1, zoom + 1);
-                else following = true;
+                else if (i == 2) following = true;
+                else turn = (turn + 1) & 3;
                 phone.click();
                 return true;
             }
@@ -736,7 +784,9 @@ public class MapsApp extends App {
     /** A tap on the land: the friend or the place under the finger, or else that very spot. */
     private void tap(double mx, double my) {
         for (Friend f : Locations.friends()) {
-            if (!here(f) || Math.hypot(mx - sx(f.x() + 0.5), my - sy(f.z() + 0.5)) > 14) continue;
+            if (!here(f)) continue;
+            float[] p = spot(f.x() + 0.5, f.z() + 0.5);
+            if (Math.hypot(mx - p[0], my - p[1]) > 14) continue;
             drop();
             following = false;
             picked = new Spot(PhoneConfig.nameOf(f.nick()), f.x(), f.z(), true, f.nick());
@@ -745,8 +795,15 @@ public class MapsApp extends App {
         }
         Spot spot = null;
         for (PlacesApp.Pin pin : ((PlacesApp) Apps.PLACES).pins()) {
-            if (Math.hypot(mx - sx(pin.x() + 0.5), my - (sy(pin.z() + 0.5) - 6)) <= 12)
+            float[] p = spot(pin.x() + 0.5, pin.z() + 0.5);
+            if (Math.hypot(mx - p[0], my - (p[1] - 6)) <= 12)
                 spot = new Spot(pin.name(), pin.x(), pin.z(), true, null);
+        }
+        if (spot == null && solid()) { // the block seen under the finger; the sky is not a place
+            float[] at = IsoMap.project(iso.centerX, iso.baseY, iso.centerZ, centerX, centerZ, iso.baseY, iso.half, iso.turn);
+            int[] hit = iso.pick(mx - Phone.W / 2f - at[0], my - H / 2f - at[1]);
+            if (hit == null) return;
+            spot = new Spot(tr("uphone.maps.point"), hit[0], hit[1], false, null);
         }
         if (spot == null) {
             spot = new Spot(tr("uphone.maps.point"), (int) Math.floor(centerX + (mx - Phone.W / 2f) / ZOOMS[zoom]),
@@ -764,8 +821,14 @@ public class MapsApp extends App {
         if (!dragged && Math.hypot(mx - dragX, my - dragY) < 3) return; // a shaky tap is not a pan
         dragged = true;
         following = false;
-        centerX -= (mx - dragX) / ZOOMS[zoom];
-        centerZ -= (my - dragY) / ZOOMS[zoom];
+        if (solid()) {
+            double[] by = IsoMap.ground(mx - dragX, my - dragY, HALVES[zoom], turn);
+            centerX -= by[0];
+            centerZ -= by[1];
+        } else {
+            centerX -= (mx - dragX) / ZOOMS[zoom];
+            centerZ -= (my - dragY) / ZOOMS[zoom];
+        }
         dragX = mx;
         dragY = my;
     }
