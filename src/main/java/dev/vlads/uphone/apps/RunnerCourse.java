@@ -10,7 +10,8 @@ import java.util.Random;
  */
 final class RunnerCourse {
     static final float FAR = 60, TRAIN_TOP = 2.2f, RAMP = 4, AIR = 4.4f;
-    private static final float GRAVITY = 24, JUMP = 8.5f, HIGH_JUMP = 11.8f, ROLL = 0.7f, CHASE = 6;
+    static final float ROLL = 0.7f;
+    private static final float GRAVITY = 24, JUMP = 8.5f, HIGH_JUMP = 11.8f, CHASE = 6;
     static final int TRAIN = 0, FENCE = 1, HAY = 2, GATE = 3, EMERALD = 4, MAGNET = 5, ELYTRA = 6, BOOTS = 7, DOUBLE = 8;
     static final float[] LASTS = {0, 0, 0, 0, 0, 10, 7, 10, 10};
     static final float BOARD = 15;
@@ -38,6 +39,8 @@ final class RunnerCourse {
     final List<Thing> things = new ArrayList<>();
     final Random random;
     int lane;
+    /** How long the roll now under way has been going, for drawing it. */
+    float tumble;
     float x, y, rise, roll, floor, speed, distance, safe, chase, shake;
     float magnet, elytra, boots, twice, board;
     double points;
@@ -98,6 +101,7 @@ final class RunnerCourse {
 
     void duck() {
         if (elytra > 0) return;
+        if (roll <= 0) tumble = 0;
         roll = ROLL;
         if (!grounded()) rise = Math.min(rise, -14); // down at once from a jump
     }
@@ -124,6 +128,7 @@ final class RunnerCourse {
         points += moved * (twice > 0 ? 2 : 1);
         x += (lane - x) * Math.min(1, dt * 13);
         roll = Math.max(0, roll - dt);
+        tumble += dt;
         safe = Math.max(0, safe - dt);
         chase = Math.max(0, chase - dt);
         shake = Math.max(0, shake - dt);

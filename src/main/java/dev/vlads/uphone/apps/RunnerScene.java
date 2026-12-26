@@ -236,7 +236,10 @@ final class RunnerScene {
         material = RunnerLight.SOLID;
         boolean blink = run.safe > 0 && run.elytra <= 0 && (int) (clock * 12) % 2 == 0;
         shadow(run.x * LANE, run.floor);
-        if (run.board > 0) hoverboard(run.x * LANE, run.y, clock);
+        if (run.board > 0 && run.elytra <= 0) { // in flight it is put away
+            hoverboard(run.x * LANE, run.y, (run.lane * LANE - run.x * LANE) * 0.3f,
+                    run.grounded() ? 0 : Math.max(-0.3f, Math.min(0.3f, -run.rise * 0.035f)), clock);
+        }
         material = RunnerLight.FIGURE;
         if (!blink) runner(run, skin(skinPicture), slim, clock);
         material = RunnerLight.SOLID;
@@ -901,25 +904,37 @@ final class RunnerScene {
 
     // ---- the figures ----
 
-    /** A turn about the sideways axis through {@code py, pz}, and where the whole figure then stands. */
-    private record Pose(float ox, float oy, float oz, float py, float pz, float angle, float at, float swing) {
-        Pose(float ox, float oy, float oz, float py, float angle) {
-            this(ox, oy, oz, py, 0, angle, 0, 0);
+    /**
+     * Where a point of a figure's own space ends up. Each turn is done first, about its own point, and then everything
+     * it hangs from, so a knee follows its hip and the hip follows the body.
+     */
+    private interface Pose {
+        float[] place(float x, float y, float z);
+
+        static Pose stand(float ox, float oy, float oz) {
+            return (x, y, z) -> new float[]{ox + x, oy + y, oz + z};
         }
 
-        /** A limb's own swing inside this pose: about a point {@code height} up, before the whole figure turns. */
-        Pose joint(float height, float turn) {
-            return new Pose(ox, oy, oz, py, pz, angle, height, turn);
+        /** About the sideways axis through {@code py, pz}: a positive turn tips what is above it forward. */
+        default Pose spin(float py, float pz, float turn) {
+            float c = (float) Math.cos(turn), s = (float) Math.sin(turn);
+            return (x, y, z) -> place(x, py + (y - py) * c - (z - pz) * s, pz + (y - py) * s + (z - pz) * c);
         }
 
-        float[] place(float x, float y, float z) {
-            if (swing != 0) {
-                float c = (float) Math.cos(swing), s = (float) Math.sin(swing), dy = y - at, dz = z;
-                y = at + dy * c - dz * s;
-                z = dy * s + dz * c;
-            }
-            float c = (float) Math.cos(angle), s = (float) Math.sin(angle), dy = y - py, dz = z - pz;
-            return new float[]{ox + x, oy + py + dy * c - dz * s, oz + pz + dy * s + dz * c};
+        default Pose joint(float height, float turn) {
+            return spin(height, 0, turn);
+        }
+
+        /** About the axis along the line through {@code px, py}: an arm lifting out to the side, a lean into a turn. */
+        default Pose spread(float px, float py, float turn) {
+            float c = (float) Math.cos(turn), s = (float) Math.sin(turn);
+            return (x, y, z) -> place(px + (x - px) * c - (y - py) * s, py + (x - px) * s + (y - py) * c, z);
+        }
+
+        /** About the upright axis through the middle. */
+        default Pose yaw(float turn) {
+            float c = (float) Math.cos(turn), s = (float) Math.sin(turn);
+            return (x, y, z) -> place(x * c + z * s, y, z * c - x * s);
         }
     }
 
@@ -929,16 +944,24 @@ final class RunnerScene {
      */
     private void limb(Tex t, Pose pose, float unit, float x, float y, float z, float bw, float bh, float bd, float u, float v,
                       float puff) {
+        limb(t, pose, unit, x, y, z, bw, bh, bd, u, v, puff, 0);
+    }
+
+    /** {@code drop}: this box is a lower part of its limb, so its sides start that many pixels down the picture. */
+    private void limb(Tex t, Pose pose, float unit, float x, float y, float z, float bw, float bh, float bd, float u, float v,
+                      float puff, float drop) {
         float x0 = (x - puff) * unit, x1 = (x + bw + puff) * unit, y0 = (y - puff) * unit, y1 = (y + bh + puff) * unit;
         float z0 = (z - puff) * unit, z1 = (z + bd + puff) * unit, k = t.w / 64f;
-        // Behind, the two sides, the top and the front, each as the skin's layout has it.
-        side(t, pose.place(x0, y1, z0), pose.place(x1, y1, z0), pose.place(x0, y0, z0), k, u + 2 * bd + bw, v + bd, bw, bh, 1);
-        side(t, pose.place(x1, y1, z0), pose.place(x1, y1, z1), pose.place(x1, y0, z0), k, u, v + bd, bd, bh, 0.72f);
-        side(t, pose.place(x0, y1, z1), pose.place(x0, y1, z0), pose.place(x0, y0, z1), k, u + bd + bw, v + bd, bd, bh, 0.72f);
+        // Behind, the two sides, the top, the front and the sole, each as the skin's layout has it.
+        side(t, pose.place(x0, y1, z0), pose.place(x1, y1, z0), pose.place(x0, y0, z0), k, u + 2 * bd + bw, v + bd + drop, bw, bh, 1);
+        side(t, pose.place(x1, y1, z0), pose.place(x1, y1, z1), pose.place(x1, y0, z0), k, u, v + bd + drop, bd, bh, 0.72f);
+        side(t, pose.place(x0, y1, z1), pose.place(x0, y1, z0), pose.place(x0, y0, z1), k, u + bd + bw, v + bd + drop, bd, bh, 0.72f);
         flipped = true; // the top's picture is laid so that its normal would point down
         side(t, pose.place(x1, y1, z1), pose.place(x0, y1, z1), pose.place(x1, y1, z0), k, u + bd, v, bw, bd, 1.12f);
         flipped = false;
-        side(t, pose.place(x1, y1, z1), pose.place(x0, y1, z1), pose.place(x1, y0, z1), k, u + bd, v + bd, bw, bh, 0.9f);
+        side(t, pose.place(x1, y1, z1), pose.place(x0, y1, z1), pose.place(x1, y0, z1), k, u + bd, v + bd + drop, bw, bh, 0.9f);
+        // Seen when a leg or a hand trails back in flight or turns over in a roll: without it the box is hollow.
+        side(t, pose.place(x0, y0, z0), pose.place(x1, y0, z0), pose.place(x0, y0, z1), k, u + bd + bw, v, bw, bd, 0.6f);
     }
 
     private void side(Tex t, float[] o, float[] along, float[] down, float k, float u, float v, float du, float dv, float light) {
@@ -947,33 +970,119 @@ final class RunnerScene {
         face(o, a, b, t, u * k, v * k, du * k - 0.01f, dv * k - 0.01f, light);
     }
 
-    /** A glowing deck under the runner's feet, with a trail of light behind. */
-    private void hoverboard(float x, float y, float clock) {
-        float lift = y + 0.05f + 0.03f * (float) Math.sin(clock * 9);
-        Tex deck = block("black_concrete"), top = block("orange_concrete"), light = flat(0xFF46E0FF);
-        box(x - 0.42f, lift, -0.55f, x + 0.42f, lift + 0.12f, 0.55f, top, deck);
-        box(x - 0.3f, lift, 0.55f, x + 0.3f, lift + 0.12f, 0.72f, top, deck);
-        lamp(x - 0.46f, lift - 0.02f, -0.6f, x - 0.36f, lift + 0.08f, 0.55f, light);
-        lamp(x + 0.36f, lift - 0.02f, -0.6f, x + 0.46f, lift + 0.08f, 0.55f, light);
-        for (int i = 0; i < 4; i++) {
-            float k = (clock * 3 + i * 0.25f) % 1, size = 0.09f * (1 - k);
-            float side = i % 2 == 0 ? -0.3f : 0.3f;
-            lamp(x + side - size, lift - size, -0.65f - k * 1.2f - size, x + side + size, lift + size, -0.65f - k * 1.2f, light);
+    /** A box set any way up: its top, its back, its sides and its front. */
+    private void slab(Pose pose, float x0, float y0, float z0, float x1, float y1, float z1, Tex top, Tex edge) {
+        float[] a = pose.place(x0, y1, z0), b = pose.place(x1, y1, z0), c = pose.place(x0, y1, z1), d = pose.place(x1, y1, z1);
+        float[] e = pose.place(x0, y0, z0), f = pose.place(x1, y0, z0), g = pose.place(x0, y0, z1), h = pose.place(x1, y0, z1);
+        float wide = (x1 - x0) * top.w, deep = (z1 - z0) * top.h;
+        side(edge, a, b, e, 1, 0, 0, (x1 - x0) * edge.w, (y1 - y0) * edge.h, 0.86f);
+        side(edge, b, d, f, 1, 0, 0, (z1 - z0) * edge.w, (y1 - y0) * edge.h, 0.7f);
+        side(edge, c, a, g, 1, 0, 0, (z1 - z0) * edge.w, (y1 - y0) * edge.h, 0.7f);
+        side(edge, d, c, h, 1, 0, 0, (x1 - x0) * edge.w, (y1 - y0) * edge.h, 0.9f);
+        flipped = true;
+        side(top, d, c, b, 1, 0, 0, wide, deep, 1.1f);
+        flipped = false;
+    }
+
+    private void glow(Pose pose, float x0, float y0, float z0, float x1, float y1, float z1, int color) {
+        emissive = true;
+        Tex t = flat(color);
+        slab(pose, x0, y0, z0, x1, y1, z1, t, t);
+        emissive = false;
+    }
+
+    /** The deck in pieces from tail to nose: where each starts and ends, half its width, and how far it kicks up. */
+    private static final float[][] DECK = {{-0.8f, -0.66f, 0.2f, 0.09f}, {-0.66f, -0.5f, 0.31f, 0.03f},
+            {-0.5f, 0.5f, 0.37f, 0}, {0.5f, 0.68f, 0.31f, 0.02f}, {0.68f, 0.82f, 0.22f, 0.07f}, {0.82f, 0.93f, 0.12f, 0.13f}};
+
+    /**
+     * The hoverboard: a shaped deck with a racing stripe, grip pads and lit rails, two thrusters under it and a trail
+     * behind. It leans into a change of line and lifts its nose in a jump.
+     */
+    private void hoverboard(float x, float y, float bank, float pitch, float clock) {
+        float lift = y + 0.1f + 0.025f * (float) Math.sin(clock * 9);
+        Pose p = Pose.stand(x, lift, 0).spread(0, 0, bank).spin(0, 0, pitch);
+        Tex edge = block("black_concrete"), top = block("orange_concrete"), grip = block("gray_concrete");
+        for (float[] d : DECK) {
+            slab(p, -d[2], d[3], d[0], d[2], d[3] + 0.07f, d[1], top, edge);
+            glow(p, -0.035f, d[3] + 0.07f, d[0] + 0.02f, 0.035f, d[3] + 0.078f, d[1] - 0.02f, 0xFF46E0FF);
+        }
+        for (float at = -0.34f; at < 0.4f; at += 0.5f) slab(p, -0.28f, 0.07f, at, 0.28f, 0.085f, at + 0.18f, grip, grip);
+        for (int s = -1; s <= 1; s += 2) {
+            glow(p, s * 0.37f - 0.02f, 0.015f, -0.46f, s * 0.37f + 0.02f, 0.055f, 0.46f, 0xFF46E0FF);
+        }
+        for (int i = -1; i <= 1; i += 2) { // the thrusters and their flames
+            float z = i * 0.42f, flick = 0.03f * (float) Math.sin(clock * 31 + i * 2);
+            slab(p, -0.2f, -0.06f, z - 0.13f, 0.2f, 0, z + 0.13f, edge, edge);
+            glow(p, -0.22f, -0.085f, z - 0.15f, 0.22f, -0.06f, z + 0.15f, 0xFFFF4FD8);
+            glow(p, -0.11f, -0.14f - flick, z - 0.07f, 0.11f, -0.085f, z + 0.07f, 0xFFBFF4FF);
+        }
+        for (int i = 0; i < 6; i++) {
+            float k = (clock * 2.6f + i / 6f) % 1, size = 0.06f * (1 - k), side = i % 2 == 0 ? -0.24f : 0.24f;
+            glow(p, side - size, -size, -0.82f - k * 1.3f - size * 3, side + size, size, -0.82f - k * 1.3f,
+                    i % 4 < 2 ? 0xFF46E0FF : 0xFFFF4FD8);
         }
     }
 
+    private static float ease(float k) {
+        k = Math.max(0, Math.min(1, k));
+        return k * k * (3 - 2 * k);
+    }
+
     private void runner(RunnerCourse run, Tex s, boolean slim, float clock) {
-        boolean surfing = run.board > 0 && run.grounded();
-        float unit = 1.8f / 32, x = run.x * LANE, y = run.y + (run.board > 0 ? 0.18f : 0);
-        float stride = run.distance * 2.1f;
-        boolean air = !run.grounded(), fly = run.elytra > 0, roll = run.rolling() && !air;
-        float legs = air ? 0.5f : surfing ? 0.28f : (float) Math.sin(stride) * 0.95f;
-        float bob = air || roll || surfing ? 0 : Math.abs((float) Math.cos(stride)) * 0.06f;
-        // Over and over while rolling, lying forward in flight.
-        float turn = roll || air && run.rolling() ? -(run.roll * 13) : fly ? -1.25f : -0.08f;
-        float shrink = run.rolling() ? 0.62f : 1;
-        unit *= shrink;
-        Pose body = new Pose(x, y + bob, 0, 14 * unit, turn);
+        boolean fly = run.elytra > 0, riding = run.board > 0 && !fly, air = !run.grounded() && !fly;
+        float unit = 1.8f / 32, x = run.x * LANE, y = run.y + (riding ? 0.18f : 0);
+        float stride = run.distance * 2.1f, bank = (run.lane * LANE - run.x * LANE) * 0.3f;
+        // How far into a roll (0 to 1 over its whole length), and how tightly the body is curled for it.
+        // The turn is made once; a swipe during it only keeps the body down longer.
+        float phase = run.rolling() ? Math.min(1, run.tumble / RunnerCourse.ROLL) : 0;
+        float curl = run.rolling() ? ease(Math.min(phase / 0.2f, run.roll / RunnerCourse.ROLL / 0.22f)) : 0;
+        float flight = fly ? ease(Math.min((RunnerCourse.LASTS[RunnerCourse.ELYTRA] - run.elytra) / 0.4f, run.elytra / 0.4f)) : 0;
+
+        float legs = air ? 0.5f : (float) Math.sin(stride) * 0.95f;
+        float hip = 0, knee = 0, open = 0, bend = 0, nod = 0, twist = 0;
+        float reach = 0, out = 0; // the arms: forward or back, and away from the body
+        Pose root;
+        if (riding) { // side on, knees soft, arms out for balance; a roll is a low crouch over the deck
+            float low = Math.max(curl, air ? 0.45f : 0);
+            hip = -0.5f - low * 1.1f;
+            knee = 0.95f + low * 1.35f;
+            open = 0.2f;
+            bend = 0.3f + low * 0.55f;
+            nod = -bend * 0.7f;
+            twist = 1.15f;
+            legs = 0;
+            out = 1.15f - low * 0.5f;
+            reach = -0.15f - low * 0.6f;
+            float sink = (12 - 6 * (float) (Math.cos(hip) + Math.cos(hip + knee))) * unit;
+            root = Pose.stand(x, y - sink, 0).spread(0, sink, bank).yaw(twist);
+        } else if (fly) { // flat out, head first, the feet trailing
+            legs = (float) Math.sin(clock * 7) * 0.12f * flight;
+            knee = 0.25f * flight;
+            nod = -0.85f * flight;
+            reach = 0.25f * flight;
+            out = 0.3f * flight;
+            float bob = (float) Math.sin(clock * 3) * 0.06f, sway = (float) Math.sin(clock * 1.7f) * 0.05f;
+            root = Pose.stand(x, y + bob, 0).spread(0, 16 * unit, bank * 1.4f + sway).spin(16 * unit, 0, 1.2f * flight);
+        } else if (run.rolling()) { // tucked into a ball, one turn over
+            unit *= 1 - 0.18f * curl;
+            legs *= 1 - curl;
+            hip = -1.7f * curl;
+            knee = 2.3f * curl;
+            bend = 1.0f * curl;
+            nod = 0.55f * curl;
+            reach = -1.3f * curl;
+            out = 0.1f * curl;
+            float turn = (float) (Math.PI * 2) * ease(phase);
+            root = Pose.stand(x, y - 5.5f * unit * curl, -6 * unit * curl).spin(15 * unit, 6 * unit * curl, turn);
+        } else {
+            float bob = air ? 0 : Math.abs((float) Math.cos(stride)) * 0.06f;
+            root = Pose.stand(x, y + bob, 0).spin(14 * unit, 0, -0.08f);
+        }
+
+        Pose torso = root.joint(12 * unit, bend);
+        // On the board the body stands side on, and the head still looks where it is going.
+        Pose head = torso.yaw(-twist * 0.8f).joint(24 * unit, nod);
         int arm = slim && s.h >= 64 ? 3 : 4;
         boolean modern = s.h * 64 / s.w >= 64;
         for (int layer = 0; layer < 2; layer++) {
@@ -981,37 +1090,73 @@ final class RunnerScene {
             if (layer == 1 && !modern) break;
             // Legs swing from the hips, arms from the shoulders, against each other.
             for (int side = -1; side <= 1; side += 2) {
-                float swing = side * legs * (run.rolling() ? 0 : 1);
                 // Seen from behind, the player's left is the viewer's left. An old 64 by 32 skin has one leg and one arm.
                 float u = side < 0 && modern && layer == 0 ? 16 : 0;
                 float v = side < 0 ? modern ? 48 : 16 : layer == 0 ? 16 : 32;
-                limb(s, body.joint(12 * unit, swing), unit, side < 0 ? -4 : 0, 0, -2, 4, 12, 4, u, v, puff);
-                float raise = fly ? 2.7f : run.rolling() ? 0.9f : air ? -2.2f : surfing ? side * 0.5f : -swing * 0.9f;
+                float lx = side < 0 ? -4 : 0;
+                Pose thigh = root.spread(side * 2 * unit, 12 * unit, side * open).joint(12 * unit, hip + side * legs);
+                Pose shin = thigh.joint(6 * unit, knee);
+                limb(s, thigh, unit, lx, 6, -2, 4, 6, 4, u, v, puff);
+                limb(s, shin, unit, lx, 0, -2, 4, 6, 4, u, v, puff, 6);
+                float swing = riding || fly || run.rolling() ? reach : air ? -2.2f : -side * legs * 0.9f;
                 float au = side < 0 && modern ? layer == 0 ? 32 : 48 : 40;
                 float av = side < 0 ? modern ? 48 : 16 : layer == 0 ? 16 : 32;
-                limb(s, body.joint(22 * unit, raise), unit, side < 0 ? -4 - arm : 4, 12, -2, arm, 12, 4, au, av, puff);
+                Pose shoulder = torso.spread(side * 4 * unit, 22 * unit, side * out).joint(22 * unit, swing);
+                limb(s, shoulder, unit, side < 0 ? -4 - arm : 4, 12, -2, arm, 12, 4, au, av, puff);
             }
-            limb(s, body, unit, -4, 12, -2, 8, 12, 4, 16, layer == 0 ? 16 : 32, puff);
-            limb(s, body, unit, -4, 24, -4, 8, 8, 8, layer == 0 ? 0 : 32, 0, puff == 0 ? 0 : 0.5f);
+            limb(s, torso, unit, -4, 12, -2, 8, 12, 4, 16, layer == 0 ? 16 : 32, puff);
+            limb(s, head, unit, -4, 24, -4, 8, 8, 8, layer == 0 ? 0 : 32, 0, puff == 0 ? 0 : 0.5f);
         }
-        if (fly) wings(body, unit, clock);
+        if (fly) {
+            wings(torso, unit, flight, clock);
+            sparks(torso, unit, clock);
+        }
     }
 
-    private void wings(Pose body, float unit, float clock) {
-        Tex t = tex("item/elytra", -1);
-        float flap = (float) Math.sin(clock * 9) * 3;
+    /**
+     * The elytra spread from the shoulders: on each side four narrowing panels, fanned out further the farther they are,
+     * dark and light by turns under a pale leading bone. The back shows between them.
+     */
+    private void wings(Pose body, float unit, float open, float clock) {
+        float beat = (float) Math.sin(clock * 6);
+        Tex dark = flat(0xFF4F4870), pale = flat(0xFF645C86), bone = flat(0xFFB8B0D6);
         for (int s = -1; s <= 1; s += 2) {
-            float[] o = body.place(s * 2 * unit, 24 * unit, -3 * unit), tip = body.place(s * (20 + flap) * unit, 22 * unit, -3 * unit);
-            float[] low = body.place(s * 2 * unit, 4 * unit, -3 * unit);
-            // Both wings face the camera: the left one is laid the other way round.
-            side(flat(0xFF8A7FA8), o, s > 0 ? tip : low, s > 0 ? low : tip, 1, 0, 0, t.w, t.h, 1);
+            for (int i = 0; i < 4; i++) {
+                float wide = 2.6f * open + 0.4f, length = 13 - i * 2.2f, fan = (1.2f + i * 1.5f) * open;
+                float x0 = s * (2.2f + i * wide), x1 = s * (2.2f + (i + 1) * wide);
+                float lift = (0.5f + 0.25f * beat) * open;
+                float z0 = -2.6f - i * lift, z1 = z0 - lift;
+                float y0 = 23.5f - i * 0.9f;
+                float[] o = body.place(x0 * unit, y0 * unit, z0 * unit);
+                float[] tip = body.place(x1 * unit, (y0 - 0.9f) * unit, z1 * unit);
+                float[] low = body.place((x0 + s * fan) * unit, (y0 - length) * unit, z0 * unit);
+                // Both wings face the camera: the left one is laid the other way round.
+                side(i % 2 == 0 ? dark : pale, o, s > 0 ? tip : low, s > 0 ? low : tip, 1, 0, 0, 1, 1, 1);
+                float[] on = body.place(x0 * unit, y0 * unit, (z0 - 0.15f) * unit);
+                float[] out = body.place(x1 * unit, (y0 - 0.9f) * unit, (z1 - 0.15f) * unit);
+                float[] rim = body.place(x0 * unit, (y0 - 1.1f) * unit, (z0 - 0.15f) * unit);
+                side(bone, on, s > 0 ? out : rim, s > 0 ? rim : out, 1, 0, 0, 1, 1, 1);
+            }
         }
+    }
+
+    /** The rocket's sparks, left behind the feet. */
+    private void sparks(Pose body, float unit, float clock) {
+        float[] feet = body.place(0, 0, 0);
+        emissive = true;
+        for (int i = 0; i < 8; i++) {
+            float k = (clock * 2.2f + i / 8f) % 1, size = 0.07f * (1 - k);
+            float dx = (EndScreen.unit(i, 7) - 0.5f) * k * 0.9f, dy = (EndScreen.unit(i, 8) - 0.5f) * k * 0.5f;
+            sprite(feet[0] + dx, feet[1] + dy, feet[2] - 0.1f - k * 1.8f, size,
+                    flat(k < 0.25f ? 0xFFFFE9A0 : k < 0.6f ? 0xFFFF9A30 : 0xFFD9457A), 1);
+        }
+        emissive = false;
     }
 
     private void creeper(float x, float z, float clock) {
         Tex t = tex("entity/creeper/creeper", -1);
         float unit = 1.5f / 26, step = (float) Math.sin(clock * 16) * 1.5f;
-        Pose pose = new Pose(x, 0, z, 0, 0);
+        Pose pose = Pose.stand(x, 0, z);
         for (int sx = -1; sx <= 1; sx += 2) {
             for (int sz = -1; sz <= 1; sz += 2) {
                 limb(t, pose, unit, sx < 0 ? -4 : 0, Math.max(0, sx * sz * step), sz < 0 ? -6 : 2, 4, 6, 4, 0, 16, 0);

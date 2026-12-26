@@ -312,9 +312,11 @@ public class RunnerApp extends GameApp {
         int boards = PhoneConfig.get().runnerBoards;
         if (run.board > 0 || boards > 0) {
             Draw.roundRect(g, BOARD_X, boardY(), BOARD_W, 30, 10, run.board > 0 ? 0xE01E88E5 : 0x90000000);
-            Draw.rect(g, BOARD_X + 8, boardY() + 12, 26, 5, 0xFF46E0FF);
-            Draw.rect(g, BOARD_X + 11, boardY() + 19, 5, 3, 0xFFFFFFFF);
-            Draw.rect(g, BOARD_X + 26, boardY() + 19, 5, 3, 0xFFFFFFFF);
+            // The board itself, small: the orange deck, its lit stripe and the two thrusters.
+            Draw.roundRect(g, BOARD_X + 7, boardY() + 11, 28, 7, 3.5f, 0xFFF0701E);
+            Draw.rect(g, BOARD_X + 11, boardY() + 14, 20, 1, 0xFF46E0FF);
+            Draw.roundRect(g, BOARD_X + 11, boardY() + 19, 6, 3, 1.5f, 0xFFFF4FD8);
+            Draw.roundRect(g, BOARD_X + 25, boardY() + 19, 6, 3, 1.5f, 0xFFFF4FD8);
             Draw.text(g, String.valueOf(boards), BOARD_X + 40, boardY() + 11, 0xFFFFFFFF);
             if (run.board > 0) Draw.rect(g, BOARD_X + 8, boardY() + 25, 42 * run.board / RunnerCourse.BOARD, 2, 0xFFFFD23F);
         }
